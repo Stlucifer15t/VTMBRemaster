@@ -1,4 +1,5 @@
 #include "openbl/formats/particle.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <charconv>
 #include <cstdlib>
@@ -10,7 +11,7 @@ bool parse_number(std::string_view& s, float& out) {
     // std::from_chars rejects a leading '+' and ".5"-style values are fine.
     const char* begin = s.data();
     const char* end = s.data() + s.size();
-    const auto r = std::from_chars(begin, end, out);
+    const auto r = from_chars(begin, end, out);
     if (r.ec != std::errc()) {
         return false;
     }

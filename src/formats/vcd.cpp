@@ -1,4 +1,5 @@
 #include "openbl/formats/vcd.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <charconv>
 
@@ -53,7 +54,7 @@ std::vector<Token> tokenize(std::string_view s) {
 
 std::optional<float> to_float(std::string_view s) {
     float v = 0;
-    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    const auto [end, ec] = from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc() || end != s.data() + s.size()) {
         return std::nullopt;
     }

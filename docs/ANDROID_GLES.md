@@ -608,3 +608,49 @@ Also from that run, for the record: `android/build.sh`'s NDK preference resolved
 `Package 'gbm' ... not found` lines are that project's normal feature probe and not failures —
 they appear in a green configure, and reading them as errors is what an annotation list tempts
 you to do.
+
+### 12.3 The first real porting bug: libc++ has no `std::from_chars` for floats
+
+The sixth run's report named it, which is what the annotations are for:
+
+```text
+src/formats/ain.cpp:111:28: error: call to deleted function 'from_chars'
+```
+**VERIFIED** (run 52069670200, `FAILED: src/formats/.../ain.cpp.o`, NDK r27's clang). The line
+reads one of a node's three origin coordinates out of an `"x,y,z"` token, and `origin` is a
+`std::array<float, 3>` — so this is the first place the fork asked the C++ standard for something
+the library on the other side of the phone does not have, and it arrived with no hint from any
+build on this machine, where libstdc++ has had the function since GCC 11.
+
+The reason is in libc++'s own headers, not in this repository: `include/charconv` pulls in
+`__charconv/from_chars_integral.h`, `to_chars_integral.h` and `to_chars_floating_point.h`, and
+there is **no** `from_chars_floating_point.h` to include — the declarations the library does emit
+for the floating-point types are deleted ones (**VERIFIED** against the sources tagged
+`llvmorg-18.1.8` and `llvmorg-19.1.0`, fetched from the upstream repository on 2026-12-27). NDK
+r28, r29 and r30 will say the same until upstream writes it.
+
+`openbl::formats::from_chars` (`src/formats/include/openbl/formats/from_chars.hpp`,
+`src/formats/from_chars.cpp`) is therefore the name this project uses where it reads a number out
+of text: on libc++ it forwards the float case to a decimal scanner plus `strtof_l` of a `C`
+numeric locale, and on every other library it is `std::from_chars`, unchanged, so **a desktop
+build's numbers cannot have moved** — one `#if` decides it, and nothing else in the file runs
+there. Eight files of `src/formats` changed call name; nothing else about them did.
+
+What the portable path promises is the standard's contract, and `tests/test_from_chars.cpp`
+checks it the only way it can be checked from here: it runs the portable function and
+`std::from_chars` over the same table of strings — `"1,2,3"`, `".5"`, `"+1"`, `" 1"`, `"1e"`,
+`"0x1p3"`, `"inf"`, `"NaN"`, `"1e-45"`, `"1e40"`, thirty-odd more — and requires the same
+`errc`, the same end pointer, and the same **bits** (so `-0` stays negative). **254 assertions
+pass** (**VERIFIED**, run on this workspace with the file's own doctest build, 2026-12-27). Two
+of those cases are the ones a first guess got wrong, and they are worth keeping in mind for every
+other text parser this port will touch:
+
+1. the standard's *floating-point* `from_chars` reads `"inf"` and `"nan"` (its form is `strtod`'s,
+   unlike the integer one), and
+2. `strtof` sets `ERANGE` for a **subnormal** result, which the standard does not call a range
+   error — so a range error counts only when the value left the type, past its largest or rounded
+   down to nothing.
+
+Locale is not decoration: the game embeds a Python interpreter (`src/script`), and an interpreter
+that calls `setlocale` would otherwise decide what a map's decimal point is. Hence
+`newlocale(LC_ALL_MASK, "C", …)` once, and `strtof_l`.

@@ -1,4 +1,5 @@
 #include "openbl/formats/entity_io.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <charconv>
 #include <vector>
@@ -19,7 +20,7 @@ bool parse_number(std::string_view text, T& out) {
         out = T{};
         return true;
     }
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+    const auto [end, error] = from_chars(text.data(), text.data() + text.size(), out);
     return error == std::errc() && end == text.data() + text.size();
 }
 
