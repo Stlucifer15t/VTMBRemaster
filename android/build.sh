@@ -32,7 +32,16 @@ find_ndk() {
     export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
   fi
   if [[ -z "${ANDROID_NDK_HOME:-}" && -d "${ANDROID_HOME:-}/ndk" ]]; then
-    ANDROID_NDK_HOME="$(ls -1d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+    # Prefer the release SDL's own android-project asks for, then the newest one
+    # that is not the very latest: a build machine usually holds three NDKs and the
+    # newest is often a beta whose clang this project has never been compiled by.
+    for want in 28 27 26; do
+      hit="$(ls -1d "$ANDROID_HOME"/ndk/${want}.* 2>/dev/null | sort -V | tail -1 || true)"
+      if [[ -n "$hit" ]]; then ANDROID_NDK_HOME="$hit"; break; fi
+    done
+    if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+      ANDROID_NDK_HOME="$(ls -1d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+    fi
     export ANDROID_NDK_HOME
   fi
   if [[ ! -f "${ANDROID_NDK_HOME:-}/build/cmake/android.toolchain.cmake" ]]; then
