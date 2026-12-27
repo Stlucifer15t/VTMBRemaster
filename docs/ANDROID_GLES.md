@@ -778,3 +778,40 @@ is the directory index, `pack100` is 9 bytes), **246 loose files** under `Vampir
 bytes in **39.0 ms**; the mount itself took **3450.5 ms**. `probe: OK`. The folder picker's
 first build was white-on-white until a row was tapped; the explicit light dialog theme above
 is the fix, awaiting the next phone install.
+
+## 14. Milestone 2.5 as built: per-draw tables in an RGBA32UI texture
+
+`shaders/shader_data.hlsli` is the one place the per-draw tables are declared. A shader
+writes `SHADER_DATA_F4(name);` / `SHADER_DATA_U4(name);` / `SHADER_DATA_U(name);` and reads
+element `i` with `SD_F4(name, i)` / `SD_U4(name, i)` / `SD_U(name, i)`. Two branches:
+
+- **Default (Vulkan):** `[[vk::binding(0, 1)]] StructuredBuffer<...>` — exactly what the
+  shaders had before, so the desktop path is unchanged.
+- **`-DOPENBL_SHADER_DATA_TEXTURE=1` (GLES mode):** `Texture2D<uint4>` at set 1 binding 0
+  read with `Load` (`texelFetch`), plus a 16-byte uniform block at binding 1
+  (`ShaderDataBlock { uint base; }`) giving the block's first texel. One texel is 16 bytes;
+  a `uint` table packs four elements per texel. `uint4` texels keep `float4`/`uint4` tables
+  bit-exact (a uint that looks like a NaN cannot be canonicalised by a float texture read).
+
+All 20 shaders that had a `StructuredBuffer` were converted (including `glass.hlsl` and
+`particle_soft.hlsl`, which inherit the declaration from `world.hlsl` / `particle.hlsl`);
+the renderers are unchanged. `cmake/Shaders.cmake` passes the define to glslang when
+`OPENBL_SHADER_DATA_TEXTURE` is ON and depends on the new header.
+
+The Vulkan backend implements the texture path under the same define so the configuration
+can be built and compared on the desktop: one `RGBA32UI` image per shader-data chunk (1024
+texels a row, 16 KB rows), the staging buffer copied with `vkCmdCopyBufferToImage`, the
+`ShaderDataBlock` in a dynamic uniform buffer, and a copy→shader barrier. The option is
+`OPENBL_SHADER_DATA_TEXTURE` in `src/rhi/CMakeLists.txt`.
+
+**VERIFIED in CI** (run 52130929882, 2026-12-27): the `desktop` job is green again — the
+default build (Vulkan, structured buffers) and the new
+`Configure and build the texture shader-data configuration` step (`openbl_rhi` +
+`openbl_render` with `-DOPENBL_SHADER_DATA_TEXTURE=ON`, shaders compiled with the texture
+branch) both succeed. Two pre-existing desktop blockers were fixed on the way: CPython 2.1's
+`getargs.c` needs `VA_LIST_IS_ARRAY` on x86-64 Linux (`cmake/python21/config.h`), and
+`tools/openbl-cli/main.cpp` was missing `<cstring>` for `std::memcpy`.
+
+**Not yet verified:** a pixel-for-pixel comparison of the texture path against the default
+Vulkan render (the phone is the first GLES target; the desktop Vulkan texture path is built
+but not yet run against the parity PNGs). The GLES backend itself is Milestone 3.
