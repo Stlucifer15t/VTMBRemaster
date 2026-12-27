@@ -661,9 +661,10 @@ With the `from_chars` change in, the Android job passed end to end —
 `Configure (CMake, arm64, GLES backend only)`, `Build libopenbl_probe.so`,
 `Pack the APK (Gradle)` and the artifact upload all **success** (**VERIFIED** from
 `GET /repos/…/actions/runs/52070408449/jobs`, whose steps are listed by name and status;
-commit `1546bc4`, 2026-12-27). The artifact `VTMBProbe-arm64-debug` is 1,322,554 bytes, which is
-what a program whose SDL is a static archive should weigh: only the objects the probe actually
-calls are pulled in.
+commit `1546bc4`, 2026-12-27). The APK it produced is **3,297,213 bytes, of which `lib/arm64-v8a/libopenbl_probe.so` is
+3,225,120** — both numbers published by the job's own `::notice::` annotation on the next run,
+which reads the finished APK with `unzip -l` rather than trusting that the copy worked (the
+artifact zip that Actions stores is 1,322,554 bytes, which is the same file compressed).
 
 Two things follow, and neither is a claim about the phone.
 
@@ -680,8 +681,9 @@ that file (§9).
 
 The APK is on a rolling pre-release so that a phone can fetch it from a link rather than an
 artifact zip: `https://github.com/Stlucifer15t/VTMBRemaster/releases/download/android-probe/app-debug.apk`
-(the tag never moves, so the same address is the newest build; the step that publishes it was
-added after the run above, so its own first proof is the next run's log). To install it: open the
+(**VERIFIED**: the step ran on run 52070869010, and `GET /repos/…/releases/tags/android-probe`
+answers with the asset `app-debug.apk`, 3,297,213 bytes, updated 2026-12-27T06:49Z). The tag never
+moves, so the same address is always the newest build. To install it: open the
 link in Chrome, allow "install from this source" once when asked, open VTMBProbe, wait about
 fifteen seconds so the log flushes, then send
 `Android/data/org.openbl.probe/files/VTMBProbe/log.txt` — reachable in the Files app under
