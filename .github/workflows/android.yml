@@ -1,0 +1,102 @@
+name: android
+
+# Milestone 1 of docs/ANDROID_GLES.md: the user has no PC, so the build machine is
+# this workflow and the phone's only job is to install an APK and send back a log
+# file. There were no workflows in this repository before it.
+#
+#   probe-apk  builds android/app/build/outputs/apk/debug/app-debug.apk and uploads
+#              it as an artifact: download it on the phone, allow "install from
+#              this source", open it, wait ~15 s, then send
+#              Android/data/org.openbl.probe/files/VTMBProbe/log.txt.
+#   desktop    the guard for the rule that the desktop build must keep working
+#              (docs/ANDROID_GLES.md §9). It is non-blocking for now: this
+#              repository had no continuous integration at all, so its first runs
+#              tell us what was already broken as much as what this change broke.
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: Android ABI to build
+        default: arm64-v8a
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe-apk:
+    name: VTMBProbe APK (arm64, GLES)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OPENBL_ANDROID_ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}
+      OPENBL_ANDROID_API: '26'
+    steps:
+      - uses: actions/checkout@v4
+
+      # What this runner image actually has, so a failure can be read as a missing
+      # tool rather than as a mystery.
+      - name: Toolchain
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          ls "$ANDROID_HOME/ndk" 2>/dev/null || echo "(no NDK installed)"
+          cmake --version | head -1
+          ninja --version
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The image's own Gradle is 9.x, which the pinned Android Gradle Plugin below
+      # does not know yet, so ask for a version the pairing is written for.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: true
+
+      - name: Build the library, pack the APK
+        run: bash android/build.sh
+
+      - name: What came out
+        run: |
+          ls -l android/app/build/outputs/apk/debug/
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | sed -n '1,40p'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VTMBProbe-arm64-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 90
+
+  desktop:
+    name: Desktop build (the no-regression guard)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # FFmpeg off and SDL's console-build escape on: the runner has neither
+      # libavformat-dev nor the X11 development headers, and neither is what this
+      # job is watching (docs/README: -DOPENBL_WITH_FFMPEG=OFF is a supported build).
+      - name: Configure
+        run: |
+          cmake -S . -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DOPENBL_WITH_FFMPEG=OFF -DSDL_UNIX_CONSOLE_BUILD=ON
+      - name: Build the renderer and the two programs
+        run: cmake --build build/desktop --target openbl_rhi openbl_render VTMBRemastered openbl-cli
+      # The backends are chosen by which sources go into openbl_rhi
+      # (src/rhi/CMakeLists.txt), so the objects are the evidence.
+      - name: The default build still has the Vulkan backend
+        run: |
+          test -f build/desktop/src/app/VTMBRemastered
+          test -f build/desktop/src/rhi/CMakeFiles/openbl_rhi.dir/vulkan/vulkan_device.cpp.o
+          test ! -e build/desktop/src/rhi/CMakeFiles/openbl_rhi.dir/opengl/gles_device.cpp.o
+          echo "vulkan backend built, gles backend left out, as before"

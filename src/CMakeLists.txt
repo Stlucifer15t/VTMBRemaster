@@ -11,12 +11,21 @@ if(OPENBL_WITH_FFMPEG)
     add_subdirectory(media)
 endif()
 
-if(OPENBL_BUILD_GAME)
+# The window and the device are what the probe of Milestone 1 is made of, so
+# they come with either build (docs/ANDROID_GLES.md §9).
+if(OPENBL_BUILD_GAME OR OPENBL_BUILD_PROBE)
     add_subdirectory(platform)
-    add_subdirectory(audio)
     add_subdirectory(rhi)
+endif()
+
+if(OPENBL_BUILD_GAME)
+    add_subdirectory(audio)
     add_subdirectory(render)
     add_subdirectory(ui)
     add_subdirectory(app)
     add_subdirectory(editor)
+endif()
+
+if(OPENBL_BUILD_PROBE)
+    add_subdirectory(probe)
 endif()

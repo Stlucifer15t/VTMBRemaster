@@ -1,0 +1,50 @@
+# Android
+
+Milestone 1 of [docs/ANDROID_GLES.md](../docs/ANDROID_GLES.md): a program that opens a
+window on the phone, clears it, and writes down what the device says about itself.
+
+## Building
+
+```sh
+ANDROID_NDK_HOME=/path/to/ndk bash android/build.sh        # -> the APK path it prints
+```
+
+Needs the NDK (r26 or newer), CMake ≥ 3.25, Ninja, JDK 17 and Gradle. GitHub Actions runs
+exactly this in [`.github/workflows/android.yml`](../.github/workflows/android.yml) and
+uploads the APK as an artifact, which is how the build reaches a phone: there is no PC in
+the loop, so the artifact is downloaded on the phone and installed from there.
+
+`build.sh` does four things, in the order a failing line names them: configures the tree for
+`arm64-v8a` with the GLES backend only (`-DOPENBL_RHI_VULKAN=OFF`, which is why no shader
+compiler, no volk, no VMA and no CPython are built at all — §1, §6, §8), builds
+`libopenbl_probe.so`, copies SDL's own Java out of the SDL source that CMake fetched (so this
+repository holds no vendored third-party source, and the Java always matches the pinned tag),
+and lets Gradle pack the `.so`, the Java and the manifest.
+
+Generated, and ignored: `app/src/main/jniLibs/` (the library) and
+`app/src/main/java/org/libsdl/` (SDL's Java).
+
+## What is here
+
+- `build.sh` — the whole build.
+- `app/src/main/AndroidManifest.xml` — GLES 3.0 required, `MANAGE_EXTERNAL_STORAGE` for
+  reading the user's own install (§7), the activity, the fullscreen theme.
+- `app/src/main/java/org/openbl/probe/VTMBProbeActivity.java` — names the native library.
+  SDL3 is built static, so SDL's default `{"SDL3", "main"}` is wrong here.
+- `app/build.gradle` — `minSdk` 26 (§1: a Vulkan 1.1 phone runs Android 8+), one ABI, and no
+  CMake of its own: Gradle only packs what `build.sh` built.
+
+## Running it
+
+Open the app and wait about fifteen seconds: it draws the frame clear colour
+(RGB 13 13 18), then writes its log and closes. Files land in
+`Android/data/org.openbl.probe/files/VTMBProbe/` and, when all-files access is granted in
+Settings, in `Download/VTMBProbe/`: `log.txt` and `probe.png` (§7 says why both, and where
+the log goes if neither is writable). The same lines are in `logcat` under the tag `VTMBProbe`:
+
+```sh
+adb logcat -s VTMBProbe     # only if a computer is ever attached; it is not needed
+```
+
+The log is the deliverable: §9 lists the lines that decide §6 (GLES level), §4.5 (texture
+formats) and §1.1 (whether the existing Vulkan backend could run here after all).

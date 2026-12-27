@@ -1,0 +1,5 @@
+// The Android Application Plugin version is pinned here, not left to whatever the
+// machine has, because these builds only happen in CI (there is no PC).
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

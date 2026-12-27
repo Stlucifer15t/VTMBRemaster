@@ -1,7 +1,8 @@
 #pragma once
 
 // Native window and input, backed by SDL3. Graphics-API handles are passed as
-// opaque integers so that this header does not depend on Vulkan or D3D.
+// opaque integers, or kept in the classes below, so that this header does not
+// depend on Vulkan, D3D or OpenGL ES.
 
 #include <array>
 #include <cstdint>
@@ -131,10 +132,17 @@ private:
 // spin for the last of it (the frame rate limit's; needs a Window made).
 void wait_precisely(double seconds);
 
+enum class GraphicsApi : std::uint8_t { Vulkan, OpenGLES };
+
 struct WindowDesc {
     std::string title = "OpenBL";
     std::uint32_t width = 1600;
     std::uint32_t height = 900;
+    // Which API the window is made for. SDL has to be told before the window
+    // exists: it is what makes the system hand out the surface and the
+    // context's pixel format. Vulkan on the desktop, OpenGL ES on Android
+    // (docs/ANDROID_GLES.md §1).
+    GraphicsApi api = GraphicsApi::Vulkan;
 };
 
 class Window {
@@ -200,6 +208,42 @@ private:
     std::function<void(const void*)> event_hook_;
     bool fullscreen_toggled_ = false;
     bool text_input_ = false, text_input_held_ = false;
+};
+
+// An OpenGL ES context for a window, which is what the GLES backend runs on
+// (src/rhi/opengl). SDL owns the EGL details (the display, the config, the
+// surface) and the window's pixel format, so only the context, the current
+// binding and the swap are ours. A window made for GraphicsApi::Vulkan cannot
+// have one: ask for the API in WindowDesc.
+class GlesContext {
+public:
+    // Throws std::runtime_error. The context is made current on the calling
+    // thread, which is the one that must draw (docs/ANDROID_GLES.md §8).
+    explicit GlesContext(Window& window);
+    ~GlesContext();
+    GlesContext(GlesContext&&) noexcept;
+    GlesContext& operator=(GlesContext&&) noexcept;
+    GlesContext(const GlesContext&) = delete;
+    GlesContext& operator=(const GlesContext&) = delete;
+
+    void make_current();
+    // Shows what was drawn. False when there is nothing to show (the surface
+    // went away: the activity paused, or the screen turned round).
+    bool swap_buffers();
+    // 1 waits for the display, 0 does not (the game's Vsync option).
+    void set_swap_interval(int intervals);
+    // The drawable's size in pixels, which is the window's own size times the
+    // display's density (Android reports the panel's, not the logical, size).
+    std::pair<std::uint32_t, std::uint32_t> size() const;
+    void* handle() const { return context_; }
+
+    // A GL function by name: the ES 3.0 core ones come from the system's
+    // libGLESv2, and extensions' from here. Null: not supported.
+    static void* load(const char* name);
+
+private:
+    void* context_ = nullptr; // SDL_GLContext
+    Window* window_ = nullptr;
 };
 
 } // namespace openbl::platform

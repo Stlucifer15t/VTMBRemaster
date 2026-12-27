@@ -23,3 +23,12 @@ CMakeUserPresets.json
 
 # Gameplay reference footage is stored separately, never committed.
 docs/gameplay_footages/
+
+# android/build.sh generates both of these: the library CMake built, and SDL's
+# own Java, copied out of the SDL source that the same configure fetched. The
+# APK is a build product, so nothing here belongs in the repository.
+android/app/src/main/jniLibs/
+android/app/src/main/java/org/libsdl/
+android/app/build/
+android/.gradle/
+android/local.properties

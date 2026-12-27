@@ -45,6 +45,12 @@ target_include_directories(openbl_minimp3 SYSTEM INTERFACE ${minimp3_SOURCE_DIR}
 # FFmpeg (LGPL, dynamically linked): decodes the Bink intro movies. Windows
 # uses a pinned prebuilt LGPL shared build; other platforms the system FFmpeg.
 option(OPENBL_WITH_FFMPEG "Use FFmpeg (LGPL) to play Bink movies" ON)
+if(OPENBL_WITH_FFMPEG AND CMAKE_SYSTEM_NAME STREQUAL "Android")
+    # There is no FFmpeg to find with pkg-config in an Android cross-build, and
+    # the intro movies are not what a phone build is for (docs/ANDROID_GLES.md §8).
+    message(STATUS "FFmpeg is off: an Android build does not have one to find")
+    set(OPENBL_WITH_FFMPEG OFF)
+endif()
 set(OPENBL_FFMPEG_DLLS "")
 if(OPENBL_WITH_FFMPEG)
     add_library(openbl_ffmpeg INTERFACE)
@@ -77,6 +83,9 @@ function(openbl_copy_ffmpeg_dlls target)
     endif()
 endfunction()
 
+# OPENBL_BUILD_PROBE does not save a configure on its own: `openbl-cli` and the
+# tests already need the game libraries, so an Android build of the probe turns
+# the game on and simply builds one target of it (docs/ANDROID_GLES.md §9).
 if(NOT OPENBL_BUILD_GAME)
     return()
 endif()
@@ -94,7 +103,8 @@ FetchContent_Declare(SDL3
     GIT_SHALLOW TRUE
     SYSTEM)
 
-# Vulkan headers (Apache-2.0) and volk (MIT) to load Vulkan at runtime; no SDK needed.
+# Vulkan headers (Apache-2.0): the window's surface calls take VkSurfaceKHR by
+# name, and src/probe asks the driver what it supports (docs/ANDROID_GLES.md §1.1).
 FetchContent_Declare(VulkanHeaders
     GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
     GIT_TAG vulkan-sdk-1.4.363.0
