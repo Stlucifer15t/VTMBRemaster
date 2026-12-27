@@ -748,6 +748,15 @@ because the program prints where it wrote.
   `python/vamputil.py`.
 - **No game folder found**: the log says where it looked and the probe falls back to the
   Milestone 1 screen clear, so an APK installed without game files still produces the M1 log.
+- **Folder picker** (`android/app/src/main/java/org/openbl/probe/VTMBProbeActivity.java`):
+  before the native probe starts, an `AlertDialog` directory browser lists the folders under
+  `/storage/emulated/0` (starting at the saved `gamedir.txt` folder or `Download/`). **Select
+  this folder** checks for `pack000.vpk` there or in `Vampire/`, writes `gamedir.txt` into the
+  app's files folder (where `platform::user_data_dir()` reads it) and starts the probe;
+  **Cancel** starts it without changing `gamedir.txt`. If all-files access is not granted
+  (API 30+), a first dialog offers the Settings screen for it. The picker is Java because
+  SDL3's Android file dialog does not implement the open-folder type (verified in SDL
+  3.4.18's `src/dialog/android/SDL_androiddialog.c`).
 
 **VERIFIED** here: `mount_probe.cpp`, `game_filesystem.cpp` and `probe/main.cpp` pass
 `clang++ -std=c++20 -fsyntax-only` against the tree's headers and SDL 3.4.18 headers.

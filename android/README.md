@@ -52,11 +52,17 @@ formats) and §1.1 (whether the existing Vulkan backend could run here after all
 
 ## Milestone 2: mount the game
 
-Put `Vampire/` and (for the patch) `Unofficial_Patch/` where the app can read them: the app's
-external files folder (`Android/data/org.openbl.probe/files/`) or `Download/` work. Either
-put the install folder's path on the first line of `gamedir.txt` in the app's external files
-folder, `Download/VTMBProbe/` or `Download/`, or let the probe find `Vampire/` there by
-itself. Optionally put arguments in `args.txt` in the same folders, one per line, e.g.:
+Open the app: a folder picker appears (it asks for all-files access first if that is not
+granted yet). Navigate to the Bloodlines install folder — the one that holds `Vampire/` (or
+open `Vampire/` itself) — and tap **Select this folder**. The path is saved to `gamedir.txt`
+in the app's files folder and the probe mounts `GameFileSystem`, logs archives, loose files,
+patches, `fs which` answers and timings to `log.txt`, and exits without drawing. Cancelling
+the picker starts the probe without changing `gamedir.txt`.
+
+You can also skip the picker: put the install folder's path on the first line of `gamedir.txt`
+in the app's external files folder, `Download/VTMBProbe/` or `Download/`, or let the probe
+find `Vampire/` in one of those folders. Optionally put arguments in `args.txt` in the same
+folders, one per line, e.g.:
 
 ```
 --game
@@ -65,6 +71,4 @@ itself. Optionally put arguments in `args.txt` in the same folders, one per line
 Unofficial_Patch
 ```
 
-Open the app: when a game folder is found it mounts `GameFileSystem`, logs archives, loose
-files, patches, `fs which` answers and timings to `log.txt`, and exits without drawing.
-Without a game folder it still runs the Milestone 1 probe.
+Without a game folder (and if you cancel the picker) it still runs the Milestone 1 probe.
