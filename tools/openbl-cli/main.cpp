@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
