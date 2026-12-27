@@ -28,11 +28,12 @@ on:
         default: arm64-v8a
         required: false
 
-# Nothing here needs write access any more: the failure report travels as log
-# annotations, which the runner turns into check-run annotations with no permission
-# at all. (Posting a comment on the commit instead was refused by the workflow's own
-# token, which is what run 52037981864's exit code 4 was.)
-permissions: {}
+# contents: write is for one thing: the APK goes on a rolling pre-release so that a
+# phone can download it with a link, without a PC in the loop. The failure report needs
+# no permission at all — annotations travel as log lines — and posting them as a commit
+# comment was refused by this token, which is what run 52037981864's exit code 4 was.
+permissions:
+  contents: write
 
 defaults:
   run:
@@ -95,12 +96,44 @@ jobs:
             unzip -l android/app/build/outputs/apk/debug/app-debug.apk | sed -n '1,40p'
           } 2>&1 | tee -a ci.log
 
+      # The green path needs a report too: whether the .so really went into the APK is
+      # the question a phone would otherwise have to answer. `::notice::` lines are
+      # check-run annotations like the failure reports, so they can be read from here.
+      - name: Say what is in the APK
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | tee -a ci.log
+          so=$(unzip -l "$apk" | awk '/libopenbl_probe\.so/{print $1 " bytes  " $4}')
+          echo "::notice::APK native library: ${so:-NOT PRESENT}"
+          echo "::notice::APK size: $(stat -c %s "$apk") bytes at $apk"
+
       - uses: actions/upload-artifact@v4
         with:
           name: VTMBProbe-arm64-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 90
+
+      # The repository is public, so a release asset downloads from a plain link: what a
+      # person with only a phone needs is a URL, not an artifact zip to unpack. The tag
+      # does not move, so the same link is the newest build every time.
+      - name: Put the APK where a phone can get it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=android-probe
+          notes=/tmp/probe-notes.md
+          cat > "$notes" <<'NOTES'
+          The Milestone 1 build of docs/ANDROID_GLES.md: a window, an OpenGL ES context, the
+          driver's own account of itself in a log file, and nothing else. Install it, open it,
+          wait about fifteen seconds, then send the file
+          `Android/data/org.openbl.probe/files/VTMBProbe/log.txt`.
+          NOTES
+          sed -i 's/^ *//' "$notes"
+          gh release create "$tag" --title "VTMBProbe for Android (Milestone 1)" --notes-file "$notes" --prerelease 2>/dev/null \
+            || echo "the ${tag} release already exists; its asset is replaced below"
+          gh release upload "$tag" android/app/build/outputs/apk/debug/app-debug.apk --clobber
+          echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/app-debug.apk"
 
       - name: Show what the failing command said
         if: failure()
