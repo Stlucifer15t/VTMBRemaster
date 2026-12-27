@@ -493,11 +493,11 @@ Written 2026-12-27, on the branch, before the first APK was run on the phone.
 
 ## 12. The first CI runs: what a build machine tells you when you cannot read its log
 
-Milestone 1 has been built by GitHub Actions twice, on 2026-12-27, and both runs were red.
+Milestone 1 has been built by GitHub Actions four times, on 2026-12-27, and all four were red.
 Neither is *evidence about the phone* — nothing has run on a device yet — so what follows is
 about the harness, and it is why the harness looks the way it does now.
 
-**Reading a failure without the log host.** `gh run view --log` asks
+**Reading a failure without the log host.** (The first three attempts were red and their reason was not knowable at all; the numbers below are that fourth run's.) `gh run view --log` asks
 `results-receiver.actions.githubusercontent.com`, which this workspace cannot reach (only
 `github.com`, `codeload`, `api.github.com`, `npmjs`, `pypi` can). What *is* reachable is
 `GET /repos/{owner}/{repo}/check-runs/{id}/annotations`, and every `::error::` a step echoes
@@ -506,10 +506,10 @@ becomes an annotation. So `android/report-failure.sh` turns the last lines of th
 that annotations arrive: the runs above reported `Process completed with exit code 1` and, for
 the reporting step itself, `exit code 4`.
 
-**What the two failures located.** The `probe-apk` job died in the *CMake configure* phase, the
-`desktop` job in the *build* phase. Their text is still unknown; the harness above exists to
-learn it. That is the honest state of Milestone 1: code complete, self-checked where a check
-was possible (§11), and not yet proven by a machine that compiles for `aarch64`.
+**What the harness has learned so far.** `probe-apk` died at CMake's *generate* step (§12.1,
+fixed in the commit that adds this section); `desktop` died compiling a file Milestone 1 does not
+touch (§12.1, unresolved). That is the honest state of Milestone 1: code complete, self-checked
+where a check was possible (§11), and not yet proven by a machine that compiles for `aarch64`.
 
 **Four facts about the runner that were not knowable from the plan.**
 
@@ -532,3 +532,52 @@ was possible (§11), and not yet proven by a machine that compiles for `aarch64`
 **What is still needed from a human, either way:** the text of a red step, which is openable on
 the phone at `Actions` → the run → the red job → the red step → *scroll to the bottom*. One
 screenshot of those last thirty lines answers more than another ten builds.
+
+### 12.1 What the annotations said, and the one bug that came out of it
+
+The fourth run reported through the annotations, which is the first time this port has had a
+machine's own words about a failure:
+
+```text
+CMake Error at cmake/Shaders.cmake:14 (add_custom_command):
+  Error evaluating generator expression:
+    $<TARGET_FILE:glslang-standalone>
+  No target "glslang-standalone"
+Call Stack (most recent call first):
+  src/editor/CMakeLists.txt:18 (openbl_add_shader)
+CMake Generate step failed.  Build files cannot be regenerated correctly.
+```
+**VERIFIED** (run 52067775537, job `probe-apk`, 2026-12-27).
+
+The cause is structural, not a typo: `cmake/Shaders.cmake` compiles HLSL by running a glslang
+that *the same build produces and consumes*, which is a host tool. A native build has one; an
+Android cross-build does not — glslang's own project leaves its `StandAlone` front end out of
+that configuration, so the generator expression names nothing and CMake refuses to generate.
+This had been invisible until now because the plan's first Android configure had never been run
+by a real cross toolchain (§11's checks were made with the desktop one).
+
+The fix is in `cmake/Shaders.cmake`: when there is no `glslang-standalone` and
+`CMAKE_CROSSCOMPILING` is set, `openbl_add_shader` returns without generating anything, and a
+native build without the target still fails with a message that names the function. That is
+correct for Milestone 1 rather than a way around it — the only shader `openbl::rhi` asks for is
+the Vulkan backend's output-gamma pass (`src/rhi/CMakeLists.txt:24`, inside `if(OPENBL_RHI_VULKAN)`),
+and the GLES backend compiles no shader yet (§6). A source file that later includes a header
+that was not generated fails to compile, which is where that truth belongs. A host glslang is on
+the list for the milestone that needs it: §5's SPIR-V → SPIRV-Cross → ESSL route needs a
+compiler that runs on the build machine anyway.
+
+**One report from the same run that is not explained.** The desktop job's annotations carried
+
+```text
+src/formats/vdata.cpp:713:38: error: 'add_equip_flags' was not declared in this scope
+src/formats/vdata.cpp:713:56: error: 'struct openbl::formats::ExcludedEquipment' has no member named 'required'
+```
+while `g++ -std=c++20 -fsyntax-only -I src/formats/include -I src/core/include
+src/formats/vdata.cpp` on this workspace's tree, at the commit CI checked out, exits 0 —
+`add_equip_flags` is declared at `vdata.hpp:237` and `ExcludedEquipment::required` is a member at
+`vdata.hpp:426`, and neither is inside a preprocessor conditional (the header has none). So the
+two machines saw different `vdata.hpp` under the same SHA, which is not a thing that should
+happen, and it is unresolved. Nothing in Milestone 1 touches `src/formats`. The desktop job is
+`continue-on-error` for exactly this reason: until its own baseline is known, a red cross there
+says nothing about the Android work. The next run's annotations will carry the compiler's fuller
+message, which should settle it.
