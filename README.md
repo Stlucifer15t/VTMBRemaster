@@ -6,6 +6,7 @@ The goals:
 
 - **Faithful.** Reproduce the original game's behaviour 1:1, verified against the original executable.
 - **Modern.** 64-bit, Vulkan and Direct3D 12 renderers, modern lighting.
+- **Portable.** The same renderer runs on Android through an OpenGL ES 3.0 backend; the Vulkan backend stays and accepts Vulkan 1.1 devices and imported drivers.
 - **Moddable without limits.** Clans, items, disciplines and other content live in open registries. Mods add new entries instead of overwriting existing ones.
 - **Complete.** Restore Troika's cut multiplayer mode, including hunter abilities and a human faction.
 
@@ -13,7 +14,7 @@ OpenBL is an unofficial fan project. It is not affiliated with or endorsed by Pa
 
 ## Status
 
-Early Phase 0 (game data formats). See [docs/ROADMAP.md](docs/ROADMAP.md).
+Phase 0 (game data formats) is complete; Phase 1 (rendering and the map viewer) is in progress. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 What works today:
 
@@ -26,17 +27,38 @@ What works today:
 | Model geometry (`.mdl` v2531, `.vtx` v107) | Verified against all 4,255 models of the Steam release; animations not yet |
 | Maps (`.bsp` v17: faces, displacements, static props, entities, pakfile) | Verified against all 101 maps of the Steam release |
 | `openbl-cli` inspection tool | Working |
-| The game, `VTMBRemastered`: window, input, Vulkan 1.3 backend | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
+| The game, `VTMBRemastered`: window, input, Vulkan backend | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
+| Vulkan 1.1 devices and imported drivers | Accepted: `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2`, optional BC textures, `--vulkan-driver PATH` |
+| Android port (GLES 3.0 floor) | Milestones 1, 2 and 2.5 done; Milestone 3 (first textured map on GLES) in progress — [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md) |
+
+### Android port
+
+The Android build is a sideloaded APK that runs on the phone itself; the build machine is GitHub Actions, so no PC is needed. The plan, the decisions and every milestone's evidence are in [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md).
+
+| Milestone | State |
+|---|---|
+| **1** — the APK opens, clears the screen, writes a log file | Done; log from the TECNO CK6 (Mali-G52 MC2, Android 14) in the docs |
+| **2** — finds the game folder and lists what it mounts | Done; in-app folder picker, `gamedir.txt`, `args.txt`; mount log verified on the phone |
+| **2.5** — per-draw tables in an `RGBA32UI` texture (GLES has no SSBOs) | Done; the same shaders run on Vulkan and GLES, desktop guard green |
+| **3** — one textured map with lightmaps on GLES | In progress |
+| **4** — props, NPCs and sky | Planned |
+| **5** — touch: looking around and walking | Planned |
+
+The latest probe APK is always at
+[releases/download/android-probe/app-debug.apk](https://github.com/Stlucifer15t/VTMBRemaster/releases/download/android-probe/app-debug.apk).
+Install it, open it, pick the Bloodlines folder in the folder picker (it asks for all-files access first), and the log lands in `Download/VTMBProbe/log.txt` or `Android/data/org.openbl.probe/files/VTMBProbe/log.txt`.
 
 ## Building
 
-Requirements: CMake 3.25+, Ninja, and a C++20 compiler (MSVC 19.40+, Clang 17+ or GCC 13+). Builds are 64-bit only. To run the game you need a GPU and driver with Vulkan 1.3; the Vulkan SDK is **not** required.
+Requirements: CMake 3.25+, Ninja, and a C++20 compiler (MSVC 19.40+, Clang 17+ or GCC 13+). Builds are 64-bit only. To run the game you need a GPU and driver with Vulkan 1.1 (with `VK_KHR_dynamic_rendering` and `VK_KHR_synchronization2`) or Vulkan 1.3; the Vulkan SDK is **not** required.
 
-The first configure downloads pinned versions of the dependencies: zlib, minimp3 (public domain, MP3 voice lines), FFmpeg (LGPL, Bink movies; a prebuilt shared build on Windows, the system FFmpeg elsewhere), the CPython 2.1.3 source (PSF License; the game's scripting language, built as a static library) and doctest, plus SDL3, the Vulkan headers, volk, Vulkan Memory Allocator, GLM and glslang for the renderer. glslang is used only at build time, to compile the HLSL shaders in `shaders/` to SPIR-V. Useful options:
+The first configure downloads pinned versions of the dependencies: zlib, minimp3 (public domain, MP3 voice lines), FFmpeg (LGPL, Bink movies; a prebuilt shared build on Windows, the system FFmpeg elsewhere), the CPython 2.1.3 source (PSF License; the game's scripting language, built as a static library) and doctest, plus SDL3, the Vulkan headers, volk, Vulkan Memory Allocator, GLM, glslang and SPIRV-Cross for the renderer. glslang and SPIRV-Cross are used only at build time: glslang compiles the HLSL shaders in `shaders/` to SPIR-V, and SPIRV-Cross translates that to GLSL ES for the GLES backend. Useful options:
 
 - `-DOPENBL_BUILD_GAME=OFF` builds only the format libraries and the CLI, without any renderer dependencies.
 - `-DOPENBL_USE_SYSTEM_ZLIB=ON` links the system zlib instead of building it.
 - `-DOPENBL_WITH_FFMPEG=OFF` builds without FFmpeg; the Bink intro movies then can't be played.
+- `-DOPENBL_RHI_OPENGL=ON` builds the OpenGL ES backend (the Android build turns it on; a desktop build can too).
+- `-DOPENBL_SHADER_DATA_TEXTURE=ON` stores per-draw shader data in an `RGBA32UI` texture instead of a structured buffer (what GLES 3.0 needs).
 
 On Windows, open a *x64 Native Tools* prompt for Visual Studio, then run:
 
@@ -47,6 +69,16 @@ ctest --preset windows-debug
 ```
 
 On Linux, use the `linux-debug` preset instead.
+
+### Android
+
+Needs the Android NDK (r26 or newer), CMake ≥ 3.25, Ninja, JDK 17 and Gradle. GitHub Actions runs exactly this in [`.github/workflows/android.yml`](.github/workflows/android.yml) and publishes the APK on the rolling `android-probe` release:
+
+```sh
+ANDROID_NDK_HOME=/path/to/ndk bash android/build.sh
+```
+
+`android/build.sh` configures for `arm64-v8a` with the GLES backend (`-DOPENBL_RHI_VULKAN=OFF -DOPENBL_RHI_OPENGL=ON -DOPENBL_SHADER_DATA_TEXTURE=ON`), builds the native library, copies SDL's own Java out of the fetched SDL source, and lets Gradle pack the APK. See [android/README.md](android/README.md) for what the probe does and where it writes its log.
 
 ### Tests against real game data
 
@@ -87,14 +119,18 @@ VTMBRemastered --map ch_lotus_1                        # fly through a map, star
 VTMBRemastered --map sm_pier_1 --pos 3700 -700 -230 --angles -5 0 --screenshot pier.png
 VTMBRemastered [--game DIR] [--map NAME] [--show TARGETNAME]... [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--light-scale F]
               [--fov DEG] [--size WxH] [--fullbright] [--no-fog] [--no-light-styles] [--no-props] [--no-characters]
-              [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR] [--validation] [--no-vsync]
+              [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR] [--validation] [--vulkan-driver PATH] [--no-vsync]
 ```
 
 Without `--map` it shows the main menu.
 
 Controls: hold the right mouse button to look around, **WASD** to move, **E**/**Q** (or **Space**/**Ctrl**) to go up and down, **Shift** to move faster, the mouse wheel to change speed, **V** to walk through the map's collision instead of flying (as in the game: the mouse turns the view with no button held, **Space** jumps, **Ctrl** crouches, **Shift** walks slowly, **E** uses doors, buttons and switches and talks, the mouse wheel selects a discipline and the right button uses it, **F8** ends them, **Z** switches between first and third person, the left button readies the fists and attacks (Z then holsters them); **V** again to fly; `--walk` starts walking at the player start, `--third-person` in third person), **C** to copy the current view as `--pos X Y Z --angles PITCH YAW` (also printed, with a ready `--shots` line), **P** to pause the scene clock (animations, light styles, particles), **Esc** to quit. **P** and **V** do nothing while text is being typed (a computer's terminal, a save's or the new character's name). With `--map`, the window title shows the position, angles, frame rate and speed.
 
-`--screenshot` renders N frames, saves the back buffer as a PNG, and exits. `--time` fixes the scene clock at T seconds, so animated materials and light styles render the same way every time; `--sequence N` then writes N frames, `1/F` seconds apart (default 30 fps), as `out_000.png`, `out_001.png`, …. `--fov` uses the game's convention (horizontal at a 4:3 aspect; default 75). `--shots` renders a list of camera positions to PNGs; together with `openbl-cli image compare` it is used to compare OpenBL against the original game (see [docs/PARITY.md](docs/PARITY.md)). `--show` draws a `StartHidden` brush entity anyway (like `ent_fire NAME ScriptUnhide` in the game). `--input door1,Open` sends an input to the map's entities when it starts (`TARGET,INPUT[,PARAM[,DELAY]]`, repeatable), like the game's `ent_fire`. `--validation` enables the Khronos validation layer, if it's installed (it ships with the Vulkan SDK).
+`--screenshot` renders N frames, saves the back buffer as a PNG, and exits. `--time` fixes the scene clock at T seconds, so animated materials and light styles render the same way every time; `--sequence N` then writes N frames, `1/F` seconds apart (default 30 fps), as `out_000.png`, `out_001.png`, …. `--fov` uses the game's convention (horizontal at a 4:3 aspect; default 75). `--shots` renders a list of camera positions to PNGs; together with `openbl-cli image compare` it is used to compare OpenBL against the original game (see [docs/PARITY.md](docs/PARITY.md)). `--show` draws a `StartHidden` brush entity anyway (like `ent_fire NAME ScriptUnhide` in the game). `--input door1,Open` sends an input to the map's entities when it starts (`TARGET,INPUT[,PARAM[,DELAY]]`, repeatable), like the game's `ent_fire`. `--validation` enables the Khronos validation layer, if it's installed (it ships with the Vulkan SDK). `--vulkan-driver PATH` loads an imported Vulkan loader/driver (a PanVK build for Mali, say) instead of the system one; the same path can be put in `vulkan_driver.txt` in the user folder.
+
+## Related projects
+
+- [otonomy/vampire-decomp](https://github.com/otonomy/vampire-decomp) — a byte-for-byte decompilation of the game's `vampire.dll` and `client.dll` (game code, not the engine or renderer). Useful as a reference for game-logic behaviour; OpenBL's renderer and engine are its own.
 
 ## Contributing
 
