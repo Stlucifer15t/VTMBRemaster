@@ -485,8 +485,50 @@ Written 2026-12-27, on the branch, before the first APK was run on the phone.
    `libSDL3.so` to load; `android/VTMBProbeActivity.java` overrides it, and also shows where
    `getArguments()` would supply the `--map` style arguments of §8 without a terminal.
 4. **SDL's CMake refuses to build on a Linux box with no X11 or Wayland headers** unless
-   `-DSDL_UNIX_CONSOLE_BUILD=ON` (**VERIFIED**, `cmake/macros.cmake:412-416`). Both CI jobs pass
-   it; an Android build is exempt (that same line excludes `ANDROID`).
+   `-DSDL_UNIX_CONSOLE_BUILD=ON` (**VERIFIED**, `cmake/macros.cmake:412-416`). The desktop job
+   passes it; an Android build is exempt, since the same line excludes `ANDROID`.
 5. The device's `info()` reports `backend = "gles"` and `adapter = GL_RENDERER`, which is the
    line `main.cpp:14866` already prints as `renderer: <backend> on <adapter>` — so the day the
    game itself builds, "which backend is this" needs no new code to answer.
+
+## 12. The first CI runs: what a build machine tells you when you cannot read its log
+
+Milestone 1 has been built by GitHub Actions twice, on 2026-12-27, and both runs were red.
+Neither is *evidence about the phone* — nothing has run on a device yet — so what follows is
+about the harness, and it is why the harness looks the way it does now.
+
+**Reading a failure without the log host.** `gh run view --log` asks
+`results-receiver.actions.githubusercontent.com`, which this workspace cannot reach (only
+`github.com`, `codeload`, `api.github.com`, `npmjs`, `pypi` can). What *is* reachable is
+`GET /repos/{owner}/{repo}/check-runs/{id}/annotations`, and every `::error::` a step echoes
+becomes an annotation. So `android/report-failure.sh` turns the last lines of the job's own
+`ci.log` into annotations, tail first, and a future build can be read from here. **VERIFIED**
+that annotations arrive: the runs above reported `Process completed with exit code 1` and, for
+the reporting step itself, `exit code 4`.
+
+**What the two failures located.** The `probe-apk` job died in the *CMake configure* phase, the
+`desktop` job in the *build* phase. Their text is still unknown; the harness above exists to
+learn it. That is the honest state of Milestone 1: code complete, self-checked where a check
+was possible (§11), and not yet proven by a machine that compiles for `aarch64`.
+
+**Four facts about the runner that were not knowable from the plan.**
+
+1. It has three NDKs (`27.3.13750724`, `29.0.14206865`, `30.0.16248370`), and the environment
+   variable pointing at them is in flux — `ANDROID_NDK_HOME` is being retired in favour of
+   `ANDROID_NDK_LATEST_HOME`, which names the *newest*. `android/build.sh` now prefers the
+   release SDL's own `android-project` asks for (r28), because being compiled by a beta clang
+   is not a property this port needs.
+2. Its Gradle is 9.9.3, which the pinned Android Gradle Plugin 8.7.3 does not accept, so the
+   workflow installs Gradle 8.11.1 and `app/build.gradle` takes its `ndkVersion` from
+   `-POPENBL_NDK_VERSION` rather than guessing one — otherwise Gradle picks a different NDK than
+   the one that produced the `.so` and complains about missing ABIs.
+3. A Gradle project with no `settings.gradle` repositories block cannot resolve the Android
+   plugin at all: it is published on Google's maven, not on the plugin portal (§11's first
+   attempt). Fixed in `android/settings.gradle`.
+4. The workflow's own token was refused when posting a comment on its commit (exit 4 is how
+   `gh` answers an HTTP error), even with `permissions: contents: write`; the attempt stays as a
+   second channel and `|| echo`s, so a refusal cannot hide the annotations.
+
+**What is still needed from a human, either way:** the text of a red step, which is openable on
+the phone at `Actions` → the run → the red job → the red step → *scroll to the bottom*. One
+screenshot of those last thirty lines answers more than another ten builds.
