@@ -26,6 +26,9 @@ MAX_CHARS = 500
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 # The lines a human wants even when they are far above the end of the log.
+# Marks whose answer is not on their own line.
+LOUD = re.compile(r"FAILED:|CMake Error|What went wrong|Stack trace|PLEASE submit")
+
 PROGRESS = re.compile(r"^\[\d+/\d+\] (Building|Consolidating|Generating depfile|Scanning|Writing|Automatic)")
 
 HIT = re.compile(
@@ -81,7 +84,15 @@ def main() -> int:
     hits = [n for n, line in enumerate(lines, 1) if HIT.search(line) and n not in tail]
     errs = set()
     for number in hits[-20:]:
-        errs.update(n for n in range(max(1, number - 1), min(total, number + 1) + 1) if lines[n - 1].strip())
+        # A hit gets a little room behind it: ninja writes "FAILED: <output>", then the
+        # whole command on one line, and only then what the compiler said — so the
+        # sentence that matters is three or four lines below the line that matched.
+        back = 1 if not LOUD.search(lines[number - 1]) else 2
+        forward = 8 if LOUD.search(lines[number - 1]) else 1
+        errs.update(
+            n for n in range(max(1, number - back), min(total, number + forward) + 1)
+            if lines[n - 1].strip() and not PROGRESS.search(lines[n - 1])
+        )
 
     keep = sorted(errs | tail)[:MAX_ANNOTATIONS]
 
