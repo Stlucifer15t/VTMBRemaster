@@ -14,15 +14,15 @@ int2 ring_cell(int2 c, int cells) {
     return c - cells * (int2)floor((float2)c / (float)cells);
 }
 
-int cover_cells() { return asint(data[kCoverRow].z); }
+int cover_cells() { return asint(SD_U4(data, kCoverRow).z); }
 
-uint cover_word(uint word) { return data[kCoverStart + word / 4][word % 4]; }
+uint cover_word(uint word) { return SD_U4(data, kCoverStart + word / 4)[word % 4]; }
 
 // The slot of the column at `xy`; false out of the grid's reach.
 bool cover_slot(float2 xy, out uint slot) {
-    const int2 corner = asint(data[kCoverRow].xy);
+    const int2 corner = asint(SD_U4(data, kCoverRow).xy);
     const int cells = cover_cells();
-    const int2 c = (int2)floor(xy / asfloat(data[kCoverRow].w));
+    const int2 c = (int2)floor(xy / asfloat(SD_U4(data, kCoverRow).w));
     const int2 rel = c - corner;
     const int2 m = ring_cell(c, cells);
     slot = (uint)(m.x + m.y * cells);

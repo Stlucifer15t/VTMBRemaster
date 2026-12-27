@@ -32,7 +32,8 @@
 static const uint kFootsteps = 8;
 static const uint kHeader = 11 + kFootsteps;
 
-[[vk::binding(0, 1)]] StructuredBuffer<uint4> data;
+#include "shader_data.hlsli"
+SHADER_DATA_U4(data);
 static const uint kCoverRow = 0;
 static const uint kCoverStart = kHeader;
 
@@ -81,19 +82,19 @@ static const float kFloorStrength = 2.5;
 static const float kFloorFacing = 0.5;
 static const float kFloorCover = 0.3;
 
-float2 depth_to_z() { return asfloat(data[1].xy); }
-float2 focal() { return asfloat(data[1].zw); }
-float2 texel() { return asfloat(data[2].xy); }
-float strength() { return asfloat(data[2].z); }
-float darkening() { return asfloat(data[2].w); }
-float3 eye() { return asfloat(data[6].xyz); }
-float reach() { return asfloat(data[6].w); }
-float rain() { return asfloat(data[9].y); }
-float now() { return asfloat(data[9].z); }
-bool puddles() { return asfloat(data[9].w) > 0.5; }
-bool streets() { return asfloat(data[10].x) > 0.5; }
-bool floors() { return asfloat(data[10].z) > 0.5; }
-bool has_cover() { return asfloat(data[10].w) > 0.5; }
+float2 depth_to_z() { return asfloat(SD_U4(data, 1).xy); }
+float2 focal() { return asfloat(SD_U4(data, 1).zw); }
+float2 texel() { return asfloat(SD_U4(data, 2).xy); }
+float strength() { return asfloat(SD_U4(data, 2).z); }
+float darkening() { return asfloat(SD_U4(data, 2).w); }
+float3 eye() { return asfloat(SD_U4(data, 6).xyz); }
+float reach() { return asfloat(SD_U4(data, 6).w); }
+float rain() { return asfloat(SD_U4(data, 9).y); }
+float now() { return asfloat(SD_U4(data, 9).z); }
+bool puddles() { return asfloat(SD_U4(data, 9).w) > 0.5; }
+bool streets() { return asfloat(SD_U4(data, 10).x) > 0.5; }
+bool floors() { return asfloat(SD_U4(data, 10).z) > 0.5; }
+bool has_cover() { return asfloat(SD_U4(data, 10).w) > 0.5; }
 
 float depth_at(int2 p) {
     uint w, h;
@@ -120,11 +121,11 @@ float2 uv_of(float3 q) { return (q.xy * focal() / q.z) * 0.5 + 0.5; }
 // space has z behind.
 float3 to_world(float3 q) {
     const float4 v = float4(q.xy, -q.z, 1.0);
-    return float3(dot(asfloat(data[3]), v), dot(asfloat(data[4]), v), dot(asfloat(data[5]), v));
+    return float3(dot(asfloat(SD_U4(data, 3)), v), dot(asfloat(SD_U4(data, 4)), v), dot(asfloat(SD_U4(data, 5)), v));
 }
 float3 to_world_dir(float3 d) {
     const float4 v = float4(d.xy, -d.z, 0.0);
-    return float3(dot(asfloat(data[3]), v), dot(asfloat(data[4]), v), dot(asfloat(data[5]), v));
+    return float3(dot(asfloat(SD_U4(data, 3)), v), dot(asfloat(SD_U4(data, 4)), v), dot(asfloat(SD_U4(data, 5)), v));
 }
 
 uint hash_u(uint x) {
@@ -191,9 +192,9 @@ float2 ripple_slope(float2 xy, float t) {
 static const float kStepSeconds = 0.8; // game::WetFootsteps::kRingSeconds.
 float2 step_slope(float2 xy) {
     float2 slope = 0.0;
-    const uint count = min((uint)asfloat(data[10].y), kFootsteps);
+    const uint count = min((uint)asfloat(SD_U4(data, 10).y), kFootsteps);
     for (uint i = 0; i < count; ++i) {
-        const float4 s = asfloat(data[11 + i]);
+        const float4 s = asfloat(SD_U4(data, 11 + i));
         const float2 d = xy - s.xy;
         const float dist = length(d);
         const float x = dist - 3.0 - s.z * 32.0;
@@ -353,14 +354,14 @@ float4 ps_apply(VSOutput input) : SV_Target {
     if (any(slope != 0.0)) {
         // The world's slope as a view-space direction (the view's rotation
         // is the inverse's transposed), its y down as the screen's.
-        const float3 tilt = float3(asfloat(data[3]).x * slope.x + asfloat(data[4]).x * slope.y,
-                                   asfloat(data[3]).y * slope.x + asfloat(data[4]).y * slope.y, 0.0);
+        const float3 tilt = float3(asfloat(SD_U4(data, 3)).x * slope.x + asfloat(SD_U4(data, 4)).x * slope.y,
+                                   asfloat(SD_U4(data, 3)).y * slope.x + asfloat(SD_U4(data, 4)).y * slope.y, 0.0);
         shift = tilt.xy * float2(1.0, -1.0) * (0.018 * 400.0 / max(o.c.z, 400.0));
     }
     // Down the screen: the streaks of a rough wet street; a puddle mirrors
     // sharply.
     static const float kWeights[7] = {0.1995, 0.1760, 0.1210, 0.0648, 0.0270, 0.0088, 0.0022};
-    const float spread = asfloat(data[9].x) * (1.0 - 0.85 * max(o.puddle, polished * kFloorSharpness));
+    const float spread = asfloat(SD_U4(data, 9).x) * (1.0 - 0.85 * max(o.puddle, polished * kFloorSharpness));
     const float2 at = input.uv + shift;
     float4 sum = input_texture.SampleLevel(linear_sampler, at, 0) * kWeights[0];
     float total = kWeights[0];
@@ -376,7 +377,7 @@ float4 ps_apply(VSOutput input) : SV_Target {
     // looking along the street.
     const float facing = saturate(dot(-normalize(o.c), o.n));
     const float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-    const float fog = fog_amount(o.c.z, o.w.z, asfloat(data[7]), asfloat(data[8]));
+    const float fog = fog_amount(o.c.z, o.w.z, asfloat(SD_U4(data, 7)), asfloat(SD_U4(data, 8)));
     const float k = amount * (1.0 - fog);
     const float shown = fresnel * mirrored.a;
     // A puddle darkens what is under it more than a wet street does.

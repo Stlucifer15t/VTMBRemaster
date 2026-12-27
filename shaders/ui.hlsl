@@ -8,7 +8,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> quads;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(quads);
 
 struct VSInput {
     [[vk::location(0)]] float3 corner : POSITION; // x, y in 0..1; z = quad index in this draw.
@@ -22,12 +23,12 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const uint i = (uint)input.corner.z * 3;
-    const float4 rect = quads[i], uv = quads[i + 1];
+    const float4 rect = SD_F4(quads, i), uv = SD_F4(quads, i + 1);
     const float2 pixel = lerp(rect.xy, rect.zw, input.corner.xy);
     VSOutput output;
     output.position = float4(pixel * pc.screen.xy - 1.0, 0.0, 1.0);
     output.uv = lerp(uv.xy, uv.zw, input.corner.xy);
-    output.color = quads[i + 2];
+    output.color = SD_F4(quads, i + 2);
     return output;
 }
 

@@ -16,7 +16,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> particles;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(particles);
 
 static const uint kStride = 5;
 
@@ -37,7 +38,7 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const uint i = (uint)input.corner.z * kStride;
-    const float4 d0 = particles[i], d1 = particles[i + 1], d2 = particles[i + 2], d3 = particles[i + 3];
+    const float4 d0 = SD_F4(particles, i), d1 = SD_F4(particles, i + 1), d2 = SD_F4(particles, i + 2), d3 = SD_F4(particles, i + 3);
     const float3 center = d0.xyz;
     const float half_w = d0.w * 0.5, half_h = d1.x * 0.5;
     float3 world;

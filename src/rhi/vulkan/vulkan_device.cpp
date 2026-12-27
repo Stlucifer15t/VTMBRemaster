@@ -44,6 +44,19 @@ constexpr float kFarDepth = 0.0f; // Depth is reversed: 1 near, 0 far, the great
 // Float render targets (create_render_target: RGBA16_Float), for OpenBL's tone mapping.
 constexpr VkFormat kFloatTargetFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+// Per-draw tables in an RGBA32UI texture instead of a storage buffer
+// (shaders/shader_data.hlsli, docs/ANDROID_GLES.md §6): 1024 texels a row.
+constexpr std::uint32_t kShaderDataWidth = 1024;
+constexpr VkDeviceSize kShaderDataRowBytes = static_cast<VkDeviceSize>(kShaderDataWidth) * 16;
+constexpr VkFormat kShaderDataFormat = VK_FORMAT_R32G32B32A32_UINT;
+// The uniform block the shaders read the block's first texel from.
+struct ShaderDataBlock {
+    std::uint32_t base;
+    std::uint32_t pad0, pad1, pad2;
+};
+#endif
+
 void check(VkResult result, const char* what) {
     if (result != VK_SUCCESS) {
         throw std::runtime_error(std::string("Vulkan: ") + what + " failed (VkResult " + std::to_string(result) + ")");
@@ -243,11 +256,25 @@ struct ShaderDataRing {
         VmaAllocation allocation = nullptr;
         std::byte* base = nullptr;
         VkDescriptorSet set = VK_NULL_HANDLE;
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        // The texture path: the bytes above are the staging copy, copied into
+        // image (GENERAL layout) in rows; block_buffer holds a ShaderDataBlock
+        // at each block's offset, bound as a dynamic uniform buffer.
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation image_allocation = nullptr;
+        VkImageView image_view = VK_NULL_HANDLE;
+        VkBuffer block_buffer = VK_NULL_HANDLE;
+        VmaAllocation block_allocation = nullptr;
+        std::byte* block_base = nullptr;
+#endif
     };
     std::array<Chunk, kMaxChunks>* chunks = nullptr; // The frame's.
     std::atomic<std::size_t> chunk_count{0};        // How many it has.
     std::function<void(std::size_t)> grow;           // Makes its chunks up to that one.
     VkDeviceSize chunk_size = 0;
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+    bool texture_mode = false;
+#endif
     // Where the next block goes, kept aligned: chunk k holds the offsets
     // from k * chunk_size, each block with kMaxShaderDataSize after it.
     std::atomic<VkDeviceSize> cursor{0};
@@ -256,6 +283,27 @@ struct ShaderDataRing {
     // A block of `size` bytes: its offset. One after another, the blocks
     // fall where they did with one chunk, each at the aligned end of the one before.
     VkDeviceSize place(std::size_t size) {
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        if (texture_mode) {
+            // Whole rows of the texture, so one copy per block does not wrap.
+            const VkDeviceSize aligned = (size + kShaderDataRowBytes - 1) / kShaderDataRowBytes * kShaderDataRowBytes;
+            VkDeviceSize at = cursor.load(std::memory_order_relaxed), start = 0;
+            do {
+                start = at;
+                if (start % chunk_size + aligned > chunk_size) {
+                    start = (start / chunk_size + 1) * chunk_size; // On in the next chunk.
+                }
+            } while (!cursor.compare_exchange_weak(at, start + aligned, std::memory_order_relaxed));
+            const std::size_t k = static_cast<std::size_t>(start / chunk_size);
+            if (k >= kMaxChunks) {
+                throw std::runtime_error("per-frame shader data exhausted");
+            }
+            if (chunk_count.load(std::memory_order_acquire) <= k) {
+                grow(k);
+            }
+            return start;
+        }
+#endif
         const VkDeviceSize aligned = (size + alignment - 1) / alignment * alignment;
         VkDeviceSize at = cursor.load(std::memory_order_relaxed), start = 0;
         do {
@@ -274,6 +322,7 @@ struct ShaderDataRing {
         return start;
     }
     const Chunk& chunk_of(VkDeviceSize offset) const { return (*chunks)[static_cast<std::size_t>(offset / chunk_size)]; }
+    Chunk& chunk_of(VkDeviceSize offset) { return (*chunks)[static_cast<std::size_t>(offset / chunk_size)]; }
 };
 
 // A layout change of some mips and layers of a colour image, waiting on
@@ -352,9 +401,37 @@ public:
             throw std::invalid_argument("bad shader data size");
         }
         const VkDeviceSize offset = ring->place(size);
-        const ShaderDataRing::Chunk& chunk = ring->chunk_of(offset);
+        ShaderDataRing::Chunk& chunk = ring->chunk_of(offset);
         const VkDeviceSize local = offset % ring->chunk_size;
         std::memcpy(chunk.base + local, data, size);
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        if (ring->texture_mode) {
+            // The shaders read an RGBA32UI texture (shaders/shader_data.hlsli):
+            // this block starts at texel local/16, its rows copied into the
+            // image from the staging buffer, and the uniform block says where.
+            const ShaderDataBlock block{static_cast<std::uint32_t>(local / 16), 0, 0, 0};
+            std::memcpy(chunk.block_base + local, &block, sizeof(block));
+            const std::uint32_t rows = static_cast<std::uint32_t>(
+                (static_cast<std::uint64_t>(size) + kShaderDataRowBytes - 1) / kShaderDataRowBytes);
+            VkBufferImageCopy region{};
+            region.bufferOffset = local;
+            region.bufferRowLength = 0; // Tightly packed: kShaderDataWidth texels a row.
+            region.bufferImageHeight = 0;
+            region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            region.imageOffset = {0, static_cast<std::int32_t>(local / kShaderDataRowBytes), 0};
+            region.imageExtent = {kShaderDataWidth, rows, 1};
+            vkCmdCopyBufferToImage(cmd, chunk.buffer, chunk.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+            VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.memoryBarrierCount = 1;
+            dep.pMemoryBarriers = &barrier;
+            vkCmdPipelineBarrier2(cmd, &dep);
+        }
+#endif
         const auto dynamic_offset = static_cast<std::uint32_t>(local);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &chunk.set, 1, &dynamic_offset);
         return {offset};
@@ -722,6 +799,17 @@ public:
             for (auto& f : frames_) {
                 for (std::size_t k = 0; k < f.data_chunks; ++k) {
                     vmaDestroyBuffer(allocator_, f.data[k].buffer, f.data[k].allocation);
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+                    if (f.data[k].image_view) {
+                        vkDestroyImageView(device_, f.data[k].image_view, nullptr);
+                    }
+                    if (f.data[k].image) {
+                        vmaDestroyImage(allocator_, f.data[k].image, f.data[k].image_allocation);
+                    }
+                    if (f.data[k].block_buffer) {
+                        vmaDestroyBuffer(allocator_, f.data[k].block_buffer, f.data[k].block_allocation);
+                    }
+#endif
                 }
                 vkDestroyFence(device_, f.fence, nullptr);
                 vkDestroySemaphore(device_, f.image_available, nullptr);
@@ -1468,6 +1556,11 @@ public:
             check(vmaFlushAllocation(allocator_, frame.data[k].allocation, 0,
                                      std::min(used - k * kShaderDataPerFrame, kShaderDataPerFrame)),
                   "flush shader data");
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+            check(vmaFlushAllocation(allocator_, frame.data[k].block_allocation, 0,
+                                     std::min(used - k * kShaderDataPerFrame, kShaderDataPerFrame)),
+                  "flush shader data block");
+#endif
         }
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1912,6 +2005,29 @@ private:
     }
 
     void create_shader_data_resources() {
+        constexpr std::uint32_t kSets = kFramesInFlight * ShaderDataRing::kMaxChunks;
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        ring_.texture_mode = true;
+        const VkDescriptorSetLayoutBinding bindings[] = {
+            {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+            {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
+             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        };
+        VkDescriptorSetLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        layout_info.bindingCount = 2;
+        layout_info.pBindings = bindings;
+        check(vkCreateDescriptorSetLayout(device_, &layout_info, nullptr, &shader_data_layout_), "shader data layout");
+
+        const VkDescriptorPoolSize sizes[] = {
+            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kSets},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSets},
+        };
+        VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool_info.maxSets = kSets;
+        pool_info.poolSizeCount = 2;
+        pool_info.pPoolSizes = sizes;
+        check(vkCreateDescriptorPool(device_, &pool_info, nullptr, &shader_data_pool_), "shader data pool");
+#else
         const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1,
                                                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1919,13 +2035,13 @@ private:
         layout_info.pBindings = &binding;
         check(vkCreateDescriptorSetLayout(device_, &layout_info, nullptr, &shader_data_layout_), "shader data layout");
 
-        constexpr std::uint32_t kSets = kFramesInFlight * ShaderDataRing::kMaxChunks;
         const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, kSets};
         VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         pool_info.maxSets = kSets;
         pool_info.poolSizeCount = 1;
         pool_info.pPoolSizes = &size;
         check(vkCreateDescriptorPool(device_, &pool_info, nullptr, &shader_data_pool_), "shader data pool");
+#endif
 
         for (Frame& f : frames_) {
             make_data_chunk(f);
@@ -1941,11 +2057,48 @@ private:
         };
     }
 
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+    // One-time layout change of a new shader-data image to GENERAL, the layout
+    // every copy and shader read uses (no further transitions needed).
+    void transition_shader_data_image(VkImage image) {
+        VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        alloc.commandPool = upload_pool_;
+        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        alloc.commandBufferCount = 1;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        check(vkAllocateCommandBuffers(device_, &alloc, &cmd), "vkAllocateCommandBuffers (shader data)");
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer (shader data)");
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &barrier);
+        check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer (shader data)");
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        const std::lock_guard lock(mutex_);
+        check(vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit (shader data)");
+        check(vkQueueWaitIdle(queue_), "vkQueueWaitIdle (shader data)");
+        vkFreeCommandBuffers(device_, upload_pool_, 1, &cmd);
+    }
+#endif
+
     void make_data_chunk(Frame& f) {
         ShaderDataRing::Chunk& c = f.data[f.data_chunks];
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         info.size = kShaderDataPerFrame;
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT; // Staging for the texture copy.
+#else
         info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+#endif
         // Shaders read this for every vertex (bones) and pixel (material
         // params), so keep it in video memory the CPU can write to rather
         // than in system memory across the bus.
@@ -1956,11 +2109,71 @@ private:
         check(vmaCreateBuffer(allocator_, &info, &alloc, &c.buffer, &c.allocation, &out), "shader data buffer");
         c.base = static_cast<std::byte*>(out.pMappedData);
 
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        // The RGBA32UI texture the shaders Load (texelFetch) from: 1024 texels
+        // a row, one row 16 KB, kShaderDataPerFrame / 16 KB rows.
+        VkImageCreateInfo image_info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        image_info.imageType = VK_IMAGE_TYPE_2D;
+        image_info.format = kShaderDataFormat;
+        image_info.extent = {kShaderDataWidth, static_cast<std::uint32_t>(kShaderDataPerFrame / kShaderDataRowBytes), 1};
+        image_info.mipLevels = 1;
+        image_info.arrayLayers = 1;
+        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VmaAllocationCreateInfo image_alloc{};
+        image_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        check(vmaCreateImage(allocator_, &image_info, &image_alloc, &c.image, &c.image_allocation, nullptr),
+              "shader data image");
+        VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view_info.image = c.image;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.format = kShaderDataFormat;
+        view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        check(vkCreateImageView(device_, &view_info, nullptr, &c.image_view), "shader data image view");
+        // A ShaderDataBlock at each placed block's offset (the uniform buffer
+        // is bound with that offset as its dynamic offset).
+        VkBufferCreateInfo block_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        block_info.size = kShaderDataPerFrame;
+        block_info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        VmaAllocationCreateInfo block_alloc{};
+        block_alloc.usage = VMA_MEMORY_USAGE_AUTO;
+        block_alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VmaAllocationInfo block_out{};
+        check(vmaCreateBuffer(allocator_, &block_info, &block_alloc, &c.block_buffer, &c.block_allocation, &block_out),
+              "shader data block buffer");
+        c.block_base = static_cast<std::byte*>(block_out.pMappedData);
+        transition_shader_data_image(c.image);
+#endif
+
         VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         set_info.descriptorPool = shader_data_pool_;
         set_info.descriptorSetCount = 1;
         set_info.pSetLayouts = &shader_data_layout_;
         check(vkAllocateDescriptorSets(device_, &set_info, &c.set), "shader data set");
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+        VkDescriptorImageInfo image_desc{};
+        image_desc.sampler = VK_NULL_HANDLE;
+        image_desc.imageView = c.image_view;
+        image_desc.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        const VkDescriptorBufferInfo block_desc{c.block_buffer, 0, sizeof(ShaderDataBlock)};
+        VkWriteDescriptorSet writes[2]{};
+        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[0].dstSet = c.set;
+        writes[0].dstBinding = 0;
+        writes[0].descriptorCount = 1;
+        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        writes[0].pImageInfo = &image_desc;
+        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[1].dstSet = c.set;
+        writes[1].dstBinding = 1;
+        writes[1].descriptorCount = 1;
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        writes[1].pBufferInfo = &block_desc;
+        vkUpdateDescriptorSets(device_, 2, writes, 0, nullptr);
+#else
         const VkDescriptorBufferInfo buffer_info{c.buffer, 0, kMaxShaderDataSize};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = c.set;
@@ -1968,6 +2181,7 @@ private:
         write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
         write.pBufferInfo = &buffer_info;
         vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+#endif
         ++f.data_chunks;
     }
 

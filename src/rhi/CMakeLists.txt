@@ -6,6 +6,11 @@
 # nothing above it changes.
 option(OPENBL_RHI_VULKAN "Build the Vulkan backend (needs volk, VMA and the Vulkan headers)" ON)
 option(OPENBL_RHI_OPENGL "Build the OpenGL ES backend (Android)" OFF)
+# GLES 3.0 has no SSBOs: per-draw shader data (CommandList::set_shader_data)
+# goes into a RGBA32UI texture instead of a structured buffer, and the shaders
+# read it with texelFetch (shaders/shader_data.hlsli). The Vulkan backend also
+# implements this path so it can be built and compared against the default.
+option(OPENBL_SHADER_DATA_TEXTURE "Store per-draw shader data in an RGBA32UI texture (GLES mode)" OFF)
 
 if(NOT OPENBL_RHI_VULKAN AND NOT OPENBL_RHI_OPENGL)
     message(FATAL_ERROR "rhi: at least one backend must be built (OPENBL_RHI_VULKAN or OPENBL_RHI_OPENGL)")
@@ -23,6 +28,9 @@ if(OPENBL_RHI_VULKAN)
     # The output gamma's pass (Device::set_output_gamma).
     openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/gamma.hlsl vert vs_main openbl_gamma_vs)
     openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/gamma.hlsl frag ps_main openbl_gamma_ps)
+    if(OPENBL_SHADER_DATA_TEXTURE)
+        target_compile_definitions(openbl_rhi PRIVATE OPENBL_SHADER_DATA_TEXTURE=1)
+    endif()
     # Vulkan functions come from volk; VMA must not link or fetch them itself.
     target_compile_definitions(openbl_rhi PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=0)
 

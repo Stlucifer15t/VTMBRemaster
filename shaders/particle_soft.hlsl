@@ -20,7 +20,7 @@ SoftOutput vs_soft(VSInput input) {
     const float4 z = pc.view_projection[2], w = pc.view_projection[3];
     const float x = dot(z.xyz, w.xyz) / dot(w.xyz, w.xyz);
     const uint i = (uint)input.corner.z * kStride;
-    output.soft = float4(x, z.w - x * w.w, particles[i + 3].w, particles[i + 4].x);
+    output.soft = float4(x, z.w - x * w.w, SD_F4(particles, i + 3).w, SD_F4(particles, i + 4).x);
     return output;
 }
 

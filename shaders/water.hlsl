@@ -43,10 +43,11 @@ static const uint kShore = 64;     // ...with the refraction's depth for its sho
 // count (x), the refraction's projection's depth row (a, b, c, d: depth times
 // w = a x + b y + c z + d in view space) and its [0][0] and [1][1], and two
 // rows a lamp: its place and reach, its colour.
-[[vk::binding(0, 1)]] StructuredBuffer<float4> water_data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(water_data);
 
 float4 project(float4 v) {
-    return water_data[3] * v.x + water_data[4] * v.y + water_data[5] * v.z + water_data[6] * v.w;
+    return SD_F4(water_data, 3) * v.x + SD_F4(water_data, 4) * v.y + SD_F4(water_data, 5) * v.z + SD_F4(water_data, 6) * v.w;
 }
 
 struct VSInput {
@@ -87,8 +88,8 @@ static const float kGlintStrength = 4.0;
 // The refraction's view distance at a screen position (ndc), from its depth
 // (its projection is oblique: clipped at the water).
 float refraction_distance(float2 ndc, float depth) {
-    const float4 row = water_data[8];
-    const float2 p = water_data[9].xy;
+    const float4 row = SD_F4(water_data, 8);
+    const float2 p = SD_F4(water_data, 9).xy;
     // Both terms are positive (the depth is reversed, render/projection.hpp):
     // keep the divisor away from zero.
     const float divisor = depth - row.x * ndc.x / p.x - row.y * ndc.y / p.y + row.z;
@@ -97,7 +98,7 @@ float refraction_distance(float2 ndc, float depth) {
 
 float4 ps_main(VSOutput input) : SV_Target {
     const uint flags = (uint)pc.bump_u.w;
-    const float3 to_eye = water_data[0].xyz - input.world;
+    const float3 to_eye = SD_F4(water_data, 0).xyz - input.world;
 
     // The surface's tangent frame: directions of increasing u and v, from the
     // screen-space derivatives (exact on a flat face), and its normal.
@@ -118,7 +119,7 @@ float4 ps_main(VSOutput input) : SV_Target {
         const float2 c = float2(0.6428, 0.7660);
         const float2 uv = input.bump_uv * 0.57;
         const float2 uv2 = float2(c.x * uv.x - c.y * uv.y, c.y * uv.x + c.x * uv.y) +
-                           water_data[0].w * float2(-0.011, 0.017);
+                           SD_F4(water_data, 0).w * float2(-0.011, 0.017);
         const float3 nm2 = normal_map.Sample(texture_sampler, uv2).xyz * 2.0 - 1.0;
         nm = normalize(float3(nm.xy + nm2.xy, nm.z * nm2.z));
         dudv = (dudv + (dudv_map.Sample(texture_sampler, uv2).rg * 2.0 - 1.0)) * 0.6;
@@ -175,9 +176,9 @@ float4 ps_main(VSOutput input) : SV_Target {
         if (enhanced && !(flags & kUnderside)) {
             const float3 v = normalize(to_eye);
             const float3 g = normalize(t * nm.x * 1.6 + b * nm.y * 1.6 + n * nm.z);
-            const uint lamps = (uint)water_data[7].x;
+            const uint lamps = (uint)SD_F4(water_data, 7).x;
             for (uint i = 0; i < lamps; ++i) {
-                const float4 at = water_data[10 + i * 2], color = water_data[11 + i * 2];
+                const float4 at = SD_F4(water_data, 10 + i * 2), color = SD_F4(water_data, 11 + i * 2);
                 const float3 to_lamp = at.xyz - input.world;
                 const float d = length(to_lamp);
                 if (d >= at.w || to_lamp.z <= 0.0) {
@@ -195,8 +196,8 @@ float4 ps_main(VSOutput input) : SV_Target {
         const float c = 1.0 - cos_view;
         cheap += envmap.Sample(texture_sampler, r).rgb * (c * c);
     }
-    const float4 fog_color = water_data[1];
-    const float fog = fog_amount(input.clip.w, input.world.z, fog_color, water_data[2]);
+    const float4 fog_color = SD_F4(water_data, 1);
+    const float fog = fog_amount(input.clip.w, input.world.z, fog_color, SD_F4(water_data, 2));
     expensive = fogged(expensive, fog_color, fog) + (reflected + rim * 0.05) * (1.0 - fog);
     cheap = fogged(saturate(cheap), fog_color, fog);
     return float4(saturate(lerp(expensive, cheap, cheapness)), 1.0);

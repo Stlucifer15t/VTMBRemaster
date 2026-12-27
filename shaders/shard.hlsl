@@ -10,7 +10,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> shards;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(shards);
 
 struct VSInput {
     [[vk::location(0)]] float3 corner : POSITION; // x along right, y along up (0 or 1); z = shard slot.
@@ -25,12 +26,12 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const uint i = 2 + (uint)input.corner.z * 4;
-    const float3 world = shards[i].xyz + shards[i + 1].xyz * input.corner.x + shards[i + 2].xyz * input.corner.y;
+    const float3 world = SD_F4(shards, i).xyz + SD_F4(shards, i + 1).xyz * input.corner.x + SD_F4(shards, i + 2).xyz * input.corner.y;
     VSOutput output;
     output.position = mul(pc.view_projection, float4(world, 1.0));
     // (0, 1), (0, 0), (1, 0), (1, 1) at the corner, + right, + right + up, + up.
     output.uv = float2(input.corner.y, 1.0 - input.corner.x);
-    output.color = shards[i + 3];
+    output.color = SD_F4(shards, i + 3);
     output.depth_z = float2(output.position.w, world.z);
     return output;
 }
@@ -40,6 +41,6 @@ VSOutput vs_main(VSInput input) {
 
 float4 ps_main(VSOutput input) : SV_Target {
     const float4 t = base_texture.Sample(texture_sampler, input.uv);
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, shards[0], shards[1]);
-    return float4(fogged(t.rgb * input.color.rgb, shards[0], fog), t.a * input.color.a);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(shards, 0), SD_F4(shards, 1));
+    return float4(fogged(t.rgb * input.color.rgb, SD_F4(shards, 0), fog), t.a * input.color.a);
 }

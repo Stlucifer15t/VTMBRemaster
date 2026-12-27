@@ -8,7 +8,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> vertices;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(vertices);
 
 struct VSInput {
     [[vk::location(0)]] float slot : POSITION; // The vertex's number.
@@ -22,8 +23,8 @@ struct VSOutput {
 VSOutput vs_main(VSInput input) {
     const uint i = (uint)input.slot * 2;
     VSOutput output;
-    output.position = mul(pc.view_projection, float4(vertices[i].xyz, 1.0));
-    output.color = vertices[i + 1];
+    output.position = mul(pc.view_projection, float4(SD_F4(vertices, i).xyz, 1.0));
+    output.color = SD_F4(vertices, i + 1);
     return output;
 }
 

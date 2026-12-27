@@ -99,6 +99,13 @@ typedef int pid_t;
 #define HAVE_FTELLO 1
 #define HAVE_STRDUP 1
 
+/* configure's test: `va_list a, b; a = b;` fails where va_list is an array
+   (x86-64 Linux); on AArch64 and MSVC it is a struct/pointer and the
+   assignment works, so getargs.c must not take its memcpy branch there. */
+#if defined(__x86_64__) && defined(__linux__) && !defined(__ILP32__)
+#define VA_LIST_IS_ARRAY 1
+#endif
+
 #endif
 
 #endif /* !Py_CONFIG_H */

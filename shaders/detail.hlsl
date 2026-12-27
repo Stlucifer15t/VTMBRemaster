@@ -18,7 +18,8 @@ static const uint kAlphaTest = 1;
 static const uint kTranslucent = 2;
 
 // The fog (2 elements; see color.hlsli).
-[[vk::binding(0, 1)]] StructuredBuffer<float4> fog_data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(fog_data);
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -52,8 +53,8 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kAlphaTest) {
         alpha_test(base.a, pc.alpha_ref);
     }
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_data[0], fog_data[1]);
-    const float3 color = fogged(to_gamma(to_linear(base.rgb) * input.light), fog_data[0], fog);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(fog_data, 0), SD_F4(fog_data, 1));
+    const float3 color = fogged(to_gamma(to_linear(base.rgb) * input.light), SD_F4(fog_data, 0), fog);
     return float4(color, (pc.flags & kTranslucent) ? base.a : 1.0);
 }
 

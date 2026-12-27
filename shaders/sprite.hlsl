@@ -15,7 +15,8 @@ struct PushConstants {
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
 // The fog (2 elements; see color.hlsli).
-[[vk::binding(0, 1)]] StructuredBuffer<float4> fog_data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(fog_data);
 
 struct VSInput {
     [[vk::location(0)]] float3 corner : POSITION; // x, y in 0..1 (u, v of the picture).
@@ -42,7 +43,7 @@ VSOutput vs_main(VSInput input) {
 
 float4 ps_main(VSOutput input) : SV_Target {
     const float4 t = sprite.Sample(texture_sampler, input.uv);
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_data[0], fog_data[1]);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(fog_data, 0), SD_F4(fog_data, 1));
     const float a = t.a * pc.color.a;
     const float3 colour = t.rgb * pc.color.rgb;
     if (pc.center.w > 0.5) {
@@ -50,5 +51,5 @@ float4 ps_main(VSOutput input) : SV_Target {
         return float4(colour * a * (1.0 - fog), 0.0);
     }
     // Alpha-blended: towards the fog colour.
-    return float4(fogged(colour, fog_data[0], fog) * a, a);
+    return float4(fogged(colour, SD_F4(fog_data, 0), fog) * a, a);
 }

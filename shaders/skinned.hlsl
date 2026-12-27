@@ -24,7 +24,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> shader_data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(shader_data);
 
 static const uint kAlphaTest = 1;
 static const uint kUnlit = 4;
@@ -92,8 +93,8 @@ struct VSOutput {
 // The model-space ambient cube's light for a unit normal.
 float3 cube_light(float3 n) {
     const float3 n2 = n * n;
-    return n2.x * shader_data[n.x >= 0 ? 0 : 1].rgb + n2.y * shader_data[n.y >= 0 ? 2 : 3].rgb +
-           n2.z * shader_data[n.z >= 0 ? 4 : 5].rgb;
+    return n2.x * SD_F4(shader_data, n.x >= 0 ? 0 : 1).rgb + n2.y * SD_F4(shader_data, n.y >= 0 ? 2 : 3).rgb +
+           n2.z * SD_F4(shader_data, n.z >= 0 ? 4 : 5).rgb;
 }
 
 // The ambient cube and the local lights at a model-space point, unit normal.
@@ -102,12 +103,12 @@ float3 model_light(float3 position, float3 n) {
     if (pc.lights_block != 0) {
         const uint b = pc.lights_block;
         [unroll] for (uint i = 0; i < 2; ++i) {
-            light += local_light(shader_data[b + i * 4], shader_data[b + i * 4 + 1], shader_data[b + i * 4 + 2],
-                                 shader_data[b + i * 4 + 3], position, n);
+            light += local_light(SD_F4(shader_data, b + i * 4), SD_F4(shader_data, b + i * 4 + 1), SD_F4(shader_data, b + i * 4 + 2),
+                                 SD_F4(shader_data, b + i * 4 + 3), position, n);
         }
         [unroll] for (uint d = 0; d < 4; ++d) {
-            light += dynamic_model_light(shader_data[b + 8 + d * 4], shader_data[b + 8 + d * 4 + 1],
-                                         shader_data[b + 8 + d * 4 + 2], shader_data[b + 8 + d * 4 + 3], position, n);
+            light += dynamic_model_light(SD_F4(shader_data, b + 8 + d * 4), SD_F4(shader_data, b + 8 + d * 4 + 1),
+                                         SD_F4(shader_data, b + 8 + d * 4 + 2), SD_F4(shader_data, b + 8 + d * 4 + 3), position, n);
         }
     }
     return light;
@@ -135,7 +136,7 @@ static const float kEyeCatchRise = 0.35; // How far above the view it comes from
 static const float2 kEyeFade = float2(150.0, 400.0);
 
 float3 model_eye() {
-    return shader_data[pc.lights_block + 24].xyz;
+    return SD_F4(shader_data, pc.lights_block + 24).xyz;
 }
 
 // A local light's colour at a point before its angle to the surface, and
@@ -181,7 +182,7 @@ float schlick(float f0, float3 n, float3 v) {
 void skin_local(uint row, float3 position, float3 n, float3 v, float3 scatter, float fresnel, inout float3 diffuse,
                 inout float3 sheen) {
     float3 l;
-    const float3 c = local_radiance(shader_data[row], shader_data[row + 1], shader_data[row + 2], shader_data[row + 3],
+    const float3 c = local_radiance(SD_F4(shader_data, row), SD_F4(shader_data, row + 1), SD_F4(shader_data, row + 2), SD_F4(shader_data, row + 3),
                                     position, l);
     const float ndl = dot(n, l);
     diffuse += c * (saturate(ndl) + scatter * saturate(1.0 - abs(ndl) / kSkinBand));
@@ -200,8 +201,8 @@ float3 skin_light(float3 position, float3 n, float3 v, float amount, out float3 
     skin_local(b, position, n, v, scatter, fresnel, diffuse, sheen);
     skin_local(b + 4, position, n, v, scatter, fresnel, diffuse, sheen);
     [unroll] for (uint d = 0; d < 4; ++d) {
-        diffuse += dynamic_model_light(shader_data[b + 8 + d * 4], shader_data[b + 8 + d * 4 + 1],
-                                       shader_data[b + 8 + d * 4 + 2], shader_data[b + 8 + d * 4 + 3], position, n);
+        diffuse += dynamic_model_light(SD_F4(shader_data, b + 8 + d * 4), SD_F4(shader_data, b + 8 + d * 4 + 1),
+                                       SD_F4(shader_data, b + 8 + d * 4 + 2), SD_F4(shader_data, b + 8 + d * 4 + 3), position, n);
     }
     sheen += cube_light(reflect(-v, n)) * (fresnel * kSkinAround);
     return diffuse;
@@ -210,7 +211,7 @@ float3 skin_light(float3 position, float3 n, float3 v, float amount, out float3 
 // One local light's highlight on an eye.
 float3 eye_local(uint row, float3 position, float3 n, float3 v) {
     float3 l;
-    const float3 c = local_radiance(shader_data[row], shader_data[row + 1], shader_data[row + 2], shader_data[row + 3],
+    const float3 c = local_radiance(SD_F4(shader_data, row), SD_F4(shader_data, row + 1), SD_F4(shader_data, row + 2), SD_F4(shader_data, row + 3),
                                     position, l);
     return dot(n, l) > 0.0 ? c * (pow(saturate(dot(n, normalize(l + v))), kEyeGloss) * kEyeShine) : float3(0, 0, 0);
 }
@@ -249,7 +250,7 @@ float wet_reach(float w, float down) {
 // One local light's highlight on water, `gloss` sharp.
 float3 wet_local(uint row, float3 position, float3 n, float3 v, float gloss) {
     float3 l;
-    const float3 c = local_radiance(shader_data[row], shader_data[row + 1], shader_data[row + 2], shader_data[row + 3],
+    const float3 c = local_radiance(SD_F4(shader_data, row), SD_F4(shader_data, row + 1), SD_F4(shader_data, row + 2), SD_F4(shader_data, row + 3),
                                     position, l);
     return c * (saturate(dot(n, l)) * pow(saturate(dot(n, normalize(l + v))), gloss));
 }
@@ -265,13 +266,13 @@ float3 wet_shine(float3 position, float3 n, float3 v, float3 film, float depth) 
 
 // Model-space direction to world space (envmapped instances only).
 float3 direction_to_world(float3 d) {
-    return float3(dot(shader_data[pc.envmap_block + 1].xyz, d), dot(shader_data[pc.envmap_block + 2].xyz, d),
-                  dot(shader_data[pc.envmap_block + 3].xyz, d));
+    return float3(dot(SD_F4(shader_data, pc.envmap_block + 1).xyz, d), dot(SD_F4(shader_data, pc.envmap_block + 2).xyz, d),
+                  dot(SD_F4(shader_data, pc.envmap_block + 3).xyz, d));
 }
 
 float3 transform(uint bone, float4 v) {
     const uint row = kBoneBase + bone * 3;
-    return float3(dot(shader_data[row], v), dot(shader_data[row + 1], v), dot(shader_data[row + 2], v));
+    return float3(dot(SD_F4(shader_data, row), v), dot(SD_F4(shader_data, row + 1), v), dot(SD_F4(shader_data, row + 2), v));
 }
 
 VSOutput vs_main(VSInput input) {
@@ -280,8 +281,8 @@ VSOutput vs_main(VSInput input) {
     float3 bind_normal = input.normal;
     if (pc.flex_base != 0 && input.flex_slot >= 0) {
         const uint slot = pc.flex_base + (uint)input.flex_slot * 2;
-        bind_position += shader_data[slot].xyz;
-        bind_normal += shader_data[slot + 1].xyz; // Lighting renormalises.
+        bind_position += SD_F4(shader_data, slot).xyz;
+        bind_normal += SD_F4(shader_data, slot + 1).xyz; // Lighting renormalises.
     }
     float3 position = float3(0, 0, 0);
     float3 normal = float3(0, 0, 0);
@@ -297,8 +298,8 @@ VSOutput vs_main(VSInput input) {
     // Simulated cloth replaces the skinned position (both in model space).
     if (pc.cloth_base != 0 && input.cloth != 0) {
         const uint particle = (uint)(abs(input.cloth) - 0.5);
-        position = shader_data[pc.cloth_base + particle].xyz;
-        const float3 n = shader_data[pc.cloth_base + pc.cloth_count + particle].xyz;
+        position = SD_F4(shader_data, pc.cloth_base + particle).xyz;
+        const float3 n = SD_F4(shader_data, pc.cloth_base + pc.cloth_count + particle).xyz;
         if (dot(n, n) > 1e-6) {
             normal = n * sign(input.cloth);
         }
@@ -310,8 +311,8 @@ VSOutput vs_main(VSInput input) {
     output.world = float3(0, 0, 0);
     output.world_normal = float3(0, 0, 1);
     if (pc.envmap_block != 0) {
-        const float4 r0 = shader_data[pc.envmap_block + 1], r1 = shader_data[pc.envmap_block + 2],
-                     r2 = shader_data[pc.envmap_block + 3];
+        const float4 r0 = SD_F4(shader_data, pc.envmap_block + 1), r1 = SD_F4(shader_data, pc.envmap_block + 2),
+                     r2 = SD_F4(shader_data, pc.envmap_block + 3);
         const float4 p = float4(position, 1.0);
         output.world = float3(dot(r0, p), dot(r1, p), dot(r2, p));
         output.world_normal = float3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
@@ -319,10 +320,10 @@ VSOutput vs_main(VSInput input) {
     output.model_normal = normal;
     output.model_tangent = float4(tangent, input.tangent.w);
     output.model_position = position;
-    const float4 tu = shader_data[pc.params_row];
-    const float4 tv = shader_data[pc.params_row + 1];
+    const float4 tu = SD_F4(shader_data, pc.params_row);
+    const float4 tv = SD_F4(shader_data, pc.params_row + 1);
     output.uv = float2(dot(tu.xyz, float3(input.uv, 1.0)), dot(tv.xyz, float3(input.uv, 1.0)));
-    output.detail_uv = input.uv * shader_data[pc.params_row + 7].y;
+    output.detail_uv = input.uv * SD_F4(shader_data, pc.params_row + 7).y;
     output.light = model_light(position, normalize(normal));
     return output;
 }
@@ -346,14 +347,14 @@ float4 ps_colour(VSOutput input) {
         if (pc.flags & kShadowBuild) {
             return encode_shadow_depth(input.depth_z.x);
         }
-        if (feeding_view(shader_data[kFogStart])) {
-            return float4(feeding_light(a > 0.5 ? base.rgb : burn.rgb, shader_data[kFogStart],
-                                        shader_data[kFogStart].xyz - input.model_position, input.model_normal,
+        if (feeding_view(SD_F4(shader_data, kFogStart))) {
+            return float4(feeding_light(a > 0.5 ? base.rgb : burn.rgb, SD_F4(shader_data, kFogStart),
+                                        SD_F4(shader_data, kFogStart).xyz - input.model_position, input.model_normal,
                                         pc.model_z.xyz), 1.0);
         }
         const float3 burnt = to_linear(a > 0.5 ? base.rgb : burn.rgb) * ((pc.flags & kUnlit) ? float3(1, 1, 1) : input.light);
-        const float4 burn_fog_color = shader_data[kFogStart];
-        const float burn_fog = fog_amount(input.depth_z.x, input.depth_z.y, burn_fog_color, shader_data[kFogStart + 1]);
+        const float4 burn_fog_color = SD_F4(shader_data, kFogStart);
+        const float burn_fog = fog_amount(input.depth_z.x, input.depth_z.y, burn_fog_color, SD_F4(shader_data, kFogStart + 1));
         return float4(fogged(to_gamma(burnt), burn_fog_color, burn_fog), 1.0);
     }
     if (pc.flags & kEyes) {
@@ -362,7 +363,7 @@ float4 ps_colour(VSOutput input) {
         // a front projection of the eyeball, the iris disc in the middle.
         float2 iris_uv = (input.uv - 0.5) / kIrisSize + 0.5;
         if (pc.flags & kIrisProjected) {
-            const float4 iu = shader_data[pc.params_row + 4], iv = shader_data[pc.params_row + 5];
+            const float4 iu = SD_F4(shader_data, pc.params_row + 4), iv = SD_F4(shader_data, pc.params_row + 5);
             iris_uv = float2(dot(iu.xyz, input.model_position) + iu.w, dot(iv.xyz, input.model_position) + iv.w);
         }
         const float4 iris = iris_texture.Sample(texture_sampler, iris_uv);
@@ -374,12 +375,12 @@ float4 ps_colour(VSOutput input) {
         // The frame where the pixel is, moved by the dudv value times the
         // amount, in the frame's own size (texbem, after the projection).
         const float2 screen = saturate(input.position.xy * pc.overlay.xy + bend * pc.overlay.z);
-        const float4 tint = shader_data[(uint)pc.overlay.w]; // a: how much of it shows.
+        const float4 tint = SD_F4(shader_data, (uint)pc.overlay.w); // a: how much of it shows.
         float3 refracted = iris_texture.Sample(texture_sampler, screen).rgb * tint.rgb;
         if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
-            refracted = add_envmap(refracted, input.world_normal, shader_data[pc.envmap_block].xyz - input.world,
+            refracted = add_envmap(refracted, input.world_normal, SD_F4(shader_data, pc.envmap_block).xyz - input.world,
                                    envmap, envmap_mask, texture_sampler, input.uv, 1.0, 0,
-                                   shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+                                   SD_F4(shader_data, pc.params_row + 6), SD_F4(shader_data, pc.params_row + 7).x);
         }
         if (tint.a < 1.0) {
             // Partly there: the rest is the frame as it is (what is drawn to starts as its copy).
@@ -399,16 +400,16 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kModulate) {
         // As the world's modulating decals; fog takes it to neutral (0.5).
         // So does a fading body's fade (its alpha in the colour row's).
-        float fog_m = fog_amount(input.depth_z.x, input.depth_z.y, shader_data[kFogStart], shader_data[kFogStart + 1]);
+        float fog_m = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(shader_data, kFogStart), SD_F4(shader_data, kFogStart + 1));
         if (pc.flags & kFade) {
-            fog_m = max(fog_m, 1.0 - shader_data[pc.params_row + 2].a);
+            fog_m = max(fog_m, 1.0 - SD_F4(shader_data, pc.params_row + 2).a);
         }
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), fog_m), 1.0);
     }
-    if (feeding_view(shader_data[kFogStart])) {
+    if (feeding_view(SD_F4(shader_data, kFogStart))) {
         // The light's origin in the model's space here (character_renderer.cpp).
-        const float opacity = shader_data[pc.params_row + 2].a;
-        return float4(feeding_light(base.rgb, shader_data[kFogStart], shader_data[kFogStart].xyz - input.model_position,
+        const float opacity = SD_F4(shader_data, pc.params_row + 2).a;
+        return float4(feeding_light(base.rgb, SD_F4(shader_data, kFogStart), SD_F4(shader_data, kFogStart).xyz - input.model_position,
                                     input.model_normal, pc.model_z.xyz),
                       (pc.flags & kTranslucent) ? base.a * opacity : ((pc.flags & kFade) ? opacity : 1.0));
     }
@@ -441,7 +442,7 @@ float4 ps_colour(VSOutput input) {
     float3 albedo = to_linear(base.rgb);
     // OpenBL's wet characters (docs/RENDERING.md#wet-characters).
     if ((pc.flags & kWet) && !(pc.flags & kUnlit) && pc.lights_block != 0) {
-        const float4 w = shader_data[pc.lights_block + 25]; // Skin, cloth; top and height (model z).
+        const float4 w = SD_F4(shader_data, pc.lights_block + 25); // Skin, cloth; top and height (model z).
         const float down = w.w > 0.0 ? saturate((w.z - input.model_position.z) / w.w) : 0.0;
         const float skin_wet = wet_reach(w.x, down), cloth_wet = wet_reach(w.y, down);
         if (skin_wet + cloth_wet > 0.0) {
@@ -460,13 +461,13 @@ float4 ps_colour(VSOutput input) {
             shine += wet_shine(input.model_position, n, v, film, input.depth_z.x) * (k + c);
         }
     }
-    const float4 tint = shader_data[pc.params_row + 2]; // $color, $alpha.
+    const float4 tint = SD_F4(shader_data, pc.params_row + 2); // $color, $alpha.
     float3 color = albedo * tint.rgb * ((pc.flags & kUnlit) ? float3(1, 1, 1) : light) + shine;
     if (pc.flags & kSelfIllum) {
-        color = lerp(color, albedo * shader_data[pc.params_row + 3].rgb, base.a);
+        color = lerp(color, albedo * SD_F4(shader_data, pc.params_row + 3).rgb, base.a);
     }
-    const float4 fog_color = shader_data[kFogStart];
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, shader_data[kFogStart + 1]);
+    const float4 fog_color = SD_F4(shader_data, kFogStart);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, SD_F4(shader_data, kFogStart + 1));
     float3 encoded = to_gamma(color);
     if (pc.flags & kDetail) {
         encoded = apply_detail(encoded, detail.Sample(texture_sampler, input.detail_uv).rgb);
@@ -474,14 +475,14 @@ float4 ps_colour(VSOutput input) {
     if ((pc.flags & kEnvmap) && pc.envmap_block != 0 && (pc.flags & kBump)) {
         // About the bumped normal, masked by the normal map's alpha before the
         // tint and contrast, as for bump-mapped world surfaces.
-        const float3 env = envmap_reflection(direction_to_world(bumped), shader_data[pc.envmap_block].xyz - input.world,
+        const float3 env = envmap_reflection(direction_to_world(bumped), SD_F4(shader_data, pc.envmap_block).xyz - input.world,
                                              envmap, texture_sampler);
-        encoded = saturate(encoded + envmap_term(env * bump.a, shader_data[pc.params_row + 6],
-                                                 shader_data[pc.params_row + 7].x));
+        encoded = saturate(encoded + envmap_term(env * bump.a, SD_F4(shader_data, pc.params_row + 6),
+                                                 SD_F4(shader_data, pc.params_row + 7).x));
     } else if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
-        encoded = add_envmap(encoded, input.world_normal, shader_data[pc.envmap_block].xyz - input.world, envmap,
+        encoded = add_envmap(encoded, input.world_normal, SD_F4(shader_data, pc.envmap_block).xyz - input.world, envmap,
                              envmap_mask, texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3,
-                             shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+                             SD_F4(shader_data, pc.params_row + 6), SD_F4(shader_data, pc.params_row + 7).x);
     }
     if (pc.flags & kOverlay) {
         return float4(encoded * pc.overlay.rgb * (1.0 - fog), 1.0);

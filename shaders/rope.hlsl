@@ -22,7 +22,8 @@ static const uint kShake = 4; // rope_shake: eye.w is the time.
 static const uint kLive = 8;  // A rope that moves: its nodes follow the fog's two elements.
 
 // The fog (2 elements; see color.hlsli), then a moving rope's nodes.
-[[vk::binding(0, 1)]] StructuredBuffer<float4> fog_data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(fog_data);
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION; // On the rope's centre line.
@@ -57,12 +58,12 @@ float3 node_shake(float node, float last, float time) {
 // A moving rope's node; past either end, the end link mirrored (as anim::rope_curve).
 float3 live_node(int i, int last) {
     if (i < 0) {
-        return 2.0 * fog_data[2].xyz - fog_data[3].xyz;
+        return 2.0 * SD_F4(fog_data, 2).xyz - SD_F4(fog_data, 3).xyz;
     }
     if (i > last) {
-        return 2.0 * fog_data[2 + last].xyz - fog_data[1 + last].xyz;
+        return 2.0 * SD_F4(fog_data, 2 + last).xyz - SD_F4(fog_data, 1 + last).xyz;
     }
-    return fog_data[2 + i].xyz;
+    return SD_F4(fog_data, 2 + i).xyz;
 }
 
 VSOutput vs_main(VSInput input) {
@@ -118,8 +119,8 @@ float4 ps_colour(VSOutput input) {
         const float facing = saturate(bumpmap.Sample(texture_sampler, input.uv).b * 2.0 - 1.0);
         color *= pow(input.light * facing, 2.2); // Encoded light x facing, in linear terms.
     }
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_data[0], fog_data[1]);
-    return float4(fogged(to_gamma(color), fog_data[0], fog), 1.0);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(fog_data, 0), SD_F4(fog_data, 1));
+    return float4(fogged(to_gamma(color), SD_F4(fog_data, 0), fog), 1.0);
 }
 
 float4 ps_main(VSOutput input) : SV_Target {

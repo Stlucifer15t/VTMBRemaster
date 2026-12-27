@@ -55,7 +55,8 @@ static const uint kLodNext = 1u << 23;
 // block is followed by its bones' skinning matrices (3 elements each),
 // padded to whole blocks; its vertices' tangent w is the binormal's sign
 // times 1 + the bone each follows.
-[[vk::binding(0, 1)]] StructuredBuffer<float4> material_params;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(material_params);
 static const uint kEye = 2;
 static const uint kDynamicLights = 3;
 static const uint kWindNow = 19;    // The wind (wind.hlsli).
@@ -63,7 +64,7 @@ static const uint kParamsStart = 20;
 static const uint kBlockSize = 13;  // The last two: its bend (render/wind.hpp's WindBend), its tint.
 
 float4 material_param(uint k) {
-    return material_params[kParamsStart + (pc.params_index & 0xFFFF) * 8 + k];
+    return SD_F4(material_params, kParamsStart + (pc.params_index & 0xFFFF) * 8 + k);
 }
 
 struct VSInput {
@@ -105,13 +106,13 @@ float3 cube_light(float3 n) {
 }
 
 uint instance_block() {
-    return (uint)material_params[kEye].w + (pc.params_index >> 16) * kBlockSize;
+    return (uint)SD_F4(material_params, kEye).w + (pc.params_index >> 16) * kBlockSize;
 }
 
 // The instance's model-to-world rows (envmapped instances only).
 float3x4 model_to_world() {
     const uint block = instance_block() + 8;
-    return float3x4(material_params[block], material_params[block + 1], material_params[block + 2]);
+    return float3x4(SD_F4(material_params, block), SD_F4(material_params, block + 1), SD_F4(material_params, block + 2));
 }
 
 // The ambient cube and the local lights at a model-space point, unit normal.
@@ -120,8 +121,8 @@ float3 model_light(float3 position, float3 n) {
     if (pc.flags & kLights) {
         const uint b = instance_block();
         [unroll] for (uint i = 0; i < 2; ++i) {
-            light += local_light(material_params[b + i * 4], material_params[b + i * 4 + 1],
-                                 material_params[b + i * 4 + 2], material_params[b + i * 4 + 3], position, n);
+            light += local_light(SD_F4(material_params, b + i * 4), SD_F4(material_params, b + i * 4 + 1),
+                                 SD_F4(material_params, b + i * 4 + 2), SD_F4(material_params, b + i * 4 + 3), position, n);
         }
         // Dynamic lights, in the world.
         const float3x4 m = model_to_world();
@@ -129,12 +130,12 @@ float3 model_light(float3 position, float3 n) {
         const float3 world_n = normalize(mul(m, float4(n, 0.0)));
         float3 dynamic = 0.0;
         [unroll] for (uint d = 0; d < 4; ++d) {
-            dynamic += dynamic_model_light(material_params[kDynamicLights + d * 4],
-                                           material_params[kDynamicLights + d * 4 + 1],
-                                           material_params[kDynamicLights + d * 4 + 2],
-                                           material_params[kDynamicLights + d * 4 + 3], world, world_n);
+            dynamic += dynamic_model_light(SD_F4(material_params, kDynamicLights + d * 4),
+                                           SD_F4(material_params, kDynamicLights + d * 4 + 1),
+                                           SD_F4(material_params, kDynamicLights + d * 4 + 2),
+                                           SD_F4(material_params, kDynamicLights + d * 4 + 3), world, world_n);
         }
-        light += dynamic * material_params[b + 12].rgb;
+        light += dynamic * SD_F4(material_params, b + 12).rgb;
     }
     return light;
 }
@@ -143,15 +144,15 @@ VSOutput vs_main(VSInput input) {
     VSOutput output;
     if (pc.flags & kSkinned) {
         const uint bone = instance_block() + kBlockSize + ((uint)abs(input.tangent.w) - 1) * 3;
-        const float3x4 s = float3x4(material_params[bone], material_params[bone + 1], material_params[bone + 2]);
+        const float3x4 s = float3x4(SD_F4(material_params, bone), SD_F4(material_params, bone + 1), SD_F4(material_params, bone + 2));
         input.position = mul(s, float4(input.position, 1.0));
         input.normal = mul(s, float4(input.normal, 0.0));
         input.tangent = float4(mul(s, float4(input.tangent.xyz, 0.0)), sign(input.tangent.w));
     }
     if (pc.flags & kWind) {
         const float3x4 m = model_to_world();
-        const float4 bend = material_params[instance_block() + 11]; // Pivot, per height, bend, flutter.
-        const float3 now = material_params[kWindNow].xyz;
+        const float4 bend = SD_F4(material_params, instance_block() + 11); // Pivot, per height, bend, flutter.
+        const float3 now = SD_F4(material_params, kWindNow).xyz;
         const float h = saturate((input.position.z - bend.x) * bend.y);
         const float2 push = wind_push(float2(m[0].w, m[1].w), now);
         float3 by = float3(push * bend.z * (bend.y > 0.0 ? h * h : h), 0.0);
@@ -170,7 +171,7 @@ VSOutput vs_main(VSInput input) {
     output.world = float3(0, 0, 0);
     output.world_normal = float3(0, 0, 1);
     // (kLights: the instance has a block, so its rows.)
-    if ((pc.flags & kEnvmap) || ((pc.flags & kLights) && feeding_view(material_params[0]))) {
+    if ((pc.flags & kEnvmap) || ((pc.flags & kLights) && feeding_view(SD_F4(material_params, 0)))) {
         const float3x4 m = model_to_world();
         output.world =mul(m, float4(input.position, 1.0));
         output.world_normal = mul(m, float4(input.normal, 0.0));
@@ -206,13 +207,13 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kModulate) {
         // As the world's modulating decals: 2 * src * dst on encoded values;
         // fog and the prop's fade take it to neutral (0.5).
-        const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
+        const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(material_params, 0), SD_F4(material_params, 1));
         const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
         return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), max(fog, 1.0 - fade)), 1.0);
     }
-    if (feeding_view(material_params[0])) {
+    if (feeding_view(SD_F4(material_params, 0))) {
         const float shown = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
-        return float4(feeding_light(base.rgb, material_params[0], material_params[0].xyz - input.world,
+        return float4(feeding_light(base.rgb, SD_F4(material_params, 0), SD_F4(material_params, 0).xyz - input.world,
                                     input.world_normal, float3(0, 0, 1)),
                       ((pc.flags & kTranslucent) ? base.a * material_param(2).a : 1.0) * shown);
     }
@@ -230,7 +231,7 @@ float4 ps_colour(VSOutput input) {
     if (pc.flags & kSelfIllum) {
         color = lerp(color, albedo * material_param(3).rgb, base.a);
     }
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(material_params, 0), SD_F4(material_params, 1));
     float3 encoded = to_gamma(color);
     if (pc.flags & kDetail) {
         encoded = apply_detail(encoded, detail.Sample(texture_sampler, input.detail_uv).rgb);
@@ -239,14 +240,14 @@ float4 ps_colour(VSOutput input) {
         // About the bumped normal, masked by the normal map's alpha before the
         // tint and contrast, as for bump-mapped world surfaces.
         const float3 normal = mul(model_to_world(), float4(bumped, 0.0));
-        const float3 env = envmap_reflection(normal, material_params[kEye].xyz - input.world, envmap, texture_sampler);
+        const float3 env = envmap_reflection(normal, SD_F4(material_params, kEye).xyz - input.world, envmap, texture_sampler);
         encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
     } else if (pc.flags & kEnvmap) {
-        encoded = add_envmap(encoded, input.world_normal, material_params[kEye].xyz - input.world, envmap, envmap_mask,
+        encoded = add_envmap(encoded, input.world_normal, SD_F4(material_params, kEye).xyz - input.world, envmap, envmap_mask,
                              texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3, material_param(6),
                              material_param(7).x);
     }
-    const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, material_params[0], fog);
+    const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, SD_F4(material_params, 0), fog);
     const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
     return float4(result, ((pc.flags & kTranslucent) ? base.a * tint.a : 1.0) * fade);
 }
@@ -258,8 +259,8 @@ float4 ps_refract(VSOutput input) {
     const float2 at = clamp(input.position.xy / size + dudv * pc.alpha_ref, 0.001, 0.999);
     float3 seen = base_texture2.SampleLevel(texture_sampler, at, 0).rgb * asfloat(pc.cube_a.xyz);
     if (pc.flags & kEnvmap) {
-        const float3 to_eye = material_params[kEye].xyz - input.world;
-        const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
+        const float3 to_eye = SD_F4(material_params, kEye).xyz - input.world;
+        const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(material_params, 0), SD_F4(material_params, 1));
         // At full strength, as the original adds it.
         const float3 env = envmap_reflection(input.world_normal, to_eye, envmap, texture_sampler);
         seen = saturate(seen + envmap_term(env, material_param(6), material_param(7).x) * (1.0 - fog));

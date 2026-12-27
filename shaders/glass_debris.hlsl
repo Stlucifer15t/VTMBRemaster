@@ -13,7 +13,8 @@ struct PushConstants {
     float4 eye;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
-[[vk::binding(0, 1)]] StructuredBuffer<float4> pieces;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(pieces);
 
 [[vk::binding(0, 0)]] SamplerState texture_sampler;
 [[vk::binding(1, 0)]] Texture2D scene;
@@ -37,10 +38,10 @@ VSOutput vs_main(VSInput input) {
     const uint i = 2 + (uint)input.inside.y * 4;
     const float4 at = float4(input.position, 1.0);
     VSOutput output;
-    output.world = float3(dot(pieces[i], at), dot(pieces[i + 1], at), dot(pieces[i + 2], at));
-    output.normal = float3(dot(pieces[i].xyz, input.normal), dot(pieces[i + 1].xyz, input.normal), dot(pieces[i + 2].xyz, input.normal));
+    output.world = float3(dot(SD_F4(pieces, i), at), dot(SD_F4(pieces, i + 1), at), dot(SD_F4(pieces, i + 2), at));
+    output.normal = float3(dot(SD_F4(pieces, i).xyz, input.normal), dot(SD_F4(pieces, i + 1).xyz, input.normal), dot(SD_F4(pieces, i + 2).xyz, input.normal));
     output.position = mul(pc.view_projection, float4(output.world, 1.0));
-    output.inside = float2(input.inside.x, pieces[i + 3].x);
+    output.inside = float2(input.inside.x, SD_F4(pieces, i + 3).x);
     if (output.inside.y <= 0.0) {
         output.position = 0.0; // Gone, or broken into others.
     }
@@ -57,7 +58,7 @@ float4 ps_main(VSOutput input) : SV_Target {
     float2 size;
     scene.GetDimensions(size.x, size.y);
     const float2 here = input.position.xy / size;
-    const float fog = fog_amount(length(to_eye), input.world.z, pieces[0], pieces[1]);
+    const float fog = fog_amount(length(to_eye), input.world.z, SD_F4(pieces, 0), SD_F4(pieces, 1));
     const float3 round = scene_softer.SampleLevel(texture_sampler, here, 0).rgb;
     // The cubemap is the room's, not the place's: half of it, and half the light here.
     const float3 mirrored = lerp(envmap.SampleLevel(texture_sampler, reflect(-v, n), 0).rgb, round, 0.5);

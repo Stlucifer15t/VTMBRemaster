@@ -11,7 +11,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> quads;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(quads);
 
 struct VSInput {
     [[vk::location(0)]] float3 corner : POSITION; // x along right, y along up (-1 or 1); z = its slot.
@@ -27,13 +28,13 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const uint i = 2 + (uint)input.corner.z * 4;
-    const float3 world = quads[i].xyz + quads[i + 1].xyz * input.corner.x + quads[i + 2].xyz * input.corner.y;
+    const float3 world = SD_F4(quads, i).xyz + SD_F4(quads, i + 1).xyz * input.corner.x + SD_F4(quads, i + 2).xyz * input.corner.y;
     VSOutput output;
     output.position = mul(pc.view_projection, float4(world, 1.0));
     output.uv = input.corner.xy;
-    output.color = quads[i + 3];
+    output.color = SD_F4(quads, i + 3);
     output.depth_z = float2(output.position.w, world.z);
-    output.shape_seed = float2(quads[i].w, frac(dot(quads[i].xy, float2(0.137, 0.271))) * 64.0);
+    output.shape_seed = float2(SD_F4(quads, i).w, frac(dot(SD_F4(quads, i).xy, float2(0.137, 0.271))) * 64.0);
     return output;
 }
 
@@ -62,7 +63,7 @@ float print_shape(float2 p, float seed) {
 }
 
 float4 ps_main(VSOutput input) : SV_Target {
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, quads[0], quads[1]);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(quads, 0), SD_F4(quads, 1));
     float shape;
     if (input.shape_seed.x < 0.5) {
         // The ground darkened: the fog over it stays as it is.
@@ -80,5 +81,5 @@ float4 ps_main(VSOutput input) : SV_Target {
         shape = saturate(1.0 - r);
         shape = shape * (2.0 - shape);
     }
-    return float4(fogged(input.color.rgb, quads[0], fog), input.color.a * shape);
+    return float4(fogged(input.color.rgb, SD_F4(quads, 0), fog), input.color.a * shape);
 }

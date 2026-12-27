@@ -12,7 +12,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<float4> segments;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(segments);
 
 struct VSInput {
     [[vk::location(0)]] float3 corner : POSITION; // x across (-1, 1), y along (-1 start, 1 end); z = segment index.
@@ -26,7 +27,7 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const uint i = (uint)input.corner.z * 4;
-    const float4 d0 = segments[i], d1 = segments[i + 1], d2 = segments[i + 2], d3 = segments[i + 3];
+    const float4 d0 = SD_F4(segments, i), d1 = SD_F4(segments, i + 1), d2 = SD_F4(segments, i + 2), d3 = SD_F4(segments, i + 3);
     const bool at_end = input.corner.y > 0.0;
     const float3 p = at_end ? d1.xyz : d0.xyz;
     const float3 axis = d1.xyz - d0.xyz;

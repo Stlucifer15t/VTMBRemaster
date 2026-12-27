@@ -179,6 +179,21 @@ jobs:
           test ! -e build/desktop/src/rhi/CMakeFiles/openbl_rhi.dir/opengl/gles_device.cpp.o
           echo "vulkan backend built, gles backend left out, as before"
 
+      # Milestone 2.5's GLES-mode shader data (shaders/shader_data.hlsli,
+      # OPENBL_SHADER_DATA_TEXTURE): compile the shaders with the texture branch
+      # and the Vulkan backend's texture path, so the configuration cannot rot.
+      # Runs even if the default build above failed (e.g. the pre-existing
+      # CPython 2.1 build): openbl_rhi and openbl_render do not link Python.
+      - name: Configure and build the texture shader-data configuration
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -S . -B build/desktop-sdtex -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DOPENBL_WITH_FFMPEG=OFF -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DOPENBL_SHADER_DATA_TEXTURE=ON 2>&1 | tee -a ci.log
+          cmake --build build/desktop-sdtex --target openbl_rhi openbl_render 2>&1 | tee -a ci.log
+          test -f build/desktop-sdtex/src/rhi/CMakeFiles/openbl_rhi.dir/vulkan/vulkan_device.cpp.o
+          echo "texture shader-data configuration built"
+
       - name: Show what the failing command said
         if: failure()
         # The reason, in full, wherever the build buried it: the block that starts at the

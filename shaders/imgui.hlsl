@@ -8,7 +8,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<uint> words;
+#include "shader_data.hlsli"
+SHADER_DATA_U(words);
 
 struct VSInput {
     [[vk::location(0)]] float index : POSITION; // The vertex's number in this draw.
@@ -22,11 +23,11 @@ struct VSOutput {
 
 VSOutput vs_main(VSInput input) {
     const uint i = (uint)input.index * 5;
-    const float2 pixel = float2(asfloat(words[i]), asfloat(words[i + 1])) - pc.screen.zw;
-    const uint c = words[i + 4];
+    const float2 pixel = float2(asfloat(SD_U(words, i)), asfloat(SD_U(words, i + 1))) - pc.screen.zw;
+    const uint c = SD_U(words, i + 4);
     VSOutput output;
     output.position = float4(pixel * pc.screen.xy - 1.0, 0.0, 1.0);
-    output.uv = float2(asfloat(words[i + 2]), asfloat(words[i + 3]));
+    output.uv = float2(asfloat(SD_U(words, i + 2)), asfloat(SD_U(words, i + 3)));
     output.color = float4(c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff, c >> 24) / 255.0;
     return output;
 }

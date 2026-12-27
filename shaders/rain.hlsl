@@ -43,7 +43,8 @@ struct PushConstants {
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-[[vk::binding(0, 1)]] StructuredBuffer<uint4> data;
+#include "shader_data.hlsli"
+SHADER_DATA_U4(data);
 static const uint kCoverRow = 0;
 static const uint kCoverStart = kHeader;
 
@@ -60,25 +61,25 @@ float hash_f(uint x) {
     return (float)(hash_u(x) & 0xffffffu) / 16777216.0;
 }
 
-float intensity() { return asfloat(data[1].x); }
-float flash() { return asfloat(data[1].y); }
-float now() { return asfloat(data[1].z); }
-float exposure() { return asfloat(data[1].w); }
-float2 wind() { return asfloat(data[2].xy); }
-float fall_speed() { return asfloat(data[2].z); }
-float2 drift() { return asfloat(data[7].yz); }
+float intensity() { return asfloat(SD_U4(data, 1).x); }
+float flash() { return asfloat(SD_U4(data, 1).y); }
+float now() { return asfloat(SD_U4(data, 1).z); }
+float exposure() { return asfloat(SD_U4(data, 1).w); }
+float2 wind() { return asfloat(SD_U4(data, 2).xy); }
+float fall_speed() { return asfloat(SD_U4(data, 2).z); }
+float2 drift() { return asfloat(SD_U4(data, 7).yz); }
 
 #include "rain_cover.hlsli"
 
 // The light on falling water at `p`, seen from `eye`: the sky's, the lamps'
 // (scattered forward: brightest with the lamp behind the drop), lightning's.
 float3 rain_light(float3 p, float3 eye) {
-    float3 light = asfloat(data[4].xyz);
-    const uint count = min(asuint(data[3].w), kMaxLights);
+    float3 light = asfloat(SD_U4(data, 4).xyz);
+    const uint count = min(asuint(SD_U4(data, 3).w), kMaxLights);
     const float3 to_eye = normalize(eye - p);
     for (uint i = 0; i < count; ++i) {
-        const float4 a = asfloat(data[8 + i * 2]);
-        const float3 color = asfloat(data[9 + i * 2].xyz);
+        const float4 a = asfloat(SD_U4(data, 8 + i * 2));
+        const float3 color = asfloat(SD_U4(data, 9 + i * 2).xyz);
         const float3 d = p - a.xyz;
         const float dist = length(d);
         float fall = saturate(1.0 - dist / a.w);
@@ -92,7 +93,7 @@ float3 rain_light(float3 p, float3 eye) {
 }
 
 float fog_of(float view_depth, float z) {
-    return fog_amount(view_depth, z, asfloat(data[5]), asfloat(data[6]));
+    return fog_amount(view_depth, z, asfloat(SD_U4(data, 5)), asfloat(SD_U4(data, 6)));
 }
 
 struct VSInput {
@@ -142,7 +143,7 @@ VSOutput vs_drop(VSInput input) {
     fade *= smoothstep(12.0, 40.0, near);
     // A streak: the drop's path past the camera over the exposure, at least
     // a few units long.
-    const float3 moved = velocity - asfloat(data[3].xyz);
+    const float3 moved = velocity - asfloat(SD_U4(data, 3).xyz);
     float3 trail = moved * exposure();
     const float len = length(trail);
     if (len < 6.0) {
@@ -154,7 +155,7 @@ VSOutput vs_drop(VSInput input) {
     across = dot(across, across) > 1e-8 ? normalize(across) : float3(1, 0, 0);
     // At least a pixel wide, its light spread over the pixel.
     const float4 clip_at = mul(pc.view_projection, float4(p, 1.0));
-    const float pixel = max(clip_at.w, 1.0) * asfloat(data[7].x);
+    const float pixel = max(clip_at.w, 1.0) * asfloat(SD_U4(data, 7).x);
     const float half_width = max(kDropRadius, pixel * 0.5);
     const float thin = kDropRadius / half_width;
     const float3 world = at + across * (input.corner.x * half_width);
@@ -207,7 +208,7 @@ VSOutput vs_splash(VSInput input) {
     // Lying on the ground: a ripple spreading from where the drop struck.
     // At least a pixel across, its light spread over it.
     const float4 clip_at = mul(pc.view_projection, float4(p, 1.0));
-    const float pixel = max(clip_at.w, 1.0) * asfloat(data[7].x);
+    const float pixel = max(clip_at.w, 1.0) * asfloat(SD_U4(data, 7).x);
     const float true_size = 3.0 + 3.0 * hash_f(seed + 2u);
     const float size = max(true_size, pixel);
     const float spread = (true_size / size) * (true_size / size);
@@ -290,7 +291,7 @@ float4 ps_curtain(VSOutput input) : SV_Target {
     // Fainter far off and towards its top and bottom edges.
     float fade = (1.0 - smoothstep(eye.z + 700.0, eye.z + 1200.0, p.z)) * smoothstep(eye.z - 600.0, eye.z - 350.0, p.z);
     fade *= 1.0 - 0.25 * (float)layer;
-    const float alpha = asfloat(data[4].w) * fade * (1.0 - fog_of(depth, p.z));
+    const float alpha = asfloat(SD_U4(data, 4).w) * fade * (1.0 - fog_of(depth, p.z));
     return float4(to_gamma(rain_light(p, eye)) * (saturate(v) * alpha), 0.0);
 }
 

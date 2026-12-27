@@ -20,7 +20,8 @@ struct PushConstants {
 // where the light is (xyz, w 1), or the way towards it (w 0); and (how dark
 // its shadow is, 0 none; uv per unit across at unit depth; the distance to
 // the character's centre; the blob's half height, in units).
-[[vk::binding(0, 1)]] StructuredBuffer<float4> shader_data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(shader_data);
 
 static const uint kLights = 3;
 static const uint kLightBase = 3;
@@ -83,7 +84,7 @@ struct SkinnedInput {
 
 float3 bone_transform(uint bone, float4 p) {
     const uint b = kReceiverBones + bone * 3;
-    return float3(dot(shader_data[b], p), dot(shader_data[b + 1], p), dot(shader_data[b + 2], p));
+    return float3(dot(SD_F4(shader_data, b), p), dot(SD_F4(shader_data, b + 1), p), dot(SD_F4(shader_data, b + 2), p));
 }
 
 VSOutput vs_skinned(SkinnedInput input) {
@@ -96,8 +97,8 @@ VSOutput vs_skinned(SkinnedInput input) {
             normal += w * bone_transform(input.bones[k], float4(input.normal, 0.0));
         }
     }
-    const float4 r0 = shader_data[kReceiverRows], r1 = shader_data[kReceiverRows + 1],
-                 r2 = shader_data[kReceiverRows + 2];
+    const float4 r0 = SD_F4(shader_data, kReceiverRows), r1 = SD_F4(shader_data, kReceiverRows + 1),
+                 r2 = SD_F4(shader_data, kReceiverRows + 2);
     const float4 p = float4(position, 1.0);
     const float3 n = normalize(float3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal)) + 1e-6);
     const float3 world = float3(dot(r0, p), dot(r1, p), dot(r2, p)) + n * kSkinnedOffset;
@@ -112,8 +113,8 @@ VSOutput vs_skinned(SkinnedInput input) {
 // OpenBL's: a prop entity in the shadow, its model moved to where it is now
 // by the rows at kReceiverRows, pushed kSkinnedOffset off its surface.
 VSOutput vs_model(VSInput input) {
-    const float4 r0 = shader_data[kReceiverRows], r1 = shader_data[kReceiverRows + 1],
-                 r2 = shader_data[kReceiverRows + 2];
+    const float4 r0 = SD_F4(shader_data, kReceiverRows), r1 = SD_F4(shader_data, kReceiverRows + 1),
+                 r2 = SD_F4(shader_data, kReceiverRows + 2);
     const float4 p = float4(input.position, 1.0);
     const float3 n =
         normalize(float3(dot(r0.xyz, input.normal), dot(r1.xyz, input.normal), dot(r2.xyz, input.normal)) + 1e-6);
@@ -169,21 +170,21 @@ float shadow_tap(uint light, float2 uv, float depth, float texels) {
 // How dark light `light`'s shadow is at `world` (0 to 1).
 float light_shadow(uint light, float3 world, float3 normal, float mode, float texels) {
     const uint b = kLightBase + light * 5;
-    const float4 info = shader_data[b + 4];
+    const float4 info = SD_F4(shader_data, b + 4);
     if (info.x <= 0.0) {
         return 0.0;
     }
     const float4 p = float4(world, 1.0);
-    const float depth = dot(shader_data[b + 2], p);
+    const float depth = dot(SD_F4(shader_data, b + 2), p);
     if (depth <= 1.0) {
         return 0.0; // Behind the light.
     }
-    const float2 uv = float2(dot(shader_data[b], p), dot(shader_data[b + 1], p)) / depth * 0.5 + 0.5;
+    const float2 uv = float2(dot(SD_F4(shader_data, b), p), dot(SD_F4(shader_data, b + 1), p)) / depth * 0.5 + 0.5;
     if (any(uv < 0.0) || any(uv > 1.0)) {
         return 0.0;
     }
     // Only where the light reaches: a surface turned from it has none of its light to lose.
-    const float4 at = shader_data[b + 3];
+    const float4 at = SD_F4(shader_data, b + 3);
     const float3 to_light = at.w > 0.5 ? normalize(at.xyz - world) : at.xyz;
     const float facing = saturate(dot(normal, to_light) * 4.0);
     if (facing <= 0.0) {
@@ -235,7 +236,7 @@ float4 ps_main(VSOutput input) : SV_Target {
     const float3 n = normalize(input.normal);
     float3 factor = float3(1.0, 1.0, 1.0);
     // The contact shadow: on the ground round the feet, whatever the light.
-    const float4 feet = shader_data[2];
+    const float4 feet = SD_F4(shader_data, 2);
     if (feet.w > 0.0 && pc.params.z < 0.5) {
         const float across = length(input.world.xy - feet.xy);
         const float below = feet.z - input.world.z;
@@ -251,6 +252,6 @@ float4 ps_main(VSOutput input) : SV_Target {
     factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s1);
     factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s2);
     // 0.5 is neutral for the x2 modulate blend; fog fades the shadow to it.
-    const float fog = fog_amount(input.depth, input.world.z, shader_data[0], shader_data[1]);
+    const float fog = fog_amount(input.depth, input.world.z, SD_F4(shader_data, 0), SD_F4(shader_data, 1));
     return float4(lerp(factor * 0.5, float3(0.5, 0.5, 0.5), fog), 1.0);
 }

@@ -46,8 +46,8 @@ float glass_noise(float x, float seed) {
 
 float3 project_glass(float3 p) { // uv, view depth.
     const float4 q = float4(p, 1.0);
-    const float w = dot(style_values[kGlassView + 3], q);
-    const float2 ndc = float2(dot(style_values[kGlassView], q), dot(style_values[kGlassView + 1], q)) / max(w, 1e-3);
+    const float w = dot(SD_F4(style_values, kGlassView + 3), q);
+    const float2 ndc = float2(dot(SD_F4(style_values, kGlassView), q), dot(SD_F4(style_values, kGlassView + 1), q)) / max(w, 1e-3);
     return float3(ndc * 0.5 + 0.5, w);
 }
 
@@ -55,7 +55,7 @@ float view_distance(float2 uv) {
     uint w, h;
     scene_depth.GetDimensions(w, h);
     const float d = scene_depth.Load(int3(clamp(int2(uv * float2(w, h)), int2(0, 0), int2(w - 1, h - 1)), 0));
-    const float2 t = style_values[kGlassView + 4].xy;
+    const float2 t = SD_F4(style_values, kGlassView + 4).xy;
     return t.y / (d + t.x);
 }
 // The same, without the view model (drawn nearer than anything, and no part
@@ -64,7 +64,7 @@ float scene_distance(float2 uv) {
     uint w, h;
     scene_depth.GetDimensions(w, h);
     const float d = scene_depth.Load(int3(clamp(int2(uv * float2(w, h)), int2(0, 0), int2(w - 1, h - 1)), 0));
-    const float2 t = style_values[kGlassView + 4].xy;
+    const float2 t = SD_F4(style_values, kGlassView + 4).xy;
     return d >= 0.9 ? 1e9 : t.y / (d + t.x);
 }
 
@@ -183,7 +183,7 @@ void add_web(inout Cracks c, float2 p, float seed, float radius, float count, fl
 float luminance(float3 c) { return dot(c, float3(0.3, 0.59, 0.11)); }
 
 float4 ps_glass(VSOutput input) : SV_Target {
-    const float3 to_eye = style_values[kEye].xyz - input.world;
+    const float3 to_eye = SD_F4(style_values, kEye).xyz - input.world;
     const float away = max(length(to_eye), 1.0);
     const float3 v = to_eye / away;
     float3 n = normalize(input.normal);
@@ -197,7 +197,7 @@ float4 ps_glass(VSOutput input) : SV_Target {
     const float3 t = cross(m, s);
     const float pixel = max(length(ddx(input.world)), length(ddy(input.world)));
     const float2 here = project_glass(input.world).xy;
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, style_values[kFogStart], style_values[kFogStart + 1]);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(style_values, kFogStart), SD_F4(style_values, kFogStart + 1));
 
     Cracks cracks;
     cracks.ridge = 0.0;
@@ -205,10 +205,10 @@ float4 ps_glass(VSOutput input) : SV_Target {
     cracks.crush = 0.0;
     cracks.hole = 0.0;
     cracks.web = 0.0;
-    const uint hits = min((uint)style_values[kGlassView + 4].z, kMaxGlassHits);
+    const uint hits = min((uint)SD_F4(style_values, kGlassView + 4).z, kMaxGlassHits);
     for (uint i = 0; i < hits; ++i) {
-        const float4 at = style_values[kGlassHits + i * 2];
-        const float4 how = style_values[kGlassHits + i * 2 + 1];
+        const float4 at = SD_F4(style_values, kGlassHits + i * 2);
+        const float4 how = SD_F4(style_values, kGlassHits + i * 2 + 1);
         const float3 d = input.world - at.xyz;
         if (abs(dot(d, n)) < 6.0) {
             add_web(cracks, float2(dot(d, s), dot(d, t)), at.w, how.x, how.y, how.z, pixel);

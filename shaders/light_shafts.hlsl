@@ -24,7 +24,8 @@ struct PushConstants {
 // its strength (x), its fixture's radius (y), its rays' pattern (z: a seed
 // from its place in the world) and how far its rays reach (w), in
 // full-size pixels.
-[[vk::binding(0, 1)]] StructuredBuffer<float4> data;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(data);
 
 [[vk::binding(0, 0)]] SamplerState linear_sampler;
 [[vk::binding(1, 0)]] Texture2D<float> depth_texture;
@@ -86,7 +87,7 @@ float4 ps_source(VSOutput input) : SV_Target {
     float at = 0.0;
     const uint count = (uint)pc.count;
     for (uint i = 0; i < count; ++i) {
-        const float4 a = data[i * 2];
+        const float4 a = SD_F4(data, i * 2);
         const float d = length((a.xy - uv) * pc.size);
         const float near = smoothstep(a.z - kBehind, a.z - 0.5 * kBehind, z);
         const float far = 1.0 - smoothstep(a.z + 0.5 * kBeyond, a.z + kBeyond, z);
@@ -139,7 +140,7 @@ float4 ps_centre(VSOutput input) : SV_Target {
     if (i >= (uint)pc.count) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
-    const float4 a = data[i * 2], b = data[i * 2 + 1];
+    const float4 a = SD_F4(data, i * 2), b = SD_F4(data, i * 2 + 1);
     const float radius = a.w;
     // The middle of what is bright near the lamp, the brighter the more,
     // fading towards the edge of the radius looked in: it moves smoothly
@@ -183,7 +184,7 @@ float4 ps_march(VSOutput input) : SV_Target {
     float2 middles[8];
     float3 lights[8];
     for (uint j = 0; j < count; ++j) {
-        const float4 a = data[j * 2];
+        const float4 a = SD_F4(data, j * 2);
         lights[j] = centre_texture.Load(int3(j * 2 + 1, 0, 0)).rgb;
         middles[j] = any(lights[j] > 0.0)
                          ? a.xy + decode_middle(centre_texture.Load(int3(j * 2, 0, 0))) * a.w / pc.size
@@ -191,7 +192,7 @@ float4 ps_march(VSOutput input) : SV_Target {
     }
     float3 sum = 0.0;
     for (uint i = 0; i < count; ++i) {
-        const float4 a = data[i * 2], b = data[i * 2 + 1];
+        const float4 a = SD_F4(data, i * 2), b = SD_F4(data, i * 2 + 1);
         const float2 light = middles[i];
         if (light.x < 0.0) {
             continue; // No fixture drawn near it.
@@ -215,13 +216,13 @@ float4 ps_march(VSOutput input) : SV_Target {
             if (near <= 0.0) {
                 continue;
             }
-            const float bx = data[j * 2 + 1].x;
+            const float bx = SD_F4(data, j * 2 + 1).x;
             if (j < i) {
                 own *= 1.0 - near;
                 continue;
             }
             strength = max(strength, bx * near);
-            pattern_seed[group] = data[j * 2 + 1].z;
+            pattern_seed[group] = SD_F4(data, j * 2 + 1).z;
             pattern_w[group] = bx * near;
             weights += bx * near;
             ++group;

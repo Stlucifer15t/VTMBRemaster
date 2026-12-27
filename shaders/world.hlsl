@@ -80,7 +80,8 @@ struct VSOutput {
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
 // rows, envmap tint and contrast, envmap saturation and detail scale).
-[[vk::binding(0, 1)]] StructuredBuffer<float4> style_values;
+#include "shader_data.hlsli"
+SHADER_DATA_F4(style_values);
 static const uint kFogStart = 16;
 static const uint kEye = 18;
 static const uint kDynamicLights = 19;
@@ -89,18 +90,18 @@ static const uint kGlass = 71; // OpenBL's realistic glass: glass.hlsl.
 static const uint kParamsStart = 100;
 
 float style_value(uint style) {
-    return style_values[style >> 2][style & 3];
+    return SD_F4(style_values, style >> 2)[style & 3];
 }
 
 float4 material_param(uint k) {
-    return style_values[kParamsStart + pc.params_index * 8 + k];
+    return SD_F4(style_values, kParamsStart + pc.params_index * 8 + k);
 }
 
 // Night vision, as the original's engine builds its lightmaps under it
 // (engine.dll 0x200702e7): each luxel's colour moves away from its own mean
 // by n / 30 of the way and gains n / 500, and is no less than 0.
 float3 night_vision(float3 luxel) {
-    const float n = style_values[kEye].w;
+    const float n = SD_F4(style_values, kEye).w;
     const float mean = (luxel.r + luxel.g + luxel.b) / 3.0;
     return max(luxel + (luxel - mean) * (n / 30.0) + n / 500.0, 0.0);
 }
@@ -114,9 +115,9 @@ VSOutput vs_main(VSInput input) {
     float3 tangent_s = input.tangent_s;
     float3 tangent_t = input.tangent_t;
     if (pc.transform_row != 0) {
-        const float4 r0 = style_values[pc.transform_row];
-        const float4 r1 = style_values[pc.transform_row + 1];
-        const float4 r2 = style_values[pc.transform_row + 2];
+        const float4 r0 = SD_F4(style_values, pc.transform_row);
+        const float4 r1 = SD_F4(style_values, pc.transform_row + 1);
+        const float4 r2 = SD_F4(style_values, pc.transform_row + 2);
         world = float3(dot(r0.xyz, world) + r0.w, dot(r1.xyz, world) + r1.w, dot(r2.xyz, world) + r2.w);
         normal = float3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
         tangent_s = float3(dot(r0.xyz, tangent_s), dot(r1.xyz, tangent_s), dot(r2.xyz, tangent_s));
@@ -165,11 +166,11 @@ static const float kLampMapSize = 1024.0; // LampShadows::kSize.
 // direction and outer cone, the projection's [2][2] and [3][2].
 float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3 light) {
     const uint r = kLampShadows + i * 9;
-    const float4 color = style_values[r + 5];
+    const float4 color = SD_F4(style_values, r + 5);
     if (color.w <= 0.0) {
         return 0.0;
     }
-    const float4 origin = style_values[r + 4];
+    const float4 origin = SD_F4(style_values, r + 4);
     float3 to = origin.xyz - world;
     const float d = length(to);
     if (d > origin.w || d < 1.0) {
@@ -180,8 +181,8 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     if (facing <= 0.0) {
         return 0.0;
     }
-    const float4 attenuation = style_values[r + 6];
-    const float4 spot = style_values[r + 7];
+    const float4 attenuation = SD_F4(style_values, r + 6);
+    const float4 spot = SD_F4(style_values, r + 7);
     float cone = 1.0;
     if (attenuation.w < 1.5) {
         cone = saturate((dot(-to, spot.xyz) - spot.w) / max(attenuation.w - spot.w, 1e-3));
@@ -190,8 +191,8 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
         }
     }
     const float4 p = float4(world, 1.0);
-    const float4 clip = float4(dot(style_values[r], p), dot(style_values[r + 1], p), dot(style_values[r + 2], p),
-                               dot(style_values[r + 3], p));
+    const float4 clip = float4(dot(SD_F4(style_values, r), p), dot(SD_F4(style_values, r + 1), p), dot(SD_F4(style_values, r + 2), p),
+                               dot(SD_F4(style_values, r + 3), p));
     if (clip.w <= 4.0) {
         return 0.0;
     }
@@ -210,7 +211,7 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     }
     // Percentage-closer filtering over 4 x 4 texels, tent-weighted: what of
     // the area round the point the props are nearer the lamp than.
-    const float2 depth_to_z = style_values[r + 8].xy;
+    const float2 depth_to_z = SD_F4(style_values, r + 8).xy;
     const float bias = 1.0 + clip.w * 0.006;
     const float2 t = uv * kLampMapSize - 0.5;
     const int2 base = (int2)floor(t);
@@ -235,8 +236,8 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
 // terms), left with at least a tenth of it (the light it gathers from
 // everywhere else).
 float3 lamp_shadowed(float3 world, float3 n, float3 light) {
-    if (style_values[kLampShadows + 5].w <= 0.0 && style_values[kLampShadows + 14].w <= 0.0 &&
-        style_values[kLampShadows + 23].w <= 0.0 && style_values[kLampShadows + 32].w <= 0.0) {
+    if (SD_F4(style_values, kLampShadows + 5).w <= 0.0 && SD_F4(style_values, kLampShadows + 14).w <= 0.0 &&
+        SD_F4(style_values, kLampShadows + 23).w <= 0.0 && SD_F4(style_values, kLampShadows + 32).w <= 0.0) {
         return light;
     }
     // Written out: glslang drops calls made in an [unroll] loop (as shadow.hlsl found).
@@ -334,8 +335,8 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
                                inout float3 direction[3]) {
     [unroll] for (uint k = 0; k < 4; ++k) {
         [unroll] for (uint d = 0; d < 4; ++d) {
-            const float4 r0 = style_values[kDynamicLights + d * 4];
-            if (r0.w <= 0.0 || ((uint)style_values[kDynamicLights + d * 4 + 1].w & 1u) != 0u) {
+            const float4 r0 = SD_F4(style_values, kDynamicLights + d * 4);
+            if (r0.w <= 0.0 || ((uint)SD_F4(style_values, kDynamicLights + d * 4 + 1).w & 1u) != 0u) {
                 continue;
             }
             const float3 to_light = r0.xyz - lux.at[k];
@@ -352,7 +353,7 @@ void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout f
                 continue;
             }
             const float3 lit =
-                style_values[kDynamicLights + d * 4 + 1].rgb * (2.0 * (1.0 - distance / reach) * lux.weight[k]);
+                SD_F4(style_values, kDynamicLights + d * 4 + 1).rgb * (2.0 * (1.0 - distance / reach) * lux.weight[k]);
             flat_light += lit;
             const float3 l = to_light * rsqrt(max(dot(to_light, to_light), 1e-6));
             const float3 facing = float3(dot(l, s), dot(l, t), dot(l, n));
@@ -376,8 +377,8 @@ float4 ps_colour(VSOutput input, uint flags) {
     if (flags & kAlphaTest) {
         alpha_test(base.a, pc.alpha_ref);
     }
-    const float4 fog_color = style_values[kFogStart];
-    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, style_values[kFogStart + 1]);
+    const float4 fog_color = SD_F4(style_values, kFogStart);
+    const float fog = fog_amount(input.depth_z.x, input.depth_z.y, fog_color, SD_F4(style_values, kFogStart + 1));
     if (flags & kModulate) {
         // The blend computes 2 * src * dst on encoded values: the original's
         // "2 x texture" in gamma space, exactly. Fog fades it to neutral (0.5).
@@ -412,7 +413,7 @@ float4 ps_colour(VSOutput input, uint flags) {
         const LightmapReads reads = lightmap_reads(lm, cubic);
         const uint read_count = cubic ? 4 : 1;
         const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
-        const bool dynamic_lights = style_values[kDynamicLights].w > 0.0;
+        const bool dynamic_lights = SD_F4(style_values, kDynamicLights).w > 0.0;
         if ((flags & kBump) && input.bump_step > 0.0) {
             // The flat lightmap and each direction's, combined over the
             // styles. The original's lightmap textures hold the directions
@@ -488,8 +489,8 @@ float4 ps_colour(VSOutput input, uint flags) {
                 const Luxels lux = luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy);
                 [unroll] for (uint k = 0; k < 4; ++k) {
                     [unroll] for (uint d = 0; d < 4; ++d) {
-                        light += lux.weight[k] * dynamic_world_light(style_values[kDynamicLights + d * 4],
-                                                                     style_values[kDynamicLights + d * 4 + 1], lux.at[k]);
+                        light += lux.weight[k] * dynamic_world_light(SD_F4(style_values, kDynamicLights + d * 4),
+                                                                     SD_F4(style_values, kDynamicLights + d * 4 + 1), lux.at[k]);
                     }
                 }
             }
@@ -522,10 +523,10 @@ float4 ps_colour(VSOutput input, uint flags) {
         // normal). The normal map's alpha is the mask, whatever the material
         // names, applied before the tint and contrast (lightmappedgeneric_ps20).
         const float3 normal = bump.x * input.tangent_s + bump.y * input.tangent_t + bump.z * normalize(input.normal);
-        const float3 env = envmap_reflection(normal, style_values[kEye].xyz - input.world, envmap, texture_sampler);
+        const float3 env = envmap_reflection(normal, SD_F4(style_values, kEye).xyz - input.world, envmap, texture_sampler);
         encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
     } else if (flags & kEnvmap) {
-        encoded = add_envmap(encoded, input.normal, style_values[kEye].xyz - input.world, envmap, envmap_mask,
+        encoded = add_envmap(encoded, input.normal, SD_F4(style_values, kEye).xyz - input.world, envmap, envmap_mask,
                              texture_sampler, input.uv, base.a, (flags >> kEnvmapMaskShift) & 3, material_param(6),
                              material_param(7).x);
     }
