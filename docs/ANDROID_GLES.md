@@ -1,0 +1,492 @@
+# Running the viewer on Android arm64 with OpenGL ES
+
+Plan for porting `VTMBRemastered`'s map-viewer path to Android (arm64) on the user's phone,
+which is **Mali** (Exynos / Dimensity / Tensor) and offers **Vulkan 1.1** — below the Vulkan
+1.3 the current backend insists on — and therefore needs a **GLES** `rhi::Device` backend.
+
+**Device decisions (2026-12-27, from the user).** GPU family Mali; the backend must run on
+**plain GLES 3.0** (so a 3.1-only feature may not be depended on, though it may be used when
+present — see §6); the game install is reached with **all-files access**
+(`MANAGE_EXTERNAL_STORAGE`, granted in Settings for a sideloaded APK), not by copying the
+files into the app's folder; and Milestone 1 is approved **with** the Vulkan-extension probe
+of §1.
+
+Every claim is marked:
+
+- **VERIFIED** — read in this repository at the file:line given, or in the pinned
+  dependency's source. No device was involved.
+- **UNVERIFIED** — expected, but it needs a phone log or a build to be believed.
+
+Milestone 1 (§9) is now in the tree — `src/probe`, `src/rhi/opengl`, `android/`,
+`.github/workflows/android.yml` — and §11 says what is in it and how each part was
+checked without a phone. Nothing else is implemented. No game files and no
+original-engine code are involved; [LEGAL.md](LEGAL.md) applies to all of it (the port
+reads only the user's own install and OpenBL's own code).
+
+**Terms and state.** The branch base is the single commit `1669a59` (reversed depth), 865
+files, and there is no `.github/workflows` in the repository yet. What the project calls the
+map viewer is `VTMBRemastered --map NAME` with `--pos`, `--angles`, `--screenshot`, `--shots`,
+`--frames`, `--time` (`README.md`, `docs/ROADMAP.md` Phase 1: "Program (first a map viewer)");
+`openbl-cli` reads formats but draws nothing (`-DOPENBL_BUILD_GAME=OFF`, `README.md`). So the
+Android target is the `VTMBRemastered` executable built for `arm64-v8a`, started in `--map`
+mode, and its screenshot path is the phone's way of answering "does it look right" without a
+PC.
+
+## 1. Why GLES and not Vulkan
+
+**VERIFIED** `src/rhi/vulkan/vulkan_device.cpp:1682-1697`: a physical device is only
+considered when `props.apiVersion >= VK_API_VERSION_1.3`, and
+`VkPhysicalDeviceVulkan13Features::dynamicRendering`, `::synchronization2` and
+`VkPhysicalDeviceFeatures2::textureCompressionBC` are all set, and `VK_KHR_swapchain`
+is present. `create_vulkan_device` otherwise throws (`src/rhi/include/openbl/rhi/vulkan.hpp:17-21`).
+So a Vulkan 1.1 phone is excluded by the code, not just by policy.
+
+### 1.1 Could the existing backend run with only the version gate lowered?
+
+A cheaper route exists and costs about thirty lines of probing, so it is worth checking
+before writing a backend: **Vulkan 1.1 + `VK_KHR_dynamic_rendering` +
+`VK_KHR_synchronization2`** provides exactly the two 1.3 features the backend uses, and
+`VK_KHR_swapchain` has been mandatory on Android since Vulkan support began. Milestone 1's
+log answers it.
+
+On a **Mali** device two things make that route unlikely, and one of them is a code fact
+rather than a driver guess:
+
+- The gate is not only the version. `vulkan_device.cpp:1689` also insists on the
+  **`textureCompressionBC` feature**, and the BC path is load-bearing: `texture_upload.cpp`
+  hands DXT1/3/5 blocks straight to the GPU (§4.5). Mali has no BC anywhere — not in GLES,
+  and Vulkan drivers follow suit (Android requires ETC2, and ASTC since 2021; BC is not
+  required) — **UNVERIFIED**, but Milestone 1's probe queries `formatProperties` for
+  `VK_FORMAT_BC1_RGBA_UNORM_BLOCK` so it is settled by a log line, not by folklore.
+- So the honest cheap route is: lower the 1.3 gate **and** make the device report "no BC" so
+  the existing `formats::decode_to_rgba8` path is taken. That is §4.5's work either way, and
+  it is much less than a new backend — worth doing first if the probe comes back with the
+  two extensions.
+
+If the probe says no, GLES is the only way, which is what the rest of this document assumes.
+
+**VERIFIED** `docs/ARCHITECTURE.md:48-60` (decision 4): the RHI was *designed* for two
+backends, "Vulkan (Windows and Linux) and Direct3D 12 (Windows)", and its prose already maps
+each concept onto a second API ("a Vulkan descriptor set or a D3D12 descriptor table", "push
+constants (root constants in D3D12)", "DXC will produce DXIL"). **No D3D12 backend exists in
+the tree** — grepping `d3d12|dxgi` over `src`, `tools`, `cmake` finds only comments about
+Direct3D *behaviour* (`RENDERING.md:393`'s winding, `character_renderer.cpp`) — so a GLES
+backend would be the second implementation of a seam that was drawn for one, and the D3D12
+plan is the closest thing to a written guide for it.
+
+## 2. Where the graphics API actually lives
+
+**VERIFIED** by grepping the tree for `vk`, `Vk`, `vulkan`, `volk`: 21 files, but the API
+is really touched in only four places.
+
+| Place | What it holds |
+|---|---|
+| `src/rhi/vulkan/vulkan_device.cpp` (2,407 lines) + `vma_impl.cpp` | Everything Vulkan. 416 API references. The only backend. |
+| `src/rhi/include/openbl/rhi/vulkan.hpp` (22 lines) | `VulkanOptions{validation, vsync}`, `create_vulkan_device(Window&)`. |
+| `src/platform/window.hpp:191-193`, `window.cpp:4, 420-434` | `vulkan_instance_extensions()` and `create_vulkan_surface()` through SDL3; the window is created with `SDL_WINDOW_VULKAN` (`window.cpp:187`). |
+| `src/app/main.cpp:125, 14860`, `src/editor/main.cpp:10, 130-132` | The two call sites that make a device. |
+
+`src/render/**`, `src/ui/**`, `src/formats/**`, `src/sim/**` include no Vulkan header —
+the RHI's own comment says the interface is the boundary
+(`docs/ARCHITECTURE.md` decision 4, `src/rhi/include/openbl/rhi/rhi.hpp:3-5`). That is the reason this port is
+possible at all.
+
+What the renderers *do* assume, in prose rather than in code:
+
+| Assumption | Where | GLES answer |
+|---|---|---|
+| Depth is reversed: 1 at near (2 units), 0 at far (65,536), cleared to 0, greater kept | `render/projection.hpp:1-10`, `rhi.hpp:150`, compare at `vulkan_device.cpp:1113` | Keep it; see §4.3. |
+| Clip space's +Y is down, so each caller flips `projection[1][1]` | `main.cpp:1191, 4463, 4747`, `camera.cpp:42`, `character_renderer.cpp:2447`, `lamp_shadows.cpp:84`, `editor/preview.cpp:166`, `editor/map_view.cpp:547` | Keep it; SPIRV-Cross negates `gl_Position.y` for us (§5). |
+| Source's clockwise winding stays clockwise in that flipped space | `world_renderer.cpp:124-127` (`kFrontCounterClockwise = false`) | The y-flip reverses it; the backend swaps the front face. |
+| Cube faces are stored +X, -X, +Y, -Y, +Z, -Z in Source's world axes, and sphere maps are resampled with Vulkan/D3D face axes | `texture_upload.cpp:42-46`, `material_system.cpp:128-131` | GL's cube face axes differ per face; the backend flips the rows/layers it uploads (§4.6). |
+| Pixel shaders encode gamma themselves; no sRGB formats are used | `rhi.hpp:77-80`; no `create_texture` call anywhere asks for `*_sRGB` (grep) | Same: plain `GL_RGBA8`, `glEnable(GL_FRAMEBUFFER_SRGB)` never used. |
+| Textures are BC1/2/3 as shipped | `texture_upload.cpp:15-31, 48-52` | **Decode to RGBA8 instead** (§4.5). |
+
+Shader sources: 30 `.hlsl` + 4 `.hlsli`, compiled by 72 `openbl_add_shader` calls
+(`cmake/Shaders.cmake`, `src/{render,rhi,app,editor}/CMakeLists.txt`). 50 `create_pipeline`
+sites, 30 `create_render_target` sites, 49 `create_bind_group` sites.
+
+## 3. The RHI surface, method by method
+
+`rhi::Device` (`src/rhi/include/openbl/rhi/rhi.hpp`) — what a GLES backend must answer.
+
+| RHI | Vulkan today | GLES 3 |
+|---|---|---|
+| `create_buffer` (`rhi.hpp:258`) | `vkCreateBuffer` + VMA + a staging copy (`vulkan_device.cpp:782-810`) | `glCreateBuffers`, `GL_STATIC_DRAW`; `glNamedBufferData` is not in ES, so `glBindBuffer`+`glBufferData`. |
+| `create_texture` (`rhi.hpp:260`) | `vkCreateImage` + `vkCmdCopyBufferToImage` (`:820-888`) | `glTextureStorage2D` is DSA (not in ES 3.x); use `glTexImage2D` per mip, `glPixelStorei(GL_UNPACK_ALIGNMENT, 1)`. |
+| `begin_uploads` / `end_uploads` (`:266-267`) | one batched command buffer, one wait (`:741-780`, `kUploadBatchBytes` 64 MB) | Keep the batching idea: append CPU-side, upload in one burst, `glFinish`-free (driver syncs per object); a fence if a device proves slow. |
+| `create_sampler` (`:268`) | `VkSampler` (immutable) | `GL_SAMPLER_OBJECT` (`glGenSamplers`) — ES 3.0 core. `max_anisotropy` needs `GL_EXT_texture_filter_anisotropic`; clamp to its `MAX_TEXTURE_MAX_ANISOTROPY_EXT`. |
+| `create_render_target` (`:277-280`) | colour/depth images + MSAA images + a depth copy, resolve modes AVERAGE and SAMPLE_ZERO (`:900-1000`, `:421-445`) | An FBO. Textures for colour (so it can be sampled); `GL_DEPTH_COMPONENT32F` texture for depth, so `depth_texture()` is free (§4.4). MSAA: `glRenderbufferStorageMultisample` + `glBlitFramebuffer` to resolve. `RGBA16_Float` targets need `EXT_color_buffer_float` (or `_half_float`) — query, and fall back to the window format if missing. |
+| `create_pipeline` (`:281`) | `vkCreateGraphicsPipelines` with dynamic rendering (`:1045-1150`) | Compile + link ESSL, then set the uniforms/attributes. State (blend, depth, cull, MSAA sample count) is recorded per pipeline object and applied in `set_pipeline`. |
+| `create_bind_group` (`:283`) | a `VkDescriptorSet`: sampler at binding 0, N textures at 1..N (`:1007-1010`, `:1159-1200`) | Nothing persistent: a bind group is the *list* of (unit → texture, sampler). `set_bind_group` becomes `glBindTextureUnit` + `glBindSampler`. 15 units is the maximum in use (`world_renderer.cpp:1037, 1055`) — ES 3.0 guarantees only 8 fragment units, ES 3.1/3.2 16 (§6). |
+| `begin_frame` / `end_frame` (`:287-289`) | acquire + submit + present, 2 frames in flight (`:1228-1250`, `:1386-1450`) | `eglMakeCurrent` once; draw into the window-sized offscreen FBO; `end_frame` blits it to the default framebuffer with the Y flip (§4.3) and calls `eglSwapBuffers`. Surface loss / rotation → resize the FBOs. |
+| `frame_width/height`, `color_format`, `depth_format` (`:291-294`) | swapchain extent, `D32_SFLOAT` (`:736-739`) | window surface size; report `RGBA8_UNorm` + `D32_Float` after checking the surface format. |
+| `set_output_gamma` (`:300`) | a last pass over the frame (`:1485-1520`) | same pass, same shader. |
+| `set_msaa` / `msaa` (`:306-307`) | up to 8 samples, resolved (`:1197-1220`) | `GL_MAX_SAMPLES` (usually 4 on mobile). Propose 4 max; MSAA off is a legitimate mobile default. |
+| `prepare_float_targets` (`:311`) | builds the float pipeline variant early | same idea; the variant is a `#define`, §5. |
+| `set_vsync` (`:315`) | present mode mailbox/immediate/fifo (`:1874-1883`) | `eglSwapInterval(1 or 0)`. EGL has no immediate present mode, so --no-vsync may only reduce the wait, not beat the panel. **UNVERIFIED.** |
+| `request_capture` / `take_capture` (`:319-320`) | a readback buffer + `vkDeviceWaitIdle` (`:1451-1475`) | `glGetTexImage`-style readback is absent; either sample the target with a shader or make the capture pass render to an FBO and `glReadPixels` it (fastest path: read the offscreen scene target, never the swapchain). |
+| `wait_idle` (`:322`) | `vkDeviceWaitIdle` | `glFinish`. |
+| `CommandList::set_shader_data` (`:186-193`, `kMaxShaderDataSize` 256 KB, props need ~150 KB) | an 8 MB per-frame ring, 256 KB-aligned blocks, bound with a dynamic offset (`:244-270`, `:345-368`) | **An SSBO bound with `glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, ring, offset, size)`** — needs ES 3.1 (§6). |
+| `bind_shader_data(ShaderDataRef)` (`:189`) | rebinds the offset | same, one call. |
+| `push_constants` (`:183`) | `vkCmdPushConstants`, 64 B typical, 80 B for glass (`world_renderer.cpp:1154`) | GL has none: SPIRV-Cross emits the block as a UBO (`emit_push_constant_as_uniform_buffer`, verified in `spirv_glsl.hpp:120`), refreshed per draw from a small ring of buffer ranges. |
+| `set_scissor` top-left origin (`:192`) | `VkRect2D` | `glScissor(x, H - y - h, w, h)`. |
+| `draw_indexed` with 32-bit indices (`:193`, `:323`) | `VK_INDEX_TYPE_UINT32` | `glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, ...)` — ES 3.0 core. |
+| `begin_/resume_/end_render_target`, `clear_depth` (`:198-205`) | dynamic rendering with LOAD/CLEAR + stored depth for resumption (`:380-520`) | bind/keep the FBO; the load-ops map to "skip the clear"; `resume` is a no-op in GL (contents stay). |
+| `copy_to_cube_face`, `generate_mips` (`:211`, `:214`) | `vkCmdBlitImage` into one cube layer; a chain of `vkCmdBlitImage` half-size steps for the mips (`:528-585`) | bind the cube face to an FBO and blit/draw with the face-orientation fix, then `glGenerateMipmap(GL_TEXTURE_CUBE_MAP)` (§4.6). |
+| `record_parallel` (`:225-230`) | secondary command buffers recorded on the job pool (`:2247-2300`) | **Do not override it.** The interface's default already runs the parts serially, which is a legal implementation. GLES contexts are per-thread, so this is how the port starts; the CPU-side work (posing, culling, light tables) keeps its threads. |
+| `format_is_block_compressed`, `format_image_size` (`rhi/format.cpp`) | BC sizes | Same, or 0 by making the GLES device report "no BC" (§4.5). |
+
+## 4. The seven things that genuinely need designing
+
+### 4.1 Shader code: only `spirv` exists
+
+`rhi::ShaderCode` (`rhi.hpp:113-115`) carries `std::span<const std::uint32_t> spirv` and
+nothing else. A GLES device cannot consume SPIR-V. Two ways in:
+
+- **(a) Chosen:** at build time run the *same* glslang step, then SPIRV-Cross
+  SPIR-V → GLSL ES, and embed `.h` arrays like today. `openbl_add_shader` grows a second
+  output; `ShaderCode` grows `std::span<const char> glsl_es` plus a `version`/entry name.
+  The HLSL stays the single source of truth, and the desktop path does not change at all.
+- (b) Write ESSL by hand for a subset — not viable: 72 entry points, 30 files.
+
+### 4.2 One device, two backends, one build
+
+New `src/rhi/gles/{gles_device.cpp,gl_loader.cpp}`, `openbl::rhi::create_gles_device`,
+`src/platform` grows `Window::gl_context` support (`SDL_GL_CreateContext`, which needs
+`SDL_WINDOW_OPENGL` instead of `SDL_WINDOW_VULKAN`: `window.cpp:187`). Selection is an
+option (`--backend gles|vulkan`, plus "gles" whenever `ANDROID`), the desktop presets keep
+building Vulkan, and `ctest` keeps its meaning. `docs/ARCHITECTURE.md` decision 4 gains a
+line.
+
+### 4.3 Depth, Y, winding, scissors — all decided once
+
+With the source of truth being HLSL compiled through SPIR-V to ESSL, SPIRV-Cross already
+has the two knobs (`Options::vertex::fixup_clipspace` and `::flip_vert_y`, verified in
+`spirv_glsl.hpp:173-184`; their command line names are `--fixup-clipspace` and
+`--flip-vert-y`, `main.cpp:1032, 1731-1732, 1484-1485`):
+
+- `vertex.fixup_clipspace = true` rewrites `z` from Vulkan's `[0,w]` to GL's `[-w,w]`.
+  Combined with the default `glDepthRangef(0,1)` the window depth works out to exactly
+  `z/w` of the Vulkan value, so **reversed depth and every `P[3][2]/(depth + P[2][2])`
+  read-back keep working unchanged** (`RENDERING.md#depth`).
+- `vertex.flip_vert_y = true` makes GL's framebuffer behave like Vulkan's (row 0 = top), so
+  the dozen or so shaders that read `SV_Position` in the pixel stage (world, water, rain and
+  its cover, `prop.hlsl:259`'s dudv read, AO, light shafts, floor gloss, wet reflections,
+  footsteps, glass debris, detail, skinned)
+  need no changes, and CPU-side screen rectangles stay right.
+  Consequence: the offscreen image is upside down on the panel, so the backend presents it
+  with one flipped blit at `end_frame` (§3, `begin_frame`).
+- That y-flip reverses triangle orientation → the backend inverts `front_counter_clockwise`
+  and the cull face; `world_renderer.cpp:124-127`'s reasoning then still holds.
+- `set_scissor` is top-left in the interface (`rhi.hpp:192`) → `y_gl = height - y - h`.
+
+Test that this whole block is right: the decal test the current `main` was made for —
+graffiti on `bp_chase_1` walls must not blink (commit 1669a59, `RENDERING.md#depth`).
+
+### 4.4 Depth as a texture
+
+`RenderTarget::depth_texture()` (`rhi.hpp:95`) is how ambient occlusion, soft
+particles, water and glass read the scene (`vulkan_device.cpp:462-503` resolves or copies
+`D32_SFLOAT`). In GL the depth attachment *is* already a `GL_DEPTH_COMPONENT32F` texture:
+sample it with a plain `sampler2D`, filter `GL_NEAREST` (depth textures are not filterable
+in ESSL 3.0), and skip the copy entirely. With MSAA the copy is real: `glBlitFramebuffer`
+of `GL_DEPTH_BUFFER_BIT` from the multisampled FBO to a depth texture (ES 3.0 allows it for
+identical formats, NEAREST). **UNVERIFIED** on the device; the fallback is a small export
+pass into an `R16F`/`R32F` texture (`OES_texture_float_linear` needed for filtering; the
+engine only taps with `texelFetch`-like nearest reads).
+
+### 4.5 Compressed textures
+
+`texture_upload.cpp:15-31` uploads DXT1/3/5 as BC1/2/3 straight to the GPU for single-face
+textures (`:48-52`), and only cube maps and other formats go through
+`formats::decode_to_rgba8` (`:60-70`, `src/formats/image_decode.hpp:16`). The Vulkan device
+*requires* `textureCompressionBC` (`vulkan_device.cpp:1689`). **Mali has no BC at all** (only some Adreno
+drivers expose `GL_EXT_texture_compression_s3tc`), so on this device the decoded path is the
+path, not a fallback. What Mali does have in hardware is **ETC2/EAC** (mandatory in ES 3.0)
+and **ASTC** (`GL_OES_texture_compression_ASTC`, near-universal on Android 9+, **UNVERIFIED**
+until the M1 log). **VERIFIED** the Vulkan backend would refuse the device for the same
+reason: `textureCompressionBC` is a hard requirement at `vulkan_device.cpp:1689`.
+ETC2 is the format for a transcode step, and BC3 → EAC RGBA8 is a byte-for-byte equal size.
+
+Plan, cheapest first:
+
+1. Ask the device: a new `Device::supports_format(Format)`; report BC false → the same
+   `prepare_vtf` takes its existing decoded path (`can_decode_to_rgba8` already covers DXT).
+   Correct on every device, and M3 works with it. Costs memory and bandwidth: BC3 is 1
+   byte/texel, RGBA8 is 4.
+2. Measure: log the map's texture bytes and the process RSS. `la_hub_1` has 906 textures
+   (`ARCHITECTURE.md:122`), the game 10,909 in total (`README.md:24`); a hub at RGBA8 can be
+   several hundred MB, which is the reason this is a milestone question and not a detail.
+3. If it does not fit, transcode BC → **ETC2/EAC** once on the phone into the app's cache
+   dir, keyed by the file's size+mtime, so the second load is fast. ETC2 is a hardware
+   format (8:1 for RGBA, same bytes as BC3), so this restores the memory profile. Needs an
+   encoder added as a build-time-at-run dependency (BSD/MIT licensed, e.g. `etc2comp`) —
+   a separate milestone of its own, and it must not change pixels enough to break parity
+   work (`docs/PARITY.md`).
+
+Also here: `Format::BGRA8_UNorm` (`texture_upload.cpp:29`) → prefer `glTexImage2D` with
+`GL_BGRA_EXT`+`UNSIGNED_BYTE` when `GL_EXT_texture_format_BGRA8888` is listed, else swap
+channels on the CPU.
+
+### 4.6 Cube maps and the map's own cubemaps
+
+Two paths produce cubes: the `.vtf` faces gathered per mip (`texture_upload.cpp:42-46`) and
+the cubemaps OpenBL draws from the map at load (`main.cpp:4760-4780` →
+`copy_to_cube_face` + `generate_mips`). Vulkan/D3D and GL disagree about each face's S/T
+directions, so:
+
+- Upload-time fix (preferred, one table, all sampling code untouched): per face, flip the
+  rows (and swap where the axis tables differ) in `create_texture(cube=true)` and in
+  `copy_to_cube_face`.
+- Or a shader-side vector permutation — 7 `TextureCube` uses, more invasive.
+
+The face order itself (+X,-X,+Y,-Y,+Z,-Z) is the same in both APIs, so only the contents
+move. Accepted by eye: a reflection in wet ground or glass must be upright and un-mirrored,
+and the sky's reflections in `sm_pier_1`/`ch_hub_1` compared with the desktop PNG (M3/M4).
+**UNVERIFIED** — this one is settled by looking, not by a log.
+
+### 4.7 Alpha-to-coverage and float targets are specialization constants
+
+`PipelineDesc` says a pipeline with `alpha_to_coverage` and `blend == Opaque` and samples > 1
+turns the pixel shader's alpha into coverage and sees constant 0 true, and that float
+targets are announced by constant 1 (`rhi.hpp:154-157`, built at
+`vulkan_device.cpp:1052-1062`; up to 8 lazily built variants per pipeline, `:2340-2362`).
+GL has no specialization — but for a non-`vulkan_semantics` target SPIRV-Cross **already
+turns each specialization constant into a `#define`**: it emits
+`#ifndef SPEC_CONSTANT_<id>` / `#define SPEC_CONSTANT_<id> <default>` / `#endif` and a
+`const` alias for it (verified at `spirv_glsl.cpp:3307-3325`, macro named at
+`spirv_glsl.cpp:4154-4156` through `constant_value_macro_name`). So the GLES backend keeps the
+same variant table and simply prefixes its own `#define SPEC_CONSTANT_0 1` lines onto the
+translated source before `glCompileShader` — one translation per shader pair, N cheap GL
+compiles per variant. No re-cross-compile, and no `#define` plumbing in the HLSL.
+
+## 5. Shader conversion, construct by construct
+
+Read from `shaders/*` (counts are greps of that directory).
+
+| HLSL in the tree | Count | ESSL 3.x | Note |
+|---|---|---|---|
+| `Texture2D`, `Texture2D<float>`, `TextureCube` | 57 + 12 + 7 | `sampler2D`, `sampler2D`, `samplerCube` | fine. |
+| `SamplerState` separate from the texture | 26 | combined samplers | **VERIFIED** SPIRV-Cross must be told: `build_combined_image_samplers()` (its `README.md:411` says the call is required for desktop GL/GLES targets, and the emitted names come from `to_combined_image_sampler`, `spirv_glsl.cpp:8365`). |
+| `[[vk::push_constant]] ConstantBuffer<T>` | every stage file | UBO | `emit_push_constant_as_uniform_buffer` (`spirv_glsl.hpp:120`). |
+| `StructuredBuffer<float4\|uint4\|uint>` | 16 + 3 + 1 | `buffer { ... }` SSBO | ES 3.1 (§6). |
+| `[[vk::binding(a,b)]]` sets 0 and 1 | all | `layout(binding=…)` | **VERIFIED** SPIRV-Cross only keeps `binding` when `version >= 310` for ES (`spirv_glsl.cpp:2416-2418`) — another reason for 3.1. |
+| `nointerpolation` varyings | 7 (`world.hlsl:62,63,69`, `particle.hlsl:30,34`, `particle_soft.hlsl:12`, `footstep.hlsl:25`) | `flat` | fine; `flat in uvec4` is legal ESSL 3.0. |
+| `saturate`, `lerp`, `mul`, `frac`, `round`, `discard`, `clip`, `dFdx`-free | 99/66/35/23/9/6/2 | `clamp`, `mix`, `*`, `fract`, `round`, `discard` | done by the HLSL→SPIR-V step already. |
+| `GetDimensions(x, y)` | 10 | `textureSize(t, 0)` | SPIRV-Cross handles it. |
+| `asfloat` / `asuint` | 50 / 3, in four files: `wet_reflections.hlsl` (22), `rain.hlsl` (16), `imgui.hlsl` (2), `prop.hlsl:259` (1) | `uintBitsToFloat`, `floatBitsToUint`, … | **Fine, and it looked like a trap.** GLSL ES 3.00 has the four bit-reinterpret functions, and SPIRV-Cross emits them for ES targets without any extension: its `bitcast_glsl_op` returns `uintBitsToFloat` for ES (`spirv_glsl.cpp:10585`) and only refuses below ESSL 3.00 (the `is_legacy_es()` branches; `is_legacy_es` = `options.es && options.version < 300`, `spirv_glsl.hpp:987-990`), and its own `#version 310 es` reference output writes `uintBitsToFloat(0x7f800000u)` (`reference/shaders/asm/frag/inf-nan-constant.asm.frag:1,9`). The `asuint(int)` uses in `hash_cell` are same-width integer casts, the trivial branch. Nothing to change in the HLSL. |
+| `static const float kSpot[17]` indexed by a computed `uint` (`color.hlsli:39-56`) | 1 | ESSL 3.00 dropped ES 1.00's constant-index rule, so a dynamic index into a local array is allowed | **UNVERIFIED**: M3's compile settles it; if a driver objects the table becomes a `uniform` array or a 16-texel texture. Local to `feeding_light`. |
+| Dynamic loops over table lengths (`rain.hlsl:79`, `wet_reflections.hlsl:196`, `world.hlsl`'s style loops) | several | allowed in ESSL 3.0 | watch unroll cost and the `highp` index arithmetic on a phone; they are bounded, so a driver that refuses to unroll is the only risk. |
+| `float4x4` in push constants and in tables | `world.hlsl:5`, `skinned.hlsl`, 12 `StructuredBuffer<float4>` files | no row-major qualifier in ESSL | **VERIFIED hazard:** HLSL's default is row-major, so glslang decorates those matrices `RowMajor`, and SPIRV-Cross then wraps every load in a helper — its own comment says the wrapper "may cause significant performance degeneration on some Android devices" (`spirv_glsl.hpp:152-157`, `enable_row_major_load_workaround = true`). Keep it on for correctness in M3, then measure and consider transposing the matrices on the CPU (a `Device`-visible convention, or simply passing them pre-transposed where the shader only ever multiplies `mul(m, v)`). |
+| Float precision defaults | — | ESSL has no default float precision in the vertex stage; SPIRV-Cross emits `precision mediump float` per `Options::fragment` (`spirv_glsl.hpp:192-197`) | **must be raised to highp** for this renderer: world coordinates reach ±65,536 Source units and the reversed depth needs the mantissa. Plan: `default_float_precision = Highp`, then mark only what is provably small as mediump. Getting this wrong shows as crawling decals and shimmering lightmaps, i.e. it is exactly the bug the current `main` commit fixed, so it needs its own look. |
+
+## 6. The graphics floor: GLES 3.0 (decided), with 3.1 used when it is there
+
+The user's device is Mali, and the target is **plain GLES 3.0**: a feature may not be relied
+on unless ES 3.0 has it. That choice has three concrete consequences, all of them in the
+renderer's favour to discover early.
+
+1. **No SSBOs, so `set_shader_data` cannot be a buffer any more.** The interface lets one
+   block be 256 KB (`rhi.hpp:132-137`), props need about 150 KB on the biggest map
+   (`prop_renderer.cpp:1012-1046`), and ES 3.0's only shader-visible buffer is a uniform
+   block, whose guaranteed size is far smaller (the phone reports the real number; Mali is
+   typically 64 KB — **UNVERIFIED**). The port therefore puts the per-draw tables in a
+   **float buffer texture**: one `GL_RGBA32F` texture per frame ring, `texelFetch` instead of
+   `style_values[i]`, nearest filtering (filterable float is `OES_texture_float_linear`, and
+   it is not needed — the tables are read at integer texel coordinates everywhere). This is
+   Milestone 2.5 below: it touches every shader with a `StructuredBuffer` (16 `float4` +
+   3 `uint4` + 1 `uint` declarations, §5) and the three renderers that fill them, behind an
+   HLSL-side `#if` so the Vulkan path keeps the structured buffers.
+   *Cheaper alternative, if the driver reports 64 KB blocks and the tables can be split by
+   stage:* keep uniform blocks and bind slices with `glBindBufferRange`. Rejected for now:
+   `world.hlsl` indexes the style table by a computed row (`:141-146`) which no slice
+   scheme can express.
+2. **Eight fragment texture units is the ES 3.0 guarantee** (`MAX_TEXTURE_IMAGE_UNITS`), and
+   the glass variant wants `7 + 4 + 4` = 15 (`world_renderer.cpp:1037, 1055`). Fix: the four
+   lamp-shadow maps become **one `GL_TEXTURE_2D_ARRAY`** (`sampler2DArray` is ES 3.0 core),
+   and the pipeline that asks for 15 is built against a device-reported unit count. The phone
+   usually reports 16, so this is done as a *fallback* that Milestone 3's first compile
+   decides (`GL_MAX_TEXTURE_IMAGE_UNITS` is in the M1 log).
+3. **ESSL 3.00 output has no `layout(binding=…)`** (SPIRV-Cross drops it below 310,
+   `spirv_glsl.cpp:2416-2418`), so the GLES backend binds every sampler, uniform block and
+   texture by *location*, which it looks up with `glGetUniformLocation` once per program and
+   caches. Same result, slightly more code; the Vulkan path is unaffected.
+
+What ES 3.0 *does* give us, and what the design therefore keeps: instanced drawing, 32-bit
+indices, depth textures sampled with `texelFetch`, `texelFetch`-style reads of float
+textures, `dFdx`/`dFdy`, MRT (up to 4), sampler objects, `glMapBufferRange`,
+`glBlitFramebuffer`, `uintBitsToFloat`, `flat` varyings, output depth from the pixel stage (`gl_FragDepth` is core ✓). Missing and needed: SSBOs (worked around above),
+`glMemoryBarrier` (not needed — no compute), `textureGather` (not used — grepped),
+atomic counters (not used), `glBufferStorage`/persistent mapping (`EXT_buffer_storage` is a
+Mali-common extension; fall back to `glBufferData` streaming, **UNVERIFIED**).
+
+When the log shows GLES 3.1 or 3.2 the same shaders can be cross-compiled a second time with
+`version = 310` to get `layout(binding)` and SSBOs back, which is worth doing for speed once
+M3 works; the ESSL 3.00 build stays the floor.
+
+## 7. Unofficial Patch mounting: how it works, and what changes on Android
+
+**VERIFIED** reading order — `src/vfs/game_filesystem.hpp:14-31`,
+`src/vfs/game_filesystem.cpp`:
+
+- `find_content_dir` accepts either the install root or its `Vampire` folder by looking for
+  `pack000.vpk` (`game_filesystem.cpp:96-103`).
+- `Folder::read` walks the whole folder with `recursive_directory_iterator`, treats depth-0
+  `packNNN.vpk` as archives and everything else as loose files keyed by
+  `formats::normalize_game_path` (lower case, `/`) (`:112-130`), mounts packs 000↑ to the
+  first gap then 100↑ likewise, highest first, and records packs past a gap in
+  `skipped_packs` (`mounted_packs`, `:43-58`; `docs/formats/vpk.md:60-68`).
+- Mod folders come from the install root (`install_root / mod`) or as absolute paths, each
+  read on its own thread, then layered last-on-top (`:176-195`); `find_mods` recognises a
+  folder by `openbl_mod.txt` or by known content folders (`mods.cpp:165, 191-220`) — the
+  Unofficial Patch has no manifest, so it goes by its folder name (`mods.hpp:26-28`).
+- Only the folder *played* contributes `save/` and `cfg/config.cfg`, and `.vtm`/`.asi`
+  plugins and a mod's `dlls/` and `cl_dlls/` are listed as `native_code` and never run
+  (`game_filesystem.cpp:193`, `docs/formats/vpk.md:72-82`).
+- Mods' `patches/` (`patches/vdata/…`, `patches/python/…`, `patches/dlg/…`) are applied in
+  load order by `apply_patches()` (`:190`; `docs/MODS.md:96-236`).
+- The game folder itself is found by `--game`, then `gamedir.txt` in the user folder
+  (`vfs::read_game_dir`, `mod_list.cpp:133-142`), then `OPENBL_GAME_DIR`, then the program's
+  folder and its parent, then the registry/`$HOME` Steam and GOG locations
+  (`find_game`, `main.cpp:749-800`; `game_install_candidates`, `desktop.cpp:35-63`).
+- `--mod Unofficial_Patch` and the menu's Mods list are the ways to ask for it
+  (`docs/MODS.md:11-27`).
+
+**What the patch is, in numbers** (so a phone log can be checked against it): ~16,000 loose
+files (`ARCHITECTURE.md:123`), 101 maps of the game's re-made
+(`MODS.md:186`), 718 whole files of which 564 can be expressed as patches
+(`MODS.md:236`), 735 re-encoded textures whose `.tth` range tables the reader deliberately
+does not trust (`docs/formats/textures.md:33`), 577 of its map cubemaps carrying
+`resident_mips` 3 with `mip_count` 1, and 27 DXT3 files holding more data than their header
+claims — all of that is already handled (`docs/ROADMAP.md:415`).
+
+**What changes on Android (all UNVERIFIED until M2):**
+
+- Paths. `std::filesystem` works on Android, but the app only freely reads
+  `/storage/emulated/0/Android/data/<pkg>/files/…` and its own internal dir. Reading a
+  normal install layout elsewhere needs either `MANAGE_EXTERNAL_STORAGE` (sideloaded build,
+  granted in Settings) or a Storage Access Framework tree pick — and a SAF URI is *not* a
+  path, which would mean a new `FileReader` in front of the VFS. Preferred: put
+  `Vampire/` and `Unofficial_Patch/` under the app's external files dir with the phone's own
+  file manager and give `--game` that absolute path; `gamedir.txt` in the user folder keeps
+  the choice between runs (`main.cpp:752-754`). The folder picker
+  (`platform::pick_folder`, `desktop.cpp:157-159`) is SDL's native dialog and is **not**
+  available on Android, so the first-run question must become an in-app text field or the
+  file-based route.
+- Case. The VFS canonicalises to lower case, so a filesystem that is case-insensitive or a
+  copy that mangled names is survivable; a mod folder renamed `unofficial_patch` still
+  mounts (`docs/MODS.md:26`).
+- Speed. The recursive walk of 16,000 files took 18.7 s before the fix that stopped asking
+  for real paths (`ARCHITECTURE.md:123`); on FUSE/FSDIR-backed shared storage expect worse.
+  M2 logs the mount time, and a directory-index cache (the VPK side needs no walk at all, so
+  the only cost is the loose files) is the obvious follow-up if it hurts.
+- No game files in the repo, ever (`.gitignore` blocks `*.vpk *.bsp *.mdl *.vtx *.vvd
+  *.vtf *.tth *.ttz *.lip *.sav`, `LICENSE`/`docs/LEGAL.md`). The APK ships the engine only.
+
+## 8. The rest of the port (not renderer, still in the way)
+
+| Item | Today | Android |
+|---|---|---|
+| Entry point | `int main(int, char**)` (`main.cpp:19955`), a console program on Windows (`src/app/CMakeLists.txt`) | `android_native_app_glue`/`SDL_main`, so `main(argc, argv)` still runs. Android has no argv: arguments must come from an intent extra or a text file in the user dir. Plan: `args.txt` in the user folder, one argument a line, read before `parse_args` (`main.cpp:14804`'s `--game`/`--map`/`--mod` set works unchanged). |
+| Window | `SDL_WINDOW_VULKAN \| RESIZABLE \| HIGH_PIXEL_DENSITY` (`window.cpp:187`) | an Android window is always full-screen; `display_sizes()`/`set_fullscreen()` (`window.cpp:340-380`) become the panel mode list or are bypassed. |
+| User folder / log | `SDL_GetPrefPath` (`window.cpp:167-175`); `log.txt` only when there is no terminal, a Windows-only branch (`desktop.cpp:67-90`) | `SDL_GetPrefPath` gives the internal files dir. On Android always log to a file, and also mirror `__android_log_print` so `logcat` shows it. The file must land where the user can reach it without a PC (external files dir). |
+| Errors and dialogs | `show_error`, `ask`, `pick_folder`, `pick_file` via SDL (`desktop.cpp:88-159`) | message boxes and `ask` exist on SDL/Android but the file dialogs do not; replace the first-run folder question with an in-app field, and the Mods menu's `Game folder...` button likewise. |
+| Input | keyboard + mouse names (`window.hpp:19-118`, `Input::down("w")` etc.), scripts read `scripts/kb_keys.lst` | Milestone 5: SDL3 touch events (fingers) synthesised into the existing `Input` (drag → look, stick → `w/a/s/d`, tap → `use`) plus on-screen buttons. The whole game already talks to `Input` by *name*, so the mapping layer is small and the scripts and bindings keep working. |
+| Threads | `core::JobPool` (`src/core/jobs.cpp`), a separate render thread (`src/app/render_thread.cpp`, `OPENBL_RENDER_THREAD=0` disables it), `std::async` per mod folder | Fine on Android, with two rules: the EGL context is current on the render thread only, and nothing calls into the device off that thread (which is why `record_parallel` is not overridden, and why §3's upload path keeps GL object creation on the render thread or behind the device mutex). If EGL/SDL prove unhappy with a context being made current on a thread other than the window's, `OPENBL_RENDER_THREAD=0` is the fallback (it is already supported). |
+| Python 2.1 | CPython 2.1.3 built from source with `cmake/python21/config.h` (`docs/ARCHITECTURE.md` decision 3, `cmake/Python21.cmake`); a POSIX branch already exists (`config.h:79-105`), and `stackcheck.c:15` covers `__linux__` via `pthread_getattr_np` | Android *is* `__linux__`, so it should compile; bionic differences (no `ftime`, `pid_t`, `struct tm::tm_zone`) need a look. **UNVERIFIED, and it is a risk**: `game::Session` always creates a `PythonHost` (`session.cpp:49`), so even `--map` needs the interpreter. Fallback: build the viewer against a stub host that reports "scripts unavailable" for M2-M4, then bring Python up for M5. |
+| FFmpeg, audio | FFmpeg (Bink movies) via pkg-config off Windows (`cmake/Dependencies.cmake:42-64`); SDL audio (`mixer.cpp:45-90`) | `-DOPENBL_WITH_FFMPEG=OFF` for the first builds (the intro movies then do not play; `src/media` is not built, `src/CMakeLists.txt:12-14`). SDL audio works on Android; 5.1/4.0 speaker probing (`mixer.cpp:79-85`) falls back to stereo. |
+| ImGui | only for the mod editor (`src/editor/CMakeLists.txt`) | out of scope: `VTMBModEditor` is not built for Android. |
+| Build | CMake ≥ 3.25, Ninja, C++20, 64-bit enforced (`CMakeLists.txt:15-17`) | `arm64-v8a` satisfies the 64-bit check. NDK r26+ with `-DCMAKE_TOOLCHAIN_FILE=…/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_shared`, exceptions on (the code throws everywhere, `rhi.hpp` and the formats use `FormatError`). |
+| **Cross-building the shaders** | `$<TARGET_FILE:glslang-standalone>` is *executed* at build time (`cmake/Shaders.cmake:17`) | **VERIFIED blocker.** Under the Android toolchain that target is an arm64 binary; the runner cannot execute it. Fix: build the tool for the *host* (a separate `ExternalProject`/`FetchContent` sub-build with the native toolchain, or download a pinned prebuilt `glslangValidator` + `spirv-cross` in CI) and use it for both the desktop and the Android configure. This lands in Milestone 1's build, before any phone code. |
+| CI | no `.github/workflows` in this repository today (`ls .github` — none) | add one: job 1 host tools + Linux/Vulkan build + `ctest` (the desktop guard); job 2 NDK arm64 + ESSL shader step + Gradle assemble of the APK as an artifact. Milestone 1 is "the first green APK artifact". |
+
+## 9. Milestones, each one answerable from the phone
+
+Rules held throughout: one milestone at a time and a stop for approval; the desktop
+Windows/Linux Vulkan build stays green (it is the reference image for every comparison,
+`docs/PARITY.md`); no game files in the repository; and **after two failed builds on the
+same problem, stop and report** rather than guess.
+
+| # | Milestone | What is implemented | What you do on the phone | What proves it |
+|---|---|---|---|---|
+| **1** | **The APK opens, clears the screen, writes a log file.** | The Android NDK build (arm64, GLES-only `openbl_rhi` with `OPENBL_RHI_VULKAN=OFF` so glslang, volk and VMA are not needed at all), an APK shell (Gradle + SDL3's own Java, copied from the fetched SDL source so nothing third-party is vendored), a `VTMBProbe` shared-library target that opens a window through `platform::Window`, makes a **GLES 3.0** context, clears to the frame's clear colour for 240 frames, writes every capability to `log.txt`, and exits. Plus the Vulkan-1.1 extension probe (§1.1). | Install the APK from the Actions artifact, open it, wait 5 s, send `log.txt`. | One log file with: device/SoC/Android/API level; `GL_VERSION`, `GL_VENDOR`, `GL_RENDERER`, the **whole** `GL_EXTENSIONS` list; `MAX_TEXTURE_SIZE`, `MAX_[COMBINED_]TEXTURE_IMAGE_UNITS`, `MAX_VERTEX_TEXTURE_IMAGE_UNITS`, `MAX_VERTEX_ATTRIBS`, `MAX_SAMPLES`, `MAX_UNIFORM_BLOCK_SIZE`, `MAX_ARRAY_TEXTURE_LAYERS`, `MAX_DRAW_BUFFERS`, `MAX_RENDERBUFFER_SIZE`, `MAX_3D/ARRAY_TEXTURE_SIZE`; whether `EXT_color_buffer_float`/`_half_float`, `OES_texture_float_linear`, `EXT_texture_format_BGRA8888`, `EXT_texture_compression_s3tc`/`_etc`/ASTC, `EXT_texture_filter_anisotropic`, `EXT_clip_control`, `OES_vertex_array_object`, `EXT_buffer_storage` are present; the EGL config chosen and the surface size; "cleared 240 frames in X ms" (so a frame time on the phone); and the Vulkan probe's device name, API version and extension list with `VK_KHR_dynamic_rendering`, `VK_KHR_synchronization2`, `VK_KHR_swapchain` and `textureCompressionBC` flagged yes/no. The screen must be the uniform `FrameDesc::clear_color` (0.05, 0.05, 0.07), so "it draws" is visible and not a guess.
+| **2** | **Finds the game folder and lists what it mounts.** | `--game`/`args.txt`/`gamedir.txt` on Android, `GameFileSystem` mounted from shared storage, `--mod Unofficial_Patch`, the log of archives, loose files, `skipped_packs`, `native_code`, patches applied, and `vfs` lookups. No drawing. | Copy `Vampire/` + `Unofficial_Patch/` into the app's folder with the phone's file manager, write the path into `gamedir.txt` (or type it in the app), start it, send `log.txt`. | Counts that can be checked against the desktop: **15 archives** — pack000-pack010 and pack100-pack103, of which pack010 is the directory index and pack100/pack102 are the 9-byte empties (`docs/formats/vpk.md:39-45`), **5,312 loose files** under `Vampire/` (`formats/vpk.md:50`), `Unofficial_Patch` recognised with no manifest and named by its folder (`mods.hpp:26-28`), its ~16,000 loose files found (`ARCHITECTURE.md:123`), `fs which`-style answers showing the patch's copy winning for e.g. `maps/sp_tutorial_1.bsp` and `python/vamputil.py` (its saves are loaded over the patched maps: `docs/formats/saves.md:63`), and 0 `skipped_packs`. Also: mount time and the milliseconds to read one `.bsp` — the storage-performance number everything later depends on. |
+| **2.5** | **The per-draw tables move off buffers and onto a texture, on the desktop Vulkan build.** | §6's consequence 1, done on the path that works today: `CommandList::set_shader_data` grows a GLES-mode backend that fills a `GL_RGBA32F` texture, and the shaders read it through one `#if` in a new `shaders/shader_data.hlsli` (structured buffer on Vulkan, `texelFetch` on GLES). Renderers unchanged. This lands *before* any drawing on the phone, and is checked by re-rendering the parity PNGs on Windows/Linux. | Nothing on the phone yet; this is the milestone that protects the desktop. | The same screenshots as before the change, pixel for pixel, and `openbl-cli`'s tests green in CI.
+| **3** | **One textured map with lightmaps.** | The world pass on GLES: textures (RGBA8 from BC), samplers, pipelines, bind groups, push constants as UBOs, SSBO shader data, render targets, depth-as-texture, capture; the shader translation of `world.hlsl` + `color.hlsli`; `--map … --screenshot`. Extras off: props, characters, sky, water, AO, shafts, bloom, tone mapping, envmaps. | Start with `sp_tutorial_1` or `sm_apartment_1` at a fixed `--pos`/`--angles`, take a screenshot, send the PNG and the log. | The PNG matches the desktop Vulkan render of the *same* camera (you know what it should look like): right way up, walls not culled, lightmaps aligned to the geometry, no crawling when the view turns (which is the reversed-depth and highp-precision test, §4.3/§5). Log: draw calls, triangles, textures uploaded and their bytes, ms per stage, frame time. |
+| **4** | **Props, NPCs and sky.** | `prop_renderer`, `detail_prop_renderer`, `character_renderer` (skinning; `--no-cloth` is fine to start), sprites, decals, static-prop fades, the sky box, then envmaps/cubemaps (`copy_to_cube_face` + `generate_mips`, §4.6) and light styles. Still keyboard/`--walk` only, no touch. | Same fixed cameras plus a couple of `--shots` lists; a short `--sequence N --fps F` run, and one map with the sky visible (`sm_pier_1`, `ch_hub_1`). | NPCs posed and animating, grass and pebbles outdoors, the sky not mirrored, a wet street or glass showing a reflection that is upright and on the right side, decals solid (`bp_chase_1`'s 141 of them, per `main`'s commit message). Memory: log texture bytes, SSBO ring use and RSS here, because this is where a phone runs out. |
+| **5** | **Touch: looking around and walking.** | The input layer: fingers → `Input` names, a left-half virtual stick for `w/a/s/d`, right-half drag for the view, tap-to-use, on-screen buttons for jump/crouch/discipline/use, Escape via the back gesture, and the frame-rate pacing. | Play: start a new character or load into the tutorial, walk, look, open a door, talk. | A log with the frame-time distribution (median, 95th) and one `--screenshot` per area you visit; the real acceptance is "I can play the tutorial". If the menu has to come first (no keyboard), that is a Milestone 5a item — say the word and I will pull it in. |
+
+Out of these five, deliberately: sound (it works on SDL already; a `--record-audio` run can
+be checked later), FFmpeg/Bink movies, the mod editor, the water/rain/glass/AO/shaft passes
+(each is a flag today, and each is a candidate for a "mobile quality" preset), and parity
+work against the original.
+
+## 10. What Milestone 1's log still has to decide
+
+Answered by the user already: the GPU family (Mali), the floor (plain GLES 3.0 → §6, which
+adds Milestone 2.5 because the per-draw tables cannot be SSBOs), and how the install is reached
+(all-files access → §7).
+
+Still open, and each one is a line in the M1 log:
+
+1. Are there 16 fragment texture units, or 8? Below 16, the four lamp shadow maps become one
+   `GL_TEXTURE_2D_ARRAY` (§6 consequence 2).
+2. Does the driver take BC natively (`GL_EXT_texture_compression_s3tc` — unlikely on Mali),
+   and is `GL_EXT_texture_format_BGRA8888` there (§4.5)?
+3. `GL_EXT_color_buffer_float`: is the tone-mapping path possible at all, or does the window
+   format carry every pass (§3)?
+4. `MAX_TEXTURE_SIZE` ≥ 4096 — the lightmap atlas is 2048 or 4096 wide and half-float
+   (`world_renderer.cpp:1932, 2009`); below 4096 the atlas has to be split.
+5. `MAX_SAMPLES`, and whether a depth blit resolves at all (§4.4).
+6. `GL_EXT_clip_control`: with it, reversed depth and the y-flip come free; without it the
+   viewport-space fix has to be built by hand (§4.3).
+7. `MAX_UNIFORM_BLOCK_SIZE` — how small the push-constant replacement has to be (§3).
+8. Are `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2` present *and* is
+   `textureCompressionBC` supported (§1.1)? Two yeses and a no on BC still means GLES, but it
+   means the Vulkan code needs only the format gate changed, which is a different port.
+9. `GL_OES_vertex_array_object` / `EXT_buffer_storage` / ASTC: which conveniences exist.
+
+## 11. Milestone 1 as built: what is there, and how it was checked
+
+Written 2026-12-27, on the branch, before the first APK was run on the phone.
+
+| File | What it is | How it was checked |
+|---|---|---|
+| `src/probe/main.cpp` | The bring-up program: log tee, device and driver facts, a window, frames, a PNG, the file-system survey. | **VERIFIED** built and run on Linux (`-DOPENBL_BUILD_PROBE=ON`): it printed `probe: FAILED: SDL_CreateWindow failed: OpenGL support is either not configured in SDL or not available in current SDL video driver (dummy) or platform` and exited 1, having written that line to both log files. A run that fails is worth a lot here — the first version segfaulted instead, and the reason (the display survey ran before `SDL_Init`, and the log's file buffers were destroyed before the failure line was written) is fixed and re-run. |
+| `src/probe/vulkan_probe.cpp` | §1.1's answer: instance version, device extensions, BC/ETC2/ASTC format support, and a real `vkCreateDevice` with the two 1.3 extensions. | **VERIFIED** to compile against `Vulkan-Headers vulkan-sdk-1.4.363.0` (the tag the project pins) with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow`. Not yet run: no Vulkan loader in this sandbox. |
+| `src/rhi/opengl/gles_device.cpp` | The backend's skeleton: a context, the driver's whole account of itself, a cleared frame, a present, a readback; every other method throws by name. | **VERIFIED** to compile against the Khronos `GLES3/gl3.h` (ES 3.0) the same way, with the same warnings on. `GL_MAX_UNIFORM_COMPONENTS` turned out not to exist in ES 3.0 — the check found it. |
+| `src/rhi/include/openbl/rhi/opengl.hpp` | `create_gles_device(Window&, GlesOptions)`, beside `vulkan.hpp`'s `create_vulkan_device`. | **VERIFIED** named the same way, so §4.2's selection is a call-site change. |
+| `src/platform/window.cpp`, `window.hpp` | `WindowDesc::api` picks `SDL_WINDOW_OPENGL` or `SDL_WINDOW_VULKAN`; `platform::GlesContext` (SDL owns EGL, the config and the surface). | **VERIFIED** to compile against SDL `release-3.4.18` headers. The API names came from that source, not from memory: `SDL_GL_CreateContext`, `SDL_GL_SetSwapInterval`, `SDL_GetWindowSizeInPixels`, `SDL_GetAndroidExternalStoragePath`, `SDL_GetAndroidSDKVersion`, `SDL_HINT_ANDROID_TRAP_BACK_BUTTON`. |
+| `src/rhi/CMakeLists.txt` | `OPENBL_RHI_VULKAN` / `OPENBL_RHI_OPENGL`, one `openbl_rhi` target either way. | **VERIFIED** with both configurations in this sandbox (see below). |
+| `cmake/Dependencies.cmake`, `src/CMakeLists.txt`, `CMakeLists.txt`, `src/probe/CMakeLists.txt` | The probe's build, and FFmpeg off on Android. | **VERIFIED** by configuring and building `openbl_probe` here: 320 tasks, **zero** of them glslang, volk, VMA, imgui or CPython — the probe's link line does not reach them, which is what makes Milestone 1 cheap. |
+| `android/` + `.github/workflows/android.yml` | The APK shell and the build. | **UNVERIFIED** until CI runs: no NDK, no Android SDK, no Gradle and no Java compiler exist in this sandbox (`dl.google.com` and `services.gradle.org` are not reachable from it). The versions the workflow pins are read from the runner image's own manifest (CMake 3.31.6, Ninja, NDK 27.3.13750724, JDK 17 default, Gradle 9.9.3 — hence the pinned Gradle 8.11.1 and AGP 8.7.3 pair). |
+
+### Things this found out, that the plan above assumed or did not know
+
+1. **`-DOPENBL_BUILD_GAME=OFF` does not work today.** `README.md:37` says it "builds only the
+   format libraries and the CLI", but `openbl_game` (always built, `src/CMakeLists.txt:9`) links
+   `openbl::audio` (`src/game/CMakeLists.txt`), which only exists when `OPENBL_BUILD_GAME` is ON
+   (`src/CMakeLists.txt:13-15`); `openbl-cli` also links `openbl::platform`
+   (`tools/openbl-cli/CMakeLists.txt:2`), which is likewise inside that guard. **VERIFIED** by
+   reading those four files; CMake would fail at generate time. So the Android build turns the
+   game on and builds one target of it, instead of trying to make the off case work; fixing the
+   claim is a separate change and is not in this milestone.
+2. **CPython 2.1.3 is downloaded at configure time**, whatever is going to be built
+   (`cmake/Python21.cmake:8-12` runs `FetchContent_MakeAvailable` when the file is included
+   from `CMakeLists.txt:56`). **VERIFIED.** It costs a CI step nothing (the archive is small and
+   the objects are only built if a target needs them), but it means *every* configure needs
+   `www.python.org` reachable, and the cross-compile risk of §8 arrives with the milestone that
+   builds `VTMBRemastered`, not before it.
+3. **SDL3's own Android Java cannot be used unchanged with a static SDL.** Its
+   `SDLActivity.getLibraries()` returns `{"SDL3", "main"}` (**VERIFIED**,
+   `android-project/app/src/main/java/org/libsdl/app/SDLActivity.java:295-305` of the pinned
+   tag) while `SDL_SHARED` is OFF in `cmake/Dependencies.cmake:99-100`, so there is no
+   `libSDL3.so` to load; `android/VTMBProbeActivity.java` overrides it, and also shows where
+   `getArguments()` would supply the `--map` style arguments of §8 without a terminal.
+4. **SDL's CMake refuses to build on a Linux box with no X11 or Wayland headers** unless
+   `-DSDL_UNIX_CONSOLE_BUILD=ON` (**VERIFIED**, `cmake/macros.cmake:412-416`). Both CI jobs pass
+   it; an Android build is exempt (that same line excludes `ANDROID`).
+5. The device's `info()` reports `backend = "gles"` and `adapter = GL_RENDERER`, which is the
+   line `main.cpp:14866` already prints as `renderer: <backend> on <adapter>` — so the day the
+   game itself builds, "which backend is this" needs no new code to answer.

@@ -19,6 +19,11 @@ endif()
 option(OPENBL_BUILD_TESTS "Build unit tests" ON)
 option(OPENBL_BUILD_TOOLS "Build command-line tools" ON)
 option(OPENBL_BUILD_GAME "Build the renderer and the game (VTMBRemastered) (fetches SDL3, Vulkan headers, glslang, ...)" ON)
+# Milestone 1 of docs/ANDROID_GLES.md: a program of its own that only opens a
+# window, makes an OpenGL ES context and says what the driver can do. It needs
+# neither the renderer nor the shader step nor the script host, so an Android
+# bring-up build can be made before those cross-compile.
+option(OPENBL_BUILD_PROBE "Build the bring-up probe (VTMBProbe)" OFF)
 option(OPENBL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # The release preset (RelWithDebInfo) inlines with MSVC as Release does:

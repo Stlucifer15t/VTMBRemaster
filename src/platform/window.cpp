@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <iterator>
 #include <stdexcept>
@@ -184,8 +185,11 @@ Window::Window(const WindowDesc& desc) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
     }
+    // One API to a window: SDL asks the system for the surface and the pixel
+    // format when the window is made, not when the context is.
+    const SDL_WindowFlags api_flag = desc.api == GraphicsApi::OpenGLES ? SDL_WINDOW_OPENGL : SDL_WINDOW_VULKAN;
     window_ = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width), static_cast<int>(desc.height),
-                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                               api_flag | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window_) {
         const std::string error = SDL_GetError();
         SDL_Quit();
@@ -432,6 +436,78 @@ std::uint64_t Window::create_vulkan_surface(void* vk_instance) const {
         throw std::runtime_error(std::string("SDL_Vulkan_CreateSurface failed: ") + SDL_GetError());
     }
     return reinterpret_cast<std::uint64_t>(surface);
+}
+
+GlesContext::GlesContext(Window& window) : window_(&window) {
+    // A GLES 3.0 context: what the port's floor is (docs/ANDROID_GLES.md §6).
+    // Asking for 3.0 and getting a newer one is fine, so long as nothing is
+    // used that 3.0 lacks.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    // The window's own colour and depth, as the Vulkan backend's swapchain has
+    // them: 8 bits a channel, and depth the drawable can be sampled for
+    // (Format::RGBA8_UNorm and Format::D32_Float; src/rhi/include/openbl/rhi/rhi.hpp,
+    // the colour-output comment and Device::color_format).
+    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    context_ = SDL_GL_CreateContext(window_->handle());
+    if (!context_) {
+        throw std::runtime_error(std::string("SDL_GL_CreateContext failed: ") + SDL_GetError());
+    }
+    make_current();
+}
+
+GlesContext::~GlesContext() {
+    if (context_) {
+        SDL_GL_DestroyContext(static_cast<SDL_GLContext>(context_));
+    }
+}
+
+GlesContext::GlesContext(GlesContext&& other) noexcept : context_(other.context_), window_(other.window_) {
+    other.context_ = nullptr;
+    other.window_ = nullptr;
+}
+
+GlesContext& GlesContext::operator=(GlesContext&& other) noexcept {
+    if (this != &other) {
+        if (context_) {
+            SDL_GL_DestroyContext(static_cast<SDL_GLContext>(context_));
+        }
+        context_ = other.context_;
+        window_ = other.window_;
+        other.context_ = nullptr;
+        other.window_ = nullptr;
+    }
+    return *this;
+}
+
+void GlesContext::make_current() {
+    if (!SDL_GL_MakeCurrent(window_->handle(), static_cast<SDL_GLContext>(context_))) {
+        throw std::runtime_error(std::string("SDL_GL_MakeCurrent failed: ") + SDL_GetError());
+    }
+}
+
+bool GlesContext::swap_buffers() {
+    return SDL_GL_SwapWindow(window_->handle());
+}
+
+void GlesContext::set_swap_interval(int intervals) {
+    if (!SDL_GL_SetSwapInterval(intervals)) {
+        std::fprintf(stderr, "vsync: SDL_GL_SetSwapInterval(%d) failed: %s\n", intervals, SDL_GetError());
+    }
+}
+
+std::pair<std::uint32_t, std::uint32_t> GlesContext::size() const {
+    return window_->framebuffer_size();
+}
+
+void* GlesContext::load(const char* name) {
+    return reinterpret_cast<void*>(SDL_GL_GetProcAddress(name));
 }
 
 } // namespace openbl::platform
