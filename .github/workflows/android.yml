@@ -14,8 +14,9 @@ name: android
 #              what this change broke.
 #
 # Each build phase is its own step, so a failure names the phase, and a failing job
-# also writes its log onto its commit (android/report-failure.sh explains why: the
-# Actions log host is not reachable from where this is developed).
+# publishes its log as annotations on its own check run: android/report-failure.py
+# explains why (the Actions log host is not reachable from where this is developed,
+# api.github.com is).
 
 on:
   push:
@@ -27,8 +28,11 @@ on:
         default: arm64-v8a
         required: false
 
-permissions:
-  contents: write
+# Nothing here needs write access any more: the failure report travels as log
+# annotations, which the runner turns into check-run annotations with no permission
+# at all. (Posting a comment on the commit instead was refused by the workflow's own
+# token, which is what run 52037981864's exit code 4 was.)
+permissions: {}
 
 defaults:
   run:
@@ -98,9 +102,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Write the log onto the commit
+      - name: Publish the log as annotations
         if: failure()
-        run: bash android/report-failure.sh ci.log
+        run: python3 android/report-failure.py ci.log
 
   desktop:
     name: Desktop build (the no-regression guard)
@@ -131,6 +135,6 @@ jobs:
           test ! -e build/desktop/src/rhi/CMakeFiles/openbl_rhi.dir/opengl/gles_device.cpp.o
           echo "vulkan backend built, gles backend left out, as before"
 
-      - name: Write the log onto the commit
+      - name: Publish the log as annotations
         if: failure()
-        run: bash android/report-failure.sh ci.log
+        run: python3 android/report-failure.py ci.log
