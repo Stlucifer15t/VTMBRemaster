@@ -654,3 +654,36 @@ other text parser this port will touch:
 Locale is not decoration: the game embeds a Python interpreter (`src/script`), and an interpreter
 that calls `setlocale` would otherwise decide what a map's decimal point is. Hence
 `newlocale(LC_ALL_MASK, "C", …)` once, and `strtof_l`.
+
+### 12.4 The APK exists: run 52070408449 is green for `probe-apk`
+
+With the `from_chars` change in, the Android job passed end to end —
+`Configure (CMake, arm64, GLES backend only)`, `Build libopenbl_probe.so`,
+`Pack the APK (Gradle)` and the artifact upload all **success** (**VERIFIED** from
+`GET /repos/…/actions/runs/52070408449/jobs`, whose steps are listed by name and status;
+commit `1546bc4`, 2026-12-27). The artifact `VTMBProbe-arm64-debug` is 1,322,554 bytes, which is
+what a program whose SDL is a static archive should weigh: only the objects the probe actually
+calls are pulled in.
+
+Two things follow, and neither is a claim about the phone.
+
+**What is proven:** the toolchain in `android/build.sh` builds the engine's `openbl::formats`,
+`openbl::core`, `openbl::platform`, `openbl::rhi` (GLES backend, no Vulkan) and `openbl_probe`
+for `aarch64-none-linux-android26` with NDK r27's clang; Gradle with AGP 8.7.3 packs the result
+into an installable APK; and the whole thing takes about three minutes on a free runner. The
+desktop job is still red, on a file this milestone does not touch (§12.1).
+
+**What is not:** that the APK opens, that the GL context is made, that the screen clears to the
+configured colour, and what the driver has to say about itself. Milestone 1 is **not accepted
+until `log.txt` comes off the phone**, because every one of its acceptance criteria is a line in
+that file (§9).
+
+The APK is on a rolling pre-release so that a phone can fetch it from a link rather than an
+artifact zip: `https://github.com/Stlucifer15t/VTMBRemaster/releases/download/android-probe/app-debug.apk`
+(the tag never moves, so the same address is the newest build; the step that publishes it was
+added after the run above, so its own first proof is the next run's log). To install it: open the
+link in Chrome, allow "install from this source" once when asked, open VTMBProbe, wait about
+fifteen seconds so the log flushes, then send
+`Android/data/org.openbl.probe/files/VTMBProbe/log.txt` — reachable in the Files app under
+Internal storage → Android → data, and the file is also listed in the log's own first lines
+because the program prints where it wrote.
