@@ -5,7 +5,7 @@
 # as `libopenbl_probe.so` (android/VTMBProbeActivity.getLibraries()); elsewhere it
 # is an ordinary executable, so the same code can be run on a desktop to check the
 # log's shape before a phone is involved.
-set(OPENBL_PROBE_SOURCES main.cpp vulkan_probe.cpp)
+set(OPENBL_PROBE_SOURCES main.cpp mount_probe.cpp vulkan_probe.cpp)
 
 if(ANDROID)
     add_library(openbl_probe SHARED ${OPENBL_PROBE_SOURCES})
@@ -13,7 +13,7 @@ else()
     add_executable(openbl_probe ${OPENBL_PROBE_SOURCES})
 endif()
 target_link_libraries(openbl_probe PRIVATE
-    openbl::core openbl::formats openbl::platform openbl::rhi openbl_options
+    openbl::core openbl::formats openbl::platform openbl::rhi openbl::vfs openbl_options
     SDL3::SDL3-static ${CMAKE_DL_LIBS})
 
 if(ANDROID)

@@ -1,7 +1,8 @@
 # Android
 
-Milestone 1 of [docs/ANDROID_GLES.md](../docs/ANDROID_GLES.md): a program that opens a
-window on the phone, clears it, and writes down what the device says about itself.
+Milestones 1 and 2 of [docs/ANDROID_GLES.md](../docs/ANDROID_GLES.md): a program that opens a
+window on the phone, clears it, and writes down what the device says about itself; and, when a
+game folder is found, mounts the game filesystem and logs what it mounts (no drawing).
 
 ## Building
 
@@ -48,3 +49,22 @@ adb logcat -s VTMBProbe     # only if a computer is ever attached; it is not nee
 
 The log is the deliverable: §9 lists the lines that decide §6 (GLES level), §4.5 (texture
 formats) and §1.1 (whether the existing Vulkan backend could run here after all).
+
+## Milestone 2: mount the game
+
+Put `Vampire/` and (for the patch) `Unofficial_Patch/` where the app can read them: the app's
+external files folder (`Android/data/org.openbl.probe/files/`) or `Download/` work. Either
+put the install folder's path on the first line of `gamedir.txt` in the app's external files
+folder, `Download/VTMBProbe/` or `Download/`, or let the probe find `Vampire/` there by
+itself. Optionally put arguments in `args.txt` in the same folders, one per line, e.g.:
+
+```
+--game
+/storage/emulated/0/Download/Vampire-The-Masquerade-Bloodlines
+--mod
+Unofficial_Patch
+```
+
+Open the app: when a game folder is found it mounts `GameFileSystem`, logs archives, loose
+files, patches, `fs which` answers and timings to `log.txt`, and exits without drawing.
+Without a game folder it still runs the Milestone 1 probe.

@@ -67,6 +67,17 @@ public:
     // cannot run them, and what they change is missing.
     const std::vector<std::filesystem::path>& native_code() const { return native_code_; }
 
+    // What each folder brought before anything is layered over it: the game's
+    // content folder (game_stats) and each mod, in mods()' order.
+    struct FolderStats {
+        std::filesystem::path dir;
+        std::size_t loose_files = 0;
+        std::size_t archives = 0;
+        std::size_t skipped_packs = 0;
+    };
+    const FolderStats& game_stats() const { return game_stats_; }
+    const std::vector<FolderStats>& mod_stats() const { return mod_stats_; }
+
     bool exists(std::string_view path) const;
     std::optional<Source> source_of(std::string_view path) const;
     std::optional<std::vector<std::byte>> read(std::string_view path) const;
@@ -176,6 +187,8 @@ private:
     std::vector<ModInfo> mods_;
     std::vector<std::filesystem::path> skipped_packs_;
     std::vector<std::filesystem::path> native_code_;
+    FolderStats game_stats_;
+    std::vector<FolderStats> mod_stats_;
     std::vector<std::unique_ptr<formats::VpkArchive>> archives_;
     std::unordered_map<std::string, Resolved> files_;
     // The files of lower mods that a higher one's hides, by path.

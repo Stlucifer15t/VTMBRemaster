@@ -722,3 +722,37 @@ fifteen seconds so the log flushes, then send
 `Android/data/org.openbl.probe/files/VTMBProbe/log.txt` — reachable in the Files app under
 Internal storage → Android → data, and the file is also listed in the log's own first lines
 because the program prints where it wrote.
+
+## 13. Milestone 2 as built: finding the game folder and listing what it mounts
+
+`src/probe/mount_probe.cpp` (linked into the same `VTMBProbe` APK) does §9's Milestone 2 with
+**no window and no drawing** when it finds a game folder:
+
+- **Where the folder comes from**, in order: `--game` (argv on a desktop, or `args.txt`),
+  `gamedir.txt`, `OPENBL_GAME_DIR`, then a `Vampire/` folder found inside one of the config
+  folders. The config folders are `platform::user_data_dir()` (the internal files dir),
+  the app's external files dir (`SDL_GetAndroidExternalStoragePath()`),
+  `/storage/emulated/0/Download/VTMBProbe` (where the log goes), `/storage/emulated/0/Download`
+  and `/storage/emulated/0`. `args.txt` is one argument a line (§8): `--game`, `--mod`,
+  `--user-dir` are read.
+- **Mods**: `--mod NAME` as on the desktop; with none asked for, the probe mounts
+  `Unofficial_Patch` if it is beside the game, so the phone test only needs `gamedir.txt` (or
+  a `Vampire/` folder in the app's folder).
+- **The log** (`log.txt`, same three output folders as M1): content dir, mount time in ms,
+  every archive with entry count, directory-index mark and file size; loose-file counts for
+  the game folder and each mod (`GameFileSystem::game_stats()` / `mod_stats()`); mod identity
+  (manifest yes/no); played folder; total files and shadowed count; `skipped_packs`;
+  `native_code`; patched files/maps, patch problems and conflicts; `fs which` answers for
+  `maps/sp_tutorial_1.bsp` and `python/vamputil.py`; the ms to `read_map` one `.bsp`
+  (`maps/sp_tutorial_1.bsp`, or the first map found) and the bytes; and `read` of
+  `python/vamputil.py`.
+- **No game folder found**: the log says where it looked and the probe falls back to the
+  Milestone 1 screen clear, so an APK installed without game files still produces the M1 log.
+
+**VERIFIED** here: `mount_probe.cpp`, `game_filesystem.cpp` and `probe/main.cpp` pass
+`clang++ -std=c++20 -fsyntax-only` against the tree's headers and SDL 3.4.18 headers.
+**UNVERIFIED**: the APK build on CI and the phone run (the numbers to check against the
+desktop are in §9's Milestone 2 row and §7). To test on the phone: put `Vampire/` and
+`Unofficial_Patch/` somewhere readable (the app's external files folder or `Download/`), and
+either put the install folder's path on one line of `gamedir.txt` in one of the config folders
+above or just let the probe find `Vampire/` there; open the app and send `log.txt`.

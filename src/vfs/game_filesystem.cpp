@@ -185,9 +185,14 @@ GameFileSystem::GameFileSystem(const std::filesystem::path& game_dir, const std:
     for (const ModInfo& mod : mods_) {
         folders.push_back(std::async(std::launch::async, &Folder::read, mod.dir));
     }
-    mount(folders[0].get(), kGame, !mods_.empty());
+    Folder game_folder = folders[0].get();
+    game_stats_ = {content_dir_, game_folder.loose.size(), game_folder.archives.size(), game_folder.skipped.size()};
+    mount(std::move(game_folder), kGame, !mods_.empty());
     for (std::size_t i = 0; i < mods_.size(); ++i) {
-        mount(folders[i + 1].get(), i, i != played_mod());
+        Folder mod_folder = folders[i + 1].get();
+        mod_stats_.push_back(
+            {mods_[i].dir, mod_folder.loose.size(), mod_folder.archives.size(), mod_folder.skipped.size()});
+        mount(std::move(mod_folder), i, i != played_mod());
         native_code_.insert(native_code_.end(), mods_[i].native_code.begin(), mods_[i].native_code.end());
     }
     if (!mods_.empty()) {

@@ -53,6 +53,11 @@ namespace openbl::probe {
 // Defined in vulkan_probe.cpp; does nothing when Vulkan headers were not there.
 void log_vulkan_support(const std::string& driver_path);
 
+// Defined in mount_probe.cpp (Milestone 2): true when a game folder was found
+// or asked for, so the probe does not draw.
+bool log_mount_probe(const std::vector<std::string>& argv, const std::vector<std::filesystem::path>& config_dirs,
+                     const std::filesystem::path& default_user_dir);
+
 namespace {
 
 using steady = std::chrono::steady_clock; // (Not `clock`: time.h names a function that.)
@@ -180,9 +185,27 @@ void write_outputs(const std::vector<std::filesystem::path>& dirs, std::uint32_t
     }
 }
 
+// Where a phone's file manager can leave args.txt or gamedir.txt, first wins.
+// The internal pref folder is not reachable without adb; the app's external
+// files folder, Download/VTMBProbe (where the log goes) and Download are.
+std::vector<std::filesystem::path> user_file_dirs() {
+    std::vector<std::filesystem::path> dirs;
+    dirs.push_back(platform::user_data_dir());
+#if defined(__ANDROID__)
+    if (const char* ext = SDL_GetAndroidExternalStoragePath()) {
+        dirs.emplace_back(ext);
+    }
+    dirs.emplace_back("/storage/emulated/0/Download/VTMBProbe");
+    dirs.emplace_back("/storage/emulated/0/Download");
+    dirs.emplace_back("/storage/emulated/0");
+#else
+    dirs.push_back(std::filesystem::current_path());
+#endif
+    return dirs;
+}
+
 void log_device() {
-    std::cout << "probe: SDL " << SDL_GetVersion() << " on " << SDL_GetPlatform()
-              << ", video driver: " << (SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(none)") << "\n";
+    std::cout << "probe: SDL " << SDL_GetVersion() << " on " << SDL_GetPlatform() << "\n";
     std::cout << "probe: cpu cores " << SDL_GetNumLogicalCPUCores() << ", ram " << SDL_GetSystemRAM() << " MB\n";
 #if defined(__ANDROID__)
     char value[92] = {};
@@ -196,6 +219,12 @@ void log_device() {
     }
     std::cout << "probe: Android API " << SDL_GetAndroidSDKVersion() << "\n";
 #endif
+}
+
+// After the window exists, so SDL has brought the video driver and display up.
+void log_display() {
+    std::cout << "probe: video driver: "
+              << (SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(none)") << "\n";
     const SDL_DisplayID display = SDL_GetPrimaryDisplay();
     const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
     if (mode) {
@@ -281,7 +310,7 @@ std::string hex4(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a)
     return text;
 }
 
-int run() {
+int run(int argc, char* argv[]) {
     const auto started = steady::now();
     tee = new TeeBuffer(std::cout.rdbuf());
     std::cout.rdbuf(tee);
@@ -305,6 +334,22 @@ int run() {
     // finish and write its log even if the screen turns off.
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
 
+    log_device();
+
+    // Milestone 2 (docs/ANDROID_GLES.md §9): a game folder found through
+    // --game, args.txt or gamedir.txt mounts the VFS and logs what it mounts,
+    // with no window and no drawing.
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+        args.emplace_back(argv[i]);
+    }
+    const std::filesystem::path user_dir = platform::user_data_dir();
+    if (log_mount_probe(args, user_file_dirs(), user_dir)) {
+        std::cout << "probe: OK\n";
+        std::cout.flush();
+        return 0;
+    }
+
     platform::WindowDesc desc;
     desc.title = "VTMBProbe";
     desc.width = 1280;
@@ -313,7 +358,7 @@ int run() {
     // After the window, because the display and the video driver are only known
     // once SDL has been brought up (asking before it crashed the first run).
     platform::Window window(desc);
-    log_device();
+    log_display();
     std::cout << "probe: window " << window.framebuffer_size().first << "x" << window.framebuffer_size().second
               << " pixels\n";
 
@@ -413,11 +458,9 @@ int run() {
 } // namespace openbl::probe
 
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
     int code = 0;
     try {
-        code = openbl::probe::run();
+        code = openbl::probe::run(argc, argv);
     } catch (const std::exception& e) {
         std::cout << "probe: FAILED: " << e.what() << "\n";
 #if defined(__ANDROID__)
