@@ -501,8 +501,9 @@ about the harness, and it is why the harness looks the way it does now.
 `results-receiver.actions.githubusercontent.com`, which this workspace cannot reach (only
 `github.com`, `codeload`, `api.github.com`, `npmjs`, `pypi` can). What *is* reachable is
 `GET /repos/{owner}/{repo}/check-runs/{id}/annotations`, and every `::error::` a step echoes
-becomes an annotation. So `android/report-failure.sh` turns the last lines of the job's own
-`ci.log` into annotations, tail first, and a future build can be read from here. **VERIFIED**
+becomes an annotation. So `android/report-failure.py` turns the last lines of a failed job's own `ci.log` — and every
+line that names a failure, wherever it sits — into annotations, in the log's own order, and a
+future build can be read from here. **VERIFIED**
 that annotations arrive: the runs above reported `Process completed with exit code 1` and, for
 the reporting step itself, `exit code 4`.
 
