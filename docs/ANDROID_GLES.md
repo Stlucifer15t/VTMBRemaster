@@ -582,3 +582,29 @@ happen, and it is unresolved. Nothing in Milestone 1 touches `src/formats`. The 
 `continue-on-error` for exactly this reason: until its own baseline is known, a red cross there
 says nothing about the Android work. The next run's annotations will carry the compiler's fuller
 message, which should settle it.
+
+### 12.2 The fifth run: the configure is right, the compile is not
+
+With `openbl_add_shader` staying quiet in a cross-build, the Android job's *configure and generate*
+steps pass (**VERIFIED**, run 52069277915: the step `Configure (CMake, arm64, GLES backend only)`
+is green, and `Build libopenbl_probe.so` is the one that is red). The build reaches
+`[262/324]` — the dependencies and most of `openbl_formats` compile for `aarch64` — and then:
+
+```text
+FAILED: [code=1] src/formats/CMakeFiles/openbl_formats.dir/ain.cpp.o
+```
+so one file of the format library fails under the NDK's clang 18 where g++ here does not
+(`g++ -std=c++20 -Wall -Wextra -fsyntax-only src/formats/ain.cpp` exits 0, **VERIFIED** here).
+Which sentence clang objects to is not yet known: the run's report carried the `FAILED:` line and
+the compiler's command, but not the diagnostic itself, because ninja writes the reason four lines
+below the line that says a command failed and the reporter only looked one line either side. That
+is now fixed (`android/report-failure.py` gives a `FAILED:` block eight lines of room, tested
+against a log of exactly this shape), and the workflow prints the block in full before publishing
+it, so the next run names the line and the reason.
+
+Also from that run, for the record: `android/build.sh`'s NDK preference resolved to
+`/usr/local/lib/android/sdk/ndk/27.3.13750724` (the image has no r28; r27 is the one SDL's own
+`android-project` was written against). SDL's `Could NOT find LibUSB`, `Could NOT find OpenGL` and
+`Package 'gbm' ... not found` lines are that project's normal feature probe and not failures —
+they appear in a green configure, and reading them as errors is what an annotation list tempts
+you to do.

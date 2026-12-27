@@ -102,6 +102,17 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Show what the failing command said
+        if: failure()
+        # The reason, in full, wherever the build buried it: the block that starts at the
+        # first FAILED: line, escapes stripped. This lands back in ci.log, which the next
+        # step publishes, so a log line that ninja wrapped across lines still arrives.
+        run: |
+          {
+            echo '--- the first failing command, in full'
+            sed -e 's/\x1b\[[0-9;?]*[ -/]*[@-~]//g' ci.log | awk '/FAILED:/{f=1} f{print; n++} n>40{exit}'
+          } | tee -a ci.log
+
       - name: Publish the log as annotations
         if: failure()
         run: python3 android/report-failure.py ci.log
@@ -134,6 +145,17 @@ jobs:
           test -f build/desktop/src/rhi/CMakeFiles/openbl_rhi.dir/vulkan/vulkan_device.cpp.o
           test ! -e build/desktop/src/rhi/CMakeFiles/openbl_rhi.dir/opengl/gles_device.cpp.o
           echo "vulkan backend built, gles backend left out, as before"
+
+      - name: Show what the failing command said
+        if: failure()
+        # The reason, in full, wherever the build buried it: the block that starts at the
+        # first FAILED: line, escapes stripped. This lands back in ci.log, which the next
+        # step publishes, so a log line that ninja wrapped across lines still arrives.
+        run: |
+          {
+            echo '--- the first failing command, in full'
+            sed -e 's/\x1b\[[0-9;?]*[ -/]*[@-~]//g' ci.log | awk '/FAILED:/{f=1} f{print; n++} n>40{exit}'
+          } | tee -a ci.log
 
       - name: Publish the log as annotations
         if: failure()
