@@ -6,6 +6,7 @@
 #include "openbl/formats/entity_patch.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -67,13 +68,13 @@ bool read_float(std::string_view s, float& out) {
     if (!s.empty() && s.front() == '+') {
         s.remove_prefix(1);
     }
-    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto [end, error] = from_chars(s.data(), s.data() + s.size(), out);
     return error == std::errc() && end == s.data() + s.size() && std::isfinite(out);
 }
 
 bool read_int(std::string_view s, int& out) {
     s = trimmed(s);
-    const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto [end, error] = from_chars(s.data(), s.data() + s.size(), out);
     return error == std::errc() && end == s.data() + s.size();
 }
 

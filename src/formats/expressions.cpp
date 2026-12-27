@@ -1,4 +1,5 @@
 #include "openbl/formats/expressions.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include "binary_reader.hpp"
 
@@ -42,7 +43,7 @@ std::vector<std::string_view> tokens(std::string_view line) {
 
 std::optional<float> to_float(std::string_view s) {
     float v = 0;
-    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    const auto [end, ec] = from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc() || end != s.data() + s.size()) {
         return std::nullopt;
     }
@@ -56,7 +57,7 @@ std::optional<char32_t> to_code(std::string_view s) {
     }
     if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
         std::uint32_t v = 0;
-        const auto [end, ec] = std::from_chars(s.data() + 2, s.data() + s.size(), v, 16);
+        const auto [end, ec] = from_chars(s.data() + 2, s.data() + s.size(), v, 16);
         if (ec == std::errc() && end == s.data() + s.size()) {
             return static_cast<char32_t>(v);
         }

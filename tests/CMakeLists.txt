@@ -10,6 +10,7 @@ FetchContent_MakeAvailable(doctest)
 add_executable(openbl_tests
     main.cpp
     test_ain.cpp
+    test_from_chars.cpp
     test_andrei.cpp
     test_andrei_blood.cpp
     test_hengeyokai.cpp

@@ -1,6 +1,7 @@
 #include "openbl/formats/lip.hpp"
 
 #include "openbl/formats/text_encoding.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <charconv>
 #include <cstdint>
@@ -45,7 +46,7 @@ std::vector<std::string_view> split(std::string_view s) {
 template <typename T>
 std::optional<T> parse_number(std::string_view s) {
     T v{};
-    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    const auto [end, ec] = from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc() || end != s.data() + s.size()) {
         return std::nullopt;
     }

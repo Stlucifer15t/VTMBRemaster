@@ -1,6 +1,7 @@
 #include "openbl/formats/ain.hpp"
 
 #include "openbl/formats/error.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -53,7 +54,7 @@ public:
     T number() {
         const std::string_view tok = next();
         T v{};
-        const auto [end, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), v);
+        const auto [end, ec] = from_chars(tok.data(), tok.data() + tok.size(), v);
         if (ec != std::errc() || end != tok.data() + tok.size()) {
             throw FormatError("AIN: expected a number, got '" + std::string(tok) + "'");
         }
@@ -108,7 +109,7 @@ AinGraph parse_ain(std::string_view text) {
         const char* p = origin.data();
         const char* end = origin.data() + origin.size();
         for (int k = 0; k < 3; ++k) {
-            const auto r = std::from_chars(p, end, n.origin[k]);
+            const auto r = from_chars(p, end, n.origin[k]);
             if (r.ec != std::errc() || (k < 2 && (r.ptr == end || *r.ptr != ',')) || (k == 2 && r.ptr != end)) {
                 throw FormatError("AIN: malformed node origin '" + std::string(origin) + "'");
             }

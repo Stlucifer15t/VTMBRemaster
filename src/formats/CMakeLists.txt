@@ -10,6 +10,7 @@ add_library(openbl_formats
     draw_order.cpp
     entity_io.cpp
     expressions.cpp
+    from_chars.cpp
     fnt.cpp
     image_decode.cpp
     image_read.cpp

@@ -1,4 +1,5 @@
 #include "openbl/formats/vmt_proxies.hpp"
+#include "openbl/formats/from_chars.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -36,7 +37,7 @@ std::optional<float> number(std::string_view s) {
         s.remove_prefix(1);
     }
     float f = 0;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), f);
+    const auto r = from_chars(s.data(), s.data() + s.size(), f);
     if (r.ec != std::errc() || r.ptr != s.data() + s.size()) {
         return std::nullopt;
     }
@@ -81,7 +82,7 @@ std::pair<std::string, int> split_component(std::string_view ref) {
     if (const auto open = ref.find('['); open != std::string_view::npos && ref.back() == ']') {
         int c = 0;
         const auto inner = ref.substr(open + 1, ref.size() - open - 2);
-        if (std::from_chars(inner.data(), inner.data() + inner.size(), c).ec == std::errc() && c >= 0 && c < 4) {
+        if (from_chars(inner.data(), inner.data() + inner.size(), c).ec == std::errc() && c >= 0 && c < 4) {
             component = c;
         }
         ref = ref.substr(0, open);
