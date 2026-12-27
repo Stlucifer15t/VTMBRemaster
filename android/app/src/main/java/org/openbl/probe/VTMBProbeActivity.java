@@ -85,7 +85,10 @@ public class VTMBProbeActivity extends SDLActivity {
         }
         if (!hasAllFilesAccess()) {
             pickerShowing = true;
-            AlertDialog.Builder builder = new AlertDialog.Builder(this);
+            // An explicit light dialog theme: the app's NoTitleBar.Fullscreen
+            // theme left the dialog white on white until a row was tapped.
+            AlertDialog.Builder builder =
+                    new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
             builder.setTitle("All-files access needed");
             builder.setMessage("To read the game folder on shared storage, allow all-files access for VTMBProbe in the next screen, then come back.");
             builder.setCancelable(false);
@@ -204,7 +207,8 @@ public class VTMBProbeActivity extends SDLActivity {
             names.add(0, "..");
         }
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, names);
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        AlertDialog.Builder builder =
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
         builder.setTitle(dir.getAbsolutePath());
         builder.setCancelable(false);
         builder.setAdapter(adapter, new DialogInterface.OnClickListener() {

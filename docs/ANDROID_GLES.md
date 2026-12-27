@@ -756,12 +756,23 @@ because the program prints where it wrote.
   **Cancel** starts it without changing `gamedir.txt`. If all-files access is not granted
   (API 30+), a first dialog offers the Settings screen for it. The picker is Java because
   SDL3's Android file dialog does not implement the open-folder type (verified in SDL
-  3.4.18's `src/dialog/android/SDL_androiddialog.c`).
+  3.4.18's `src/dialog/android/SDL_androiddialog.c`). Both dialogs use an explicit
+  `Theme_DeviceDefault_Light_Dialog_Alert`: with the app's `Theme.NoTitleBar.Fullscreen`
+  the folder list came up white on white until a row was tapped (the phone's report).
 
 **VERIFIED** here: `mount_probe.cpp`, `game_filesystem.cpp` and `probe/main.cpp` pass
 `clang++ -std=c++20 -fsyntax-only` against the tree's headers and SDL 3.4.18 headers.
-**UNVERIFIED**: the APK build on CI and the phone run (the numbers to check against the
-desktop are in §9's Milestone 2 row and §7). To test on the phone: put `Vampire/` and
-`Unofficial_Patch/` somewhere readable (the app's external files folder or `Download/`), and
-either put the install folder's path on one line of `gamedir.txt` in one of the config folders
-above or just let the probe find `Vampire/` there; open the app and send `log.txt`.
+
+**VERIFIED on the phone** (TECNO CK6, 2026-12-27, log after the folder picker chose
+`/storage/emulated/0/Download/VTMB-apkvision-English`): the mount ran and logged. That
+install is a repack, not the retail layout the §9 row's numbers come from, so its counts
+differ as expected: **18 archives** (`pack000`-`pack013` plus `pack100`-`pack103`; `pack011`
+is the directory index, `pack100` is 9 bytes), **246 loose files** under `Vampire/`,
+`Unofficial_Patch` recognised with **no manifest** and **29,054 loose files**, played folder
+`Unofficial_Patch`, 80,830 files all told (22,397 shadowed), **0 skipped_packs**, one
+`native_code` (`Bin/loader/vtmb-tweaks.vtm`), 0 patch files/maps (this patch copy has no
+`patches/`), `which maps/sp_tutorial_1.bsp` and `which python/vamputil.py` both **loose under
+`Unofficial_Patch`** (the patch wins), and `read_map maps/sp_tutorial_1.bsp` gave 19,267,723
+bytes in **39.0 ms**; the mount itself took **3450.5 ms**. `probe: OK`. The folder picker's
+first build was white-on-white until a row was tapped; the explicit light dialog theme above
+is the fix, awaiting the next phone install.
