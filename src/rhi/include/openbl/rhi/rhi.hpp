@@ -250,6 +250,12 @@ public:
 
     virtual DeviceInfo info() const = 0;
 
+    // Whether create_texture takes `format` on this device. Block-compressed
+    // formats are what a driver may lack: Vulkan asks for textureCompressionBC
+    // (Mali has none), and a texture for a format the device lacks is decoded
+    // to RGBA8 instead (render/texture_upload.cpp).
+    virtual bool supports_format(Format format) const { return format != Format::Undefined; }
+
     // The create_* calls, and destroying what they made, may be made from
     // several threads at once (CommandList::record_parallel's parts); the
     // rest is for the thread that runs the frames.

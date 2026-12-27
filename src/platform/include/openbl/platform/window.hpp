@@ -195,7 +195,10 @@ public:
     // Puts UTF-8 text on the system clipboard. Returns false on failure.
     bool set_clipboard_text(const std::string& text);
 
-    // Vulkan integration.
+    // Vulkan integration. load_vulkan_library asks SDL to take the window's
+    // surface calls from `path` (an imported driver) instead of the system
+    // loader; it must come before the first of the two calls below.
+    void load_vulkan_library(const std::string& path);
     std::vector<const char*> vulkan_instance_extensions() const;
     // Returns a VkSurfaceKHR for the given VkInstance. Throws on failure.
     std::uint64_t create_vulkan_surface(void* vk_instance) const;

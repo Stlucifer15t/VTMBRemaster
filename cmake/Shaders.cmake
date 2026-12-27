@@ -36,7 +36,10 @@ function(openbl_add_shader target source stage entry symbol)
     add_custom_command(
         OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${out_dir}
-        COMMAND $<TARGET_FILE:glslang-standalone> -V -D -S ${stage} -e ${entry} --target-env vulkan1.3
+        # SPIR-V 1.3: Vulkan 1.1's ceiling (1.4 needs VK_KHR_spirv_1_4), so the
+        # same shaders run on a 1.1 device with dynamic rendering and
+        # synchronization2 (src/rhi/vulkan/vulkan_device.cpp) and on 1.3.
+        COMMAND $<TARGET_FILE:glslang-standalone> -V -D -S ${stage} -e ${entry} --target-env vulkan1.1
                 -I${PROJECT_SOURCE_DIR}/shaders --vn ${symbol} -o ${output} ${source_abs}
         DEPENDS ${source_abs} ${PROJECT_SOURCE_DIR}/shaders/color.hlsli ${ARGN} glslang-standalone
         COMMENT "Compiling shader ${source} (${stage}, ${entry})"

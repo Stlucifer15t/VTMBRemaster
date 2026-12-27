@@ -51,7 +51,7 @@
 namespace openbl::probe {
 
 // Defined in vulkan_probe.cpp; does nothing when Vulkan headers were not there.
-void log_vulkan_support();
+void log_vulkan_support(const std::string& driver_path);
 
 namespace {
 
@@ -375,7 +375,20 @@ int run() {
         std::cout << "probe: no frame came back from take_capture()\n";
     }
 
-    log_vulkan_support();
+    // An imported Vulkan driver named in the user folder (docs/ANDROID_GLES.md §1.2).
+    std::string vulkan_driver;
+    if (char* pref = SDL_GetPrefPath("OpenBL", "OpenBL")) {
+        std::ifstream in(std::filesystem::path(pref) / "vulkan_driver.txt");
+        if (in && std::getline(in, vulkan_driver)) {
+            while (!vulkan_driver.empty() &&
+                   (vulkan_driver.back() == '\r' || vulkan_driver.back() == ' ' || vulkan_driver.back() == '\t')) {
+                vulkan_driver.pop_back();
+            }
+            std::cout << "probe: vulkan_driver.txt says " << vulkan_driver << "\n";
+        }
+        SDL_free(pref);
+    }
+    log_vulkan_support(vulkan_driver);
     log_storage();
 
     // Let the user see the colour before the window goes: a phone screen is the

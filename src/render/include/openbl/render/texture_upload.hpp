@@ -9,7 +9,8 @@
 namespace openbl::render {
 
 // Uploads every mip that is present in the VTF, starting at the largest
-// available one. Block-compressed formats are uploaded as-is; other formats
+// available one. Block-compressed formats are uploaded as-is when the device
+// takes them (Device::supports_format), else decoded to RGBA8; other formats
 // are decoded to RGBA8 on the CPU. Texels stay as stored (UNORM): shaders
 // decode colour themselves (shaders/color.hlsli). `frame` selects one frame of
 // an animated texture.
@@ -25,13 +26,18 @@ struct PreparedTexture {
     std::uint32_t frame = 0;
     std::vector<std::vector<std::uint8_t>> blocks; // Empty: the VTF's mips as stored.
 };
-PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame = 0);
+// `device` is asked whether it takes the VTF's block-compressed format
+// (Device::supports_format): when it does not, the texture is decoded to
+// RGBA8, as a format with no native mapping already is. Null: as if it did.
+PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame = 0,
+                            const rhi::Device* device = nullptr);
 // OpenBL's: a cube map made `size` texels a side (a power of two), RGBA8 with
 // every mip and updatable, its faces the VTF's largest scaled up bilinearly
 // (each clamped at its own edges): what a map's cubemap shows until it is
 // drawn again from the map (docs/RENDERING.md#cubemaps-drawn-from-the-map).
 // Anything but a square cube map is prepared as prepare_vtf does.
-PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint32_t size);
+PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint32_t size,
+                                      const rhi::Device* device = nullptr);
 // `vtf` must be the one `prepared` was made from.
 std::unique_ptr<rhi::Texture> upload_prepared(rhi::Device& device, const formats::VtfTexture& vtf,
                                               const PreparedTexture& prepared);

@@ -1,11 +1,13 @@
 // Does the Vulkan driver on this phone make the GLES backend unnecessary?
 // docs/ANDROID_GLES.md §1.1 and §10's last questions.
 //
-// The current backend asks a physical device for Vulkan 1.3, the two 1.3 features
-// it records with, and BC textures (src/rhi/vulkan/vulkan_device.cpp:1682-1690),
-// so those are what is probed here — plus whether the driver will accept them at
-// vkCreateDevice time. Nothing is drawn and no surface is made: a device is
-// created only to answer.
+// The backend takes a physical device with Vulkan 1.3, or Vulkan 1.1 plus
+// VK_KHR_dynamic_rendering and VK_KHR_synchronization2, and treats BC textures
+// as optional (src/rhi/vulkan/vulkan_device.cpp), so those are what is probed
+// here — plus whether the driver will accept them at vkCreateDevice time.
+// vulkan_driver.txt in the user folder names an imported driver to probe
+// instead of the system loader (§1.2). Nothing is drawn and no surface is made:
+// a device is created only to answer.
 //
 // Every entry point comes from vkGetInstanceProcAddr, and the loader is opened at
 // run time, so this needs no Vulkan link dependency and says plainly that the
@@ -31,7 +33,17 @@ std::string version(std::uint32_t v) {
            std::to_string(VK_VERSION_PATCH(v));
 }
 
-void* load_loader() {
+void* load_loader(const std::string& driver_path) {
+    if (!driver_path.empty()) {
+        // An imported driver named in vulkan_driver.txt (probe/main.cpp, §1.2).
+        void* handle = dlopen(driver_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (handle) {
+            std::cout << "vk: imported driver " << driver_path << ": loaded\n";
+            return handle;
+        }
+        const char* error = dlerror();
+        std::cout << "vk: imported driver " << driver_path << ": FAILED: " << (error ? error : "unknown") << "\n";
+    }
 #if defined(_WIN32)
     const char* const names[] = {"vulkan-1.dll"};
 #else
@@ -126,12 +138,12 @@ void no_vulkan_headers() {}
 
 } // namespace
 
-void log_vulkan_support() {
+void log_vulkan_support(const std::string& driver_path) {
 #if !defined(OPENBL_HAVE_VULKAN_HEADERS)
     std::cout << "vk: this build has no Vulkan headers, so the driver was not probed (docs/ANDROID_GLES.md §1.1)\n";
 #else
     std::cout << "--- Vulkan probe ---\n";
-    void* loader = load_loader();
+    void* loader = load_loader(driver_path);
     if (!loader) {
         std::cout << "vk: no Vulkan loader on this device, so only GLES is possible\n";
         return;
@@ -240,7 +252,7 @@ void log_vulkan_support() {
             get_features2(physical, &f2);
         }
         std::cout << "vk: textureCompressionBC " << (f2.features.textureCompressionBC ? "yes" : "no")
-                  << " (the backend insists, vulkan_device.cpp:1689)\n";
+                  << " (optional: without it DXT is decoded to RGBA8, render/texture_upload.cpp)\n";
         std::cout << "vk: Vulkan 1.3 features dynamicRendering " << (f13.dynamicRendering ? "yes" : "no")
                   << ", synchronization2 " << (f13.synchronization2 ? "yes" : "no") << "\n";
         if (get_format_properties) {

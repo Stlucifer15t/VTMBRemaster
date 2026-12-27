@@ -298,8 +298,8 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
             vtfs[i].emplace(load_vtf(assets_, paths[i]));
             if (*vtfs[i]) {
                 prepared[i].emplace(cubemap_size_ && cubemap_paths_.contains(paths[i])
-                                        ? prepare_cube_upscaled(**vtfs[i], cubemap_size_)
-                                        : prepare_vtf(**vtfs[i]));
+                                        ? prepare_cube_upscaled(**vtfs[i], cubemap_size_, &device_)
+                                        : prepare_vtf(**vtfs[i], 0, &device_));
             }
         } catch (const std::exception&) {
         }
@@ -333,7 +333,7 @@ const rhi::Texture* MaterialSystem::texture(const std::string& path) {
             if (auto prepared = prefetched_uploads_.extract(path)) {
                 tex = upload_prepared(device_, *vtf, prepared.mapped());
             } else if (cubemap_size_ && cubemap_paths_.contains(path)) {
-                tex = upload_prepared(device_, *vtf, prepare_cube_upscaled(*vtf, cubemap_size_));
+                tex = upload_prepared(device_, *vtf, prepare_cube_upscaled(*vtf, cubemap_size_, &device_));
             } else {
                 tex = upload_vtf(device_, *vtf);
             }

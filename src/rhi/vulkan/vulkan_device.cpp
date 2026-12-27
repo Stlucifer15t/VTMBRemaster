@@ -28,6 +28,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 namespace openbl::rhi {
 
 namespace {
@@ -664,7 +670,32 @@ private:
 class VulkanDevice final : public Device {
 public:
     VulkanDevice(platform::Window& window, const VulkanOptions& options) : window_(window), options_(options) {
-        check(volkInitialize(), "loading the Vulkan library");
+        if (options_.driver_path.empty()) {
+            check(volkInitialize(), "loading the Vulkan library");
+        } else {
+            // An imported driver: SDL takes the surface calls from the same
+            // library, and volk from its vkGetInstanceProcAddr.
+            window_.load_vulkan_library(options_.driver_path);
+#if defined(_WIN32)
+            driver_handle_ = reinterpret_cast<void*>(LoadLibraryA(options_.driver_path.c_str()));
+            auto get_instance_proc =
+                driver_handle_ ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                                     GetProcAddress(static_cast<HMODULE>(driver_handle_), "vkGetInstanceProcAddr"))
+                               : nullptr;
+            const char* error = "the library could not be loaded";
+#else
+            driver_handle_ = dlopen(options_.driver_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            auto get_instance_proc =
+                driver_handle_ ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(driver_handle_, "vkGetInstanceProcAddr"))
+                               : nullptr;
+            const char* error = driver_handle_ ? "it has no vkGetInstanceProcAddr" : dlerror();
+#endif
+            if (!get_instance_proc) {
+                throw std::runtime_error("Vulkan: cannot load the driver " + options_.driver_path + ": " +
+                                         (error ? error : "unknown error"));
+            }
+            volkInitializeCustom(get_instance_proc);
+        }
         create_instance();
         surface_ = reinterpret_cast<VkSurfaceKHR>(window_.create_vulkan_surface(instance_));
         pick_physical_device();
@@ -732,7 +763,26 @@ public:
     // parallel may do at once (rhi::Device).
     std::recursive_mutex& mutex() { return mutex_; }
 
-    DeviceInfo info() const override { return {"Vulkan 1.3", adapter_name_}; }
+    DeviceInfo info() const override {
+        return {"Vulkan " + std::to_string(VK_VERSION_MAJOR(api_version_)) + "." +
+                    std::to_string(VK_VERSION_MINOR(api_version_)),
+                adapter_name_};
+    }
+    bool supports_format(Format format) const override {
+        switch (format) {
+        case Format::BC1_UNorm:
+        case Format::BC1_sRGB:
+        case Format::BC2_UNorm:
+        case Format::BC2_sRGB:
+        case Format::BC3_UNorm:
+        case Format::BC3_sRGB:
+            return bc_supported_;
+        case Format::Undefined:
+            return false;
+        default:
+            return true;
+        }
+    }
     std::uint32_t frame_width() const override { return extent_.width; }
     std::uint32_t frame_height() const override { return extent_.height; }
     Format color_format() const override { return from_vk(swapchain_format_); }
@@ -810,6 +860,9 @@ public:
         const std::lock_guard lock(mutex_);
         if (desc.width == 0 || desc.height == 0 || desc.mip_levels == 0 || mips.size() > desc.mip_levels) {
             throw std::invalid_argument("bad texture description");
+        }
+        if (format_is_block_compressed(desc.format) && !supports_format(desc.format)) {
+            throw std::invalid_argument("this device has no BC texture support (Device::supports_format)");
         }
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
@@ -1613,6 +1666,16 @@ private:
     };
 
     void create_instance() {
+        std::uint32_t loader_version = VK_API_VERSION_1_0;
+        if (vkEnumerateInstanceVersion) {
+            vkEnumerateInstanceVersion(&loader_version);
+        }
+        if (loader_version < VK_API_VERSION_1_1) {
+            throw std::runtime_error("Vulkan: a 1.1 loader is required (this one is " +
+                                     std::to_string(VK_VERSION_MAJOR(loader_version)) + "." +
+                                     std::to_string(VK_VERSION_MINOR(loader_version)) + ")");
+        }
+        instance_version_ = std::min(loader_version, VK_API_VERSION_1_3);
         std::uint32_t layer_count = 0;
         vkEnumerateInstanceLayerProperties(&layer_count, nullptr);
         std::vector<VkLayerProperties> layers(layer_count);
@@ -1647,7 +1710,7 @@ private:
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "OpenBL";
         app.pEngineName = "OpenBL";
-        app.apiVersion = VK_API_VERSION_1_3;
+        app.apiVersion = instance_version_;
         VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         info.pApplicationInfo = &app;
         info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
@@ -1679,25 +1742,61 @@ private:
         for (VkPhysicalDevice pd : devices) {
             VkPhysicalDeviceProperties props;
             vkGetPhysicalDeviceProperties(pd, &props);
-            if (props.apiVersion < VK_API_VERSION_1_3) {
-                continue;
-            }
-            VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-            VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-            f2.pNext = &f13;
-            vkGetPhysicalDeviceFeatures2(pd, &f2);
-            if (!f13.dynamicRendering || !f13.synchronization2 || !f2.features.textureCompressionBC) {
+            if (props.apiVersion < VK_API_VERSION_1_1) {
                 continue;
             }
             std::uint32_t ext_count = 0;
             vkEnumerateDeviceExtensionProperties(pd, nullptr, &ext_count, nullptr);
             std::vector<VkExtensionProperties> exts(ext_count);
             vkEnumerateDeviceExtensionProperties(pd, nullptr, &ext_count, exts.data());
-            const bool swapchain = std::any_of(exts.begin(), exts.end(), [](const VkExtensionProperties& e) {
-                return std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
-            });
-            if (!swapchain) {
+            const auto has_extension = [&](const char* name) {
+                return std::any_of(exts.begin(), exts.end(),
+                                   [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+            };
+            if (!has_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
                 continue;
+            }
+            // Vulkan 1.3 core, or 1.1 with the two extensions that give the same
+            // dynamic rendering and synchronization2 (docs/ANDROID_GLES.md §1.1).
+            const bool core_13 = props.apiVersion >= VK_API_VERSION_1_3 && instance_version_ >= VK_API_VERSION_1_3;
+            if (!core_13 && (!has_extension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) ||
+                             !has_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME))) {
+                continue;
+            }
+            VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+            VkPhysicalDeviceDynamicRenderingFeatures dynamic{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+            VkPhysicalDeviceSynchronization2Features sync{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+            VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            if (core_13) {
+                f2.pNext = &f13;
+                vkGetPhysicalDeviceFeatures2(pd, &f2);
+                dynamic.dynamicRendering = f13.dynamicRendering;
+                sync.synchronization2 = f13.synchronization2;
+            } else {
+                dynamic.pNext = &sync;
+                f2.pNext = &dynamic;
+                vkGetPhysicalDeviceFeatures2(pd, &f2);
+            }
+            if (!dynamic.dynamicRendering || !sync.synchronization2) {
+                continue;
+            }
+            // BC textures are optional: without the feature the renderer's
+            // uploads decode DXT to RGBA8 (render/texture_upload.cpp). When it
+            // is there, the six formats the backend knows must be sampled too.
+            bool bc = f2.features.textureCompressionBC == VK_TRUE;
+            if (bc) {
+                const VkFormatFeatureFlags need =
+                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+                for (const VkFormat format :
+                     {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK,
+                      VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK}) {
+                    VkFormatProperties fp{};
+                    vkGetPhysicalDeviceFormatProperties(pd, format, &fp);
+                    if ((fp.optimalTilingFeatures & need) != need) {
+                        bc = false;
+                        break;
+                    }
+                }
             }
             std::uint32_t family_count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(pd, &family_count, nullptr);
@@ -1716,6 +1815,9 @@ private:
                     physical_ = pd;
                     queue_family_ = q;
                     adapter_name_ = props.deviceName;
+                    api_version_ = std::min(props.apiVersion, VK_API_VERSION_1_3);
+                    has_13_ = core_13;
+                    bc_supported_ = bc;
                     max_anisotropy_ = f2.features.samplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.0f;
                     storage_alignment_ = std::max<VkDeviceSize>(props.limits.minStorageBufferOffsetAlignment, 16);
                     anisotropy_supported_ = f2.features.samplerAnisotropy;
@@ -1725,7 +1827,8 @@ private:
             }
         }
         if (!physical_) {
-            throw std::runtime_error("no GPU with Vulkan 1.3, dynamic rendering and BC texture support found");
+            throw std::runtime_error(
+                "no GPU with Vulkan 1.1 (VK_KHR_dynamic_rendering and VK_KHR_synchronization2, or Vulkan 1.3) found");
         }
     }
 
@@ -1737,28 +1840,45 @@ private:
         queue_info.pQueuePriorities = &priority;
 
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-        f13.dynamicRendering = VK_TRUE;
-        f13.synchronization2 = VK_TRUE;
+        VkPhysicalDeviceDynamicRenderingFeatures dynamic{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+        VkPhysicalDeviceSynchronization2Features sync{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-        f2.pNext = &f13;
-        f2.features.textureCompressionBC = VK_TRUE;
+        std::vector<const char*> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        if (has_13_) {
+            f13.dynamicRendering = VK_TRUE;
+            f13.synchronization2 = VK_TRUE;
+            f2.pNext = &f13;
+        } else {
+            dynamic.dynamicRendering = VK_TRUE;
+            sync.synchronization2 = VK_TRUE;
+            dynamic.pNext = &sync;
+            f2.pNext = &dynamic;
+            extensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+        }
+        f2.features.textureCompressionBC = bc_supported_ ? VK_TRUE : VK_FALSE;
         f2.features.samplerAnisotropy = anisotropy_supported_;
 
-        const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         info.pNext = &f2;
         info.queueCreateInfoCount = 1;
         info.pQueueCreateInfos = &queue_info;
-        info.enabledExtensionCount = 1;
-        info.ppEnabledExtensionNames = extensions;
+        info.enabledExtensionCount = static_cast<std::uint32_t>(extensions.size());
+        info.ppEnabledExtensionNames = extensions.data();
         check(vkCreateDevice(physical_, &info, nullptr, &device_), "vkCreateDevice");
         volkLoadDevice(device_);
+        // On a 1.1 device the core 1.3 names may not resolve; the KHR entry points
+        // the extensions just enabled are the same functions.
+        if (!vkCmdBeginRendering) vkCmdBeginRendering = vkCmdBeginRenderingKHR;
+        if (!vkCmdEndRendering) vkCmdEndRendering = vkCmdEndRenderingKHR;
+        if (!vkCmdPipelineBarrier2) vkCmdPipelineBarrier2 = vkCmdPipelineBarrier2KHR;
+        if (!vkQueueSubmit2) vkQueueSubmit2 = vkQueueSubmit2KHR;
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     }
 
     void create_allocator() {
         VmaAllocatorCreateInfo info{};
-        info.vulkanApiVersion = VK_API_VERSION_1_3;
+        info.vulkanApiVersion = api_version_;
         info.physicalDevice = physical_;
         info.device = device_;
         info.instance = instance_;
@@ -2155,12 +2275,17 @@ private:
 
     platform::Window& window_;
     VulkanOptions options_;
+    void* driver_handle_ = nullptr; // The imported driver (options_.driver_path), kept loaded.
     VkInstance instance_ = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
     std::uint32_t queue_family_ = 0;
     std::string adapter_name_;
+    std::uint32_t api_version_ = VK_API_VERSION_1_1;
+    std::uint32_t instance_version_ = VK_API_VERSION_1_1;
+    bool has_13_ = false;
+    bool bc_supported_ = false;
     float max_anisotropy_ = 1.0f;
     VkBool32 anisotropy_supported_ = VK_FALSE;
     VkSampleCountFlags msaa_counts_ = VK_SAMPLE_COUNT_1_BIT;

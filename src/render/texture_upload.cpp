@@ -33,7 +33,7 @@ std::optional<rhi::Format> native_format(formats::VtfFormat f) {
 
 } // namespace
 
-PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame) {
+PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame, const rhi::Device* device) {
     const auto& h = vtf.header();
     const std::uint32_t first = vtf.largest_available_mip();
     if (first >= h.mip_count) {
@@ -51,7 +51,10 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame)
     desc.cube = vtf.face_count() >= 6 && desc.width == desc.height;
     const std::uint32_t faces = desc.cube ? 6 : 1;
 
-    const auto native = native_format(h.format);
+    auto native = native_format(h.format);
+    if (native && rhi::format_is_block_compressed(*native) && device && !device->supports_format(*native)) {
+        native.reset(); // No BC on this GPU (Mali): decode to RGBA8 instead.
+    }
     desc.format = native ? *native : rhi::Format::RGBA8_UNorm;
     if (native && faces == 1) {
         return out;
@@ -74,7 +77,8 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame)
     return out;
 }
 
-PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint32_t size) {
+PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint32_t size,
+                                      const rhi::Device* device) {
     const auto& h = vtf.header();
     const std::uint32_t first = vtf.largest_available_mip();
     if (first >= h.mip_count) {
@@ -82,7 +86,7 @@ PreparedTexture prepare_cube_upscaled(const formats::VtfTexture& vtf, std::uint3
     }
     const std::uint32_t w = vtf.mip_width(first);
     if (vtf.face_count() < 6 || w != vtf.mip_height(first) || size == 0 || (size & (size - 1)) != 0) {
-        return prepare_vtf(vtf);
+        return prepare_vtf(vtf, 0, device);
     }
     PreparedTexture out;
     std::uint32_t levels = 1;
@@ -159,7 +163,7 @@ std::unique_ptr<rhi::Texture> upload_prepared(rhi::Device& device, const formats
 }
 
 std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::VtfTexture& vtf, std::uint32_t frame) {
-    return upload_prepared(device, vtf, prepare_vtf(vtf, frame));
+    return upload_prepared(device, vtf, prepare_vtf(vtf, frame, &device));
 }
 
 std::unique_ptr<rhi::Texture> create_checker_texture(rhi::Device& device) {

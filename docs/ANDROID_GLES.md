@@ -1,8 +1,10 @@
 # Running the viewer on Android arm64 with OpenGL ES
 
 Plan for porting `VTMBRemastered`'s map-viewer path to Android (arm64) on the user's phone,
-which is **Mali** (Exynos / Dimensity / Tensor) and offers **Vulkan 1.1** — below the Vulkan
-1.3 the current backend insists on — and therefore needs a **GLES** `rhi::Device` backend.
+which is **Mali** (Exynos / Dimensity / Tensor) and offers **Vulkan 1.1** — so it needs a
+**GLES** `rhi::Device` backend as the floor, while the Vulkan backend also accepts 1.1
+devices with the dynamic-rendering and synchronization2 extensions and can load an imported
+driver (§1).
 
 **Device decisions (2026-12-27, from the user).** GPU family Mali; the backend must run on
 **plain GLES 3.0** (so a 3.1-only feature may not be depended on, though it may be used when
@@ -32,38 +34,68 @@ Android target is the `VTMBRemastered` executable built for `arm64-v8a`, started
 mode, and its screenshot path is the phone's way of answering "does it look right" without a
 PC.
 
-## 1. Why GLES and not Vulkan
+## 1. Why GLES is the floor (and Vulkan 1.1 is kept, not killed)
 
-**VERIFIED** `src/rhi/vulkan/vulkan_device.cpp:1682-1697`: a physical device is only
-considered when `props.apiVersion >= VK_API_VERSION_1.3`, and
-`VkPhysicalDeviceVulkan13Features::dynamicRendering`, `::synchronization2` and
-`VkPhysicalDeviceFeatures2::textureCompressionBC` are all set, and `VK_KHR_swapchain`
-is present. `create_vulkan_device` otherwise throws (`src/rhi/include/openbl/rhi/vulkan.hpp:17-21`).
-So a Vulkan 1.1 phone is excluded by the code, not just by policy.
+GLES is the fallback every Android GPU has; the Vulkan backend is kept and now accepts
+**Vulkan 1.1** devices as well as 1.3. `src/rhi/vulkan/vulkan_device.cpp` asks a physical
+device for either:
 
-### 1.1 Could the existing backend run with only the version gate lowered?
+- Vulkan 1.3 core (`dynamicRendering`, `synchronization2`), or
+- Vulkan 1.1 with the `VK_KHR_dynamic_rendering` and `VK_KHR_synchronization2` extensions
+  enabled and their features set — the same two features the backend records with,
 
-A cheaper route exists and costs about thirty lines of probing, so it is worth checking
-before writing a backend: **Vulkan 1.1 + `VK_KHR_dynamic_rendering` +
-`VK_KHR_synchronization2`** provides exactly the two 1.3 features the backend uses, and
-`VK_KHR_swapchain` has been mandatory on Android since Vulkan support began. Milestone 1's
-log answers it.
+plus `VK_KHR_swapchain`, a graphics+present queue, and a 1.1 loader. `textureCompressionBC`
+is **optional**: when the device lacks it, `Device::supports_format` says so and
+`render/texture_upload.cpp` decodes DXT1/3/5 to RGBA8 (§4.5). Shaders are compiled for
+`--target-env vulkan1.1` (SPIR-V 1.3), so the same SPIR-V runs on 1.1 and 1.3 devices.
+An **imported driver** (a PanVK build for Mali, say) can be loaded instead of the system
+loader: `--vulkan-driver PATH`, or `vulkan_driver.txt` in the user folder (§1.2).
 
-On a **Mali** device two things make that route unlikely, and one of them is a code fact
-rather than a driver guess:
+### 1.1 The M1 log and the 1.1 route
 
-- The gate is not only the version. `vulkan_device.cpp:1689` also insists on the
-  **`textureCompressionBC` feature**, and the BC path is load-bearing: `texture_upload.cpp`
-  hands DXT1/3/5 blocks straight to the GPU (§4.5). Mali has no BC anywhere — not in GLES,
-  and Vulkan drivers follow suit (Android requires ETC2, and ASTC since 2021; BC is not
-  required) — **UNVERIFIED**, but Milestone 1's probe queries `formatProperties` for
-  `VK_FORMAT_BC1_RGBA_UNORM_BLOCK` so it is settled by a log line, not by folklore.
-- So the honest cheap route is: lower the 1.3 gate **and** make the device report "no BC" so
-  the existing `formats::decode_to_rgba8` path is taken. That is §4.5's work either way, and
-  it is much less than a new backend — worth doing first if the probe comes back with the
-  two extensions.
+Milestone 1's probe on the TECNO CK6 (Mali-G52 MC2, Android 14) answered the question the
+old gate asked:
 
-If the probe says no, GLES is the only way, which is what the rest of this document assumes.
+- Stock driver (v1.r49p1): Vulkan 1.1.177, **no** `VK_KHR_dynamic_rendering`, **no**
+  `VK_KHR_synchronization2`, `textureCompressionBC` no (BC1/3/7 format properties `0x0`).
+  The stock driver still cannot run the backend even with the gate lowered.
+- The probe's Vulkan section lists every device extension, so an imported PanVK build that
+  exposes the two extensions shows up there before the app is pointed at it.
+
+So Vulkan 1.1 is not excluded by the code any more; on a stock Mali phone it is the vendor
+driver that lacks the two extensions, and a custom PanVK driver is the way around that.
+
+**UNVERIFIED on a phone** (2026-12-27): the 1.1 path is syntax-checked against
+Vulkan-Headers 1.4.363 and VMA 3.4.0, not yet run on a 1.1 driver; the probe's
+`vk: a device with N extensions: CREATED` line is the first thing to read on an imported
+driver. The Android APK build (`android/build.sh`) still configures
+`OPENBL_RHI_VULKAN=OFF` (GLES-only probe): a cross-build has no host `glslang` for the
+shaders yet (docs §9), so enabling Vulkan there needs that host tool first.
+
+### 1.2 Imported drivers (PanVK for Mali)
+
+Mesa's PanVK supports Bifrost v7 (Mali-G31/G51/G52/G76) at **Vulkan 1.3** upstream (it was
+1.1 before commit `ba09d293e5`, "panvk: expose vulkan 1.3 on bifrost", 2026-07-27); upstream
+PanVK on Bifrost is marked experimental and needs the Panfrost DRM kernel driver. Stock
+Android phones use Arm's proprietary `mali_kbase` (`/dev/mali0`), which is why community
+builds such as `panvk-kbase-android` package a universal `libvulkan_panfrost.so` (an ICD
+for `mali_kbase`, G52 included) for loaders that accept an alternate ICD. Upstream
+`textureCompressionBC` on panvk is exposed only when the SoC supports the BC formats
+(`cbde0ec2dc`, 2025-03-26), so the optional-BC path above is required.
+
+How the app loads an imported driver:
+
+- `VulkanOptions::driver_path` (empty: system loader). SDL is told with
+  `SDL_Vulkan_LoadLibrary(path)` for the surface, and volk gets the library's
+  `vkGetInstanceProcAddr` through `volkInitializeCustom` (`vulkan_device.cpp`).
+- On the command line: `--vulkan-driver PATH`; on a phone, put the path in
+  `vulkan_driver.txt` beside `gamedir.txt` in the app's user folder.
+- Caveats: an ICD `.so` (exports `vk_icdGetInstanceProcAddr`, not `vkGetInstanceProcAddr`)
+  needs a Vulkan loader/wrapper in front of it (Mesa's loader with `VK_ICD_FILENAMES`, or a
+  libadrenotools-style hook); Android's linker namespace also blocks `dlopen` of libraries
+  from writable app storage on modern releases, so a driver shipped in the APK's native
+  library directory or loaded through a hook is the practical route. Neither is wired up
+  here; the option loads a full loader/driver library by path.
 
 **VERIFIED** `docs/ARCHITECTURE.md:48-60` (decision 4): the RHI was *designed* for two
 backends, "Vulkan (Windows and Linux) and Direct3D 12 (Windows)", and its prose already maps
@@ -200,13 +232,13 @@ engine only taps with `texelFetch`-like nearest reads).
 
 `texture_upload.cpp:15-31` uploads DXT1/3/5 as BC1/2/3 straight to the GPU for single-face
 textures (`:48-52`), and only cube maps and other formats go through
-`formats::decode_to_rgba8` (`:60-70`, `src/formats/image_decode.hpp:16`). The Vulkan device
-*requires* `textureCompressionBC` (`vulkan_device.cpp:1689`). **Mali has no BC at all** (only some Adreno
-drivers expose `GL_EXT_texture_compression_s3tc`), so on this device the decoded path is the
-path, not a fallback. What Mali does have in hardware is **ETC2/EAC** (mandatory in ES 3.0)
-and **ASTC** (`GL_OES_texture_compression_ASTC`, near-universal on Android 9+, **UNVERIFIED**
-until the M1 log). **VERIFIED** the Vulkan backend would refuse the device for the same
-reason: `textureCompressionBC` is a hard requirement at `vulkan_device.cpp:1689`.
+`formats::decode_to_rgba8` (`:60-70`, `src/formats/image_decode.hpp:16`). **VERIFIED** on
+this device's M1 log: stock Mali-G52 has no BC formats (`vk format BC1/BC3/BC7` all
+`0x0`, and GL has no `GL_EXT_texture_compression_s3tc`), so the decoded path is the path
+here. The Vulkan device no longer requires `textureCompressionBC`: it reports BC through
+`Device::supports_format`, and `prepare_vtf` decodes to RGBA8 when the device says no.
+What Mali does have in hardware is **ETC2/EAC** (mandatory in ES 3.0) and **ASTC**
+(`GL_OES_texture_compression_ASTC`, near-universal on Android 9+; the M1 log lists it).
 ETC2 is the format for a transcode step, and BC3 → EAC RGBA8 is a byte-for-byte equal size.
 
 Plan, cheapest first:
@@ -442,9 +474,10 @@ Still open, and each one is a line in the M1 log:
 6. `GL_EXT_clip_control`: with it, reversed depth and the y-flip come free; without it the
    viewport-space fix has to be built by hand (§4.3).
 7. `MAX_UNIFORM_BLOCK_SIZE` — how small the push-constant replacement has to be (§3).
-8. Are `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2` present *and* is
-   `textureCompressionBC` supported (§1.1)? Two yeses and a no on BC still means GLES, but it
-   means the Vulkan code needs only the format gate changed, which is a different port.
+8. Are `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2` present *and* are the BC
+   formats supported (§1.1)? Both extensions make a Vulkan 1.1 device usable; BC is
+   optional (without it DXT decodes to RGBA8). On the M1 log: no extensions, no BC — the
+   stock driver is GLES-only, an imported PanVK driver is the Vulkan route (§1.2).
 9. `GL_OES_vertex_array_object` / `EXT_buffer_storage` / ASTC: which conveniences exist.
 
 ## 11. Milestone 1 as built: what is there, and how it was checked

@@ -205,7 +205,7 @@ constexpr double kSessionStartHush = 2.0;
 constexpr const char* kUsage =
     "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
+    "                     [--validation] [--vulkan-driver PATH] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
     "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
 
 // A rough profile of the frame: the time each named part of it took,
@@ -360,6 +360,10 @@ struct Options {
     float sequence_fps = 30.0f;
     bool validation = false;
     bool vsync = true;
+    // --vulkan-driver PATH: an imported Vulkan loader/driver library to use
+    // instead of the system one (docs/ANDROID_GLES.md §1.2). Empty: system,
+    // or the path in vulkan_driver.txt beside gamedir.txt in the user folder.
+    std::string vulkan_driver;
     std::optional<std::uint32_t> msaa; // --msaa N: anti-aliasing samples over the options' for this run.
     // --cubemaps N: the maps' cubemaps drawn from the map at N texels a side
     // (0: as stored) over the options' for this run.
@@ -649,6 +653,8 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.sequence_fps = std::stof(next());
         } else if (a == "--validation") {
             o.validation = true;
+        } else if (a == "--vulkan-driver") {
+            o.vulkan_driver = next();
         } else if (a == "--no-hud") {
             o.hud = false;
         } else if (a == "--dialogue-npc-lines") {
@@ -14802,7 +14808,7 @@ std::vector<std::string> lasting_arguments(const std::vector<std::string>& given
                                                       "-condebug",
                                                       "--no-hud", "--dialogue-npc-lines"};
     static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov",
-                                                       "--take-changes"};
+                                                       "--take-changes", "--vulkan-driver"};
     std::vector<std::string> out;
     for (std::size_t i = 0; i < given.size(); ++i) {
         if (kAlone.contains(given[i])) {
@@ -14857,7 +14863,22 @@ int run(const Options& given, Display& kept, Run& state) {
     window.hold_text_input(false);
     window.set_text_input(false);
     if (!kept.device) {
-        kept.device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
+        if (options.vulkan_driver.empty()) {
+            // An imported driver named in the user folder (vulkan_driver.txt,
+            // beside gamedir.txt): the phone's way to choose one.
+            std::ifstream in(platform::user_data_dir() / "vulkan_driver.txt", std::ios::binary);
+            if (std::getline(in, options.vulkan_driver)) {
+                while (!options.vulkan_driver.empty() &&
+                       (options.vulkan_driver.back() == '\r' || options.vulkan_driver.back() == ' ' ||
+                        options.vulkan_driver.back() == '\t')) {
+                    options.vulkan_driver.pop_back();
+                }
+            }
+        }
+        if (!options.vulkan_driver.empty()) {
+            std::cout << "vulkan: imported driver " << options.vulkan_driver << "\n";
+        }
+        kept.device = rhi::create_vulkan_device(window, {options.validation, options.vsync, options.vulkan_driver});
     }
     const std::unique_ptr<rhi::Device>& device = kept.device;
     // What is kept by the files it came from is the last run's.

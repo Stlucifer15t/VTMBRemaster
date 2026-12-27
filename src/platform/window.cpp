@@ -421,6 +421,12 @@ bool Window::set_clipboard_text(const std::string& text) {
     return SDL_SetClipboardText(text.c_str());
 }
 
+void Window::load_vulkan_library(const std::string& path) {
+    if (!SDL_Vulkan_LoadLibrary(path.empty() ? nullptr : path.c_str())) {
+        throw std::runtime_error(std::string("SDL_Vulkan_LoadLibrary failed: ") + SDL_GetError());
+    }
+}
+
 std::vector<const char*> Window::vulkan_instance_extensions() const {
     Uint32 count = 0;
     const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
