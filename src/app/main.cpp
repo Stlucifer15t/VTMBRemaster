@@ -14888,7 +14888,11 @@ int run(const Options& given, Display& kept, Run& state) {
     window.hold_text_input(false);
     window.set_text_input(false);
     if (!kept.device && use_gles) {
+#if defined(OPENBL_HAVE_GLES_BACKEND)
         kept.device = rhi::create_gles_device(window, {options.vsync});
+#else
+        throw std::runtime_error("--backend gles: this build has no OpenGL ES backend (OPENBL_RHI_OPENGL is off)");
+#endif
     }
     if (!kept.device) {
         if (options.vulkan_driver.empty()) {

@@ -36,6 +36,8 @@ endif()
 
 if(OPENBL_RHI_OPENGL)
     target_sources(openbl_rhi PRIVATE opengl/gles_device.cpp)
+    # Lets a caller (src/app/main.cpp) know --backend gles can be used.
+    target_compile_definitions(openbl_rhi PUBLIC OPENBL_HAVE_GLES_BACKEND=1)
     if(CMAKE_SYSTEM_NAME STREQUAL "Android")
         # The NDK's headers and stub library: the real driver comes from the
         # device at run time. The context itself is SDL's (platform::GlesContext),
