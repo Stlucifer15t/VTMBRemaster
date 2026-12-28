@@ -43,19 +43,19 @@ RainRenderer::RainRenderer(rhi::Device& device) : device_(device) {
     pd.cull = rhi::CullMode::None;
     pd.depth_write = false;
     pd.blend = rhi::BlendMode::Premultiplied;
-    const auto make = [&](std::span<const std::uint32_t> vs, const char* vs_entry, std::span<const std::uint32_t> ps,
+    const auto make = [&](const rhi::ShaderCode& vs, const char* vs_entry, const rhi::ShaderCode& ps,
                           const char* ps_entry) {
-        pd.vertex.spirv = vs;
+        pd.vertex = vs;
         pd.vertex_entry = vs_entry;
-        pd.pixel.spirv = ps;
+        pd.pixel = ps;
         pd.pixel_entry = ps_entry;
         return device.create_pipeline(pd);
     };
-    drops_ = make(openbl_rain_drop_vs, "vs_drop", openbl_rain_drop_ps, "ps_drop");
-    splashes_ = make(openbl_rain_splash_vs, "vs_splash", openbl_rain_splash_ps, "ps_splash");
-    curtains_ = make(openbl_rain_curtain_vs, "vs_curtain", openbl_rain_curtain_ps, "ps_curtain");
+    drops_ = make(openbl_rain_drop_vs_code, "vs_drop", openbl_rain_drop_ps_code, "ps_drop");
+    splashes_ = make(openbl_rain_splash_vs_code, "vs_splash", openbl_rain_splash_ps_code, "ps_splash");
+    curtains_ = make(openbl_rain_curtain_vs_code, "vs_curtain", openbl_rain_curtain_ps_code, "ps_curtain");
     pd.depth_test = false;
-    flash_ = make(openbl_rain_flash_vs, "vs_flash", openbl_rain_flash_ps, "ps_flash");
+    flash_ = make(openbl_rain_flash_vs_code, "vs_flash", openbl_rain_flash_ps_code, "ps_flash");
     sampler_ = device.create_sampler({});
     group_ = device.create_bind_group(*drops_, *sampler_, {});
     // One quad per index: corners (-1,-1), (1,-1), (1,1), (-1,1) and the index.

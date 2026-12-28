@@ -23,8 +23,8 @@ constexpr std::size_t kMaxVertices = rhi::kMaxShaderDataSize / sizeof(ImDrawVert
 
 ImGuiRenderer::ImGuiRenderer(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_imgui_vs;
-    pd.pixel.spirv = openbl_imgui_ps;
+    pd.vertex = openbl_imgui_vs_code;
+    pd.pixel = openbl_imgui_ps_code;
     pd.vertex_stride = sizeof(float);
     pd.attributes = {{0, rhi::Format::R32_Float, 0}};
     pd.texture_count = 1;

@@ -109,9 +109,23 @@ public:
     virtual ~Sampler() = default;
 };
 
+// One texture of a GLES shader: the image's name in the HLSL and the texture
+// unit it reads (the SPIR-V binding of the image it was built from). The GLES
+// backend matches the combined samplers SPIRV-Cross emits
+// (SPIRV_Cross_Combined<image><sampler>) against these names to find each
+// uniform's unit (docs/ANDROID_GLES.md §6).
+struct ShaderImageBinding {
+    const char* name;
+    std::uint32_t unit;
+};
+
 // Compiled shader code for each backend; a backend uses the field it needs.
 struct ShaderCode {
     std::span<const std::uint32_t> spirv;
+    // GLES: the GLSL ES source (empty when the GLES backend was not built) and
+    // the images it samples, mapped to texture units.
+    std::span<const char> glsl_es;
+    std::span<const ShaderImageBinding> glsl_es_images;
 };
 
 struct VertexAttribute {

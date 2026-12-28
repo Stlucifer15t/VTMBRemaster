@@ -22,8 +22,8 @@ struct PushConstants {
 
 Bloom::Bloom(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_bloom_vs;
-    pd.pixel.spirv = openbl_bloom_ps;
+    pd.vertex = openbl_bloom_vs_code;
+    pd.pixel = openbl_bloom_ps_code;
     pd.vertex_stride = 2 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RG32_Float, 0}};
     pd.texture_count = 1;
@@ -37,8 +37,8 @@ Bloom::Bloom(rhi::Device& device) : device_(device) {
     pd.blend = rhi::BlendMode::Premultiplied;
     premultiplied_ = device_.create_pipeline(pd);
     rhi::PipelineDesc td = pd;
-    td.vertex.spirv = openbl_tone_map_vs;
-    td.pixel.spirv = openbl_tone_map_ps;
+    td.vertex = openbl_tone_map_vs_code;
+    td.pixel = openbl_tone_map_ps_code;
     td.texture_count = 2;
     td.push_constant_size = sizeof(float);
     td.blend = rhi::BlendMode::Opaque;

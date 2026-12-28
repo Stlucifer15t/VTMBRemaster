@@ -18,8 +18,8 @@ namespace openbl::render {
 LampShadows::LampShadows(rhi::Device& device, std::array<rhi::RenderTarget*, kMaps> maps)
     : device_(device), maps_(maps) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_lamp_shadow_vs;
-    pd.pixel.spirv = openbl_lamp_shadow_ps;
+    pd.vertex = openbl_lamp_shadow_vs_code;
+    pd.pixel = openbl_lamp_shadow_ps_code;
     pd.vertex_stride = 48; // PropRenderer's vertices: the position first.
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.texture_count = 1;

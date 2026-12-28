@@ -24,8 +24,8 @@ struct PushConstants {
 
 ShardRenderer::ShardRenderer(rhi::Device& device, MaterialSystem& materials) : device_(device), materials_(materials) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_shard_vs;
-    pd.pixel.spirv = openbl_shard_ps;
+    pd.vertex = openbl_shard_vs_code;
+    pd.pixel = openbl_shard_ps_code;
     pd.vertex_stride = 3 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.texture_count = 1;

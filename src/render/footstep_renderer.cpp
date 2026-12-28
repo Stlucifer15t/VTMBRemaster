@@ -23,8 +23,8 @@ struct PushConstants {
 
 FootstepRenderer::FootstepRenderer(rhi::Device& device) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_footstep_vs;
-    pd.pixel.spirv = openbl_footstep_ps;
+    pd.vertex = openbl_footstep_vs_code;
+    pd.pixel = openbl_footstep_ps_code;
     pd.vertex_stride = 3 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.push_constant_size = sizeof(PushConstants);

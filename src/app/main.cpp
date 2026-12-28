@@ -1290,8 +1290,8 @@ public:
         ibuf_ = device.create_buffer({indices_.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
                                      std::as_bytes(std::span(indices_)));
         rhi::PipelineDesc pd;
-        pd.vertex.spirv = openbl_textured_vs;
-        pd.pixel.spirv = openbl_textured_ps;
+        pd.vertex = openbl_textured_vs_code;
+        pd.pixel = openbl_textured_ps_code;
         pd.vertex_stride = sizeof(Vertex);
         pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}};
         pd.cull = rhi::CullMode::None;

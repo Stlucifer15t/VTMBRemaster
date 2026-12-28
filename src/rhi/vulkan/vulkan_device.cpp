@@ -1626,8 +1626,8 @@ private:
     void prepare_gamma() {
         if (!gamma_pipeline_) {
             PipelineDesc pd;
-            pd.vertex.spirv = openbl_gamma_vs;
-            pd.pixel.spirv = openbl_gamma_ps;
+            pd.vertex = openbl_gamma_vs_code;
+            pd.pixel = openbl_gamma_ps_code;
             pd.push_constant_size = 16;
             pd.cull = CullMode::None;
             pd.depth_test = false;

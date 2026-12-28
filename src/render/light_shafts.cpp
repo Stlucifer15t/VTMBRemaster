@@ -17,8 +17,8 @@ namespace openbl::render {
 
 LightShafts::LightShafts(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc fd;
-    fd.vertex.spirv = openbl_light_shafts_vs;
-    fd.pixel.spirv = openbl_light_shafts_source_ps;
+    fd.vertex = openbl_light_shafts_vs_code;
+    fd.pixel = openbl_light_shafts_source_ps_code;
     fd.pixel_entry = "ps_source";
     fd.vertex_stride = 2 * sizeof(float);
     fd.attributes = {{0, rhi::Format::RG32_Float, 0}};
@@ -29,14 +29,14 @@ LightShafts::LightShafts(rhi::Device& device) : device_(device) {
     fd.depth_test = false;
     fd.depth_write = false;
     source_ = device_.create_pipeline(fd);
-    fd.pixel.spirv = openbl_light_shafts_centre_ps;
+    fd.pixel = openbl_light_shafts_centre_ps_code;
     fd.pixel_entry = "ps_centre";
     centre_ = device_.create_pipeline(fd);
-    fd.pixel.spirv = openbl_light_shafts_march_ps;
+    fd.pixel = openbl_light_shafts_march_ps_code;
     fd.pixel_entry = "ps_march";
     march_ = device_.create_pipeline(fd);
     fd.shader_data = false;
-    fd.pixel.spirv = openbl_light_shafts_composite_ps;
+    fd.pixel = openbl_light_shafts_composite_ps_code;
     fd.pixel_entry = "ps_composite";
     fd.blend = rhi::BlendMode::Additive;
     composite_ = device_.create_pipeline(fd);

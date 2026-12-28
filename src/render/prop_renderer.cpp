@@ -212,8 +212,8 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
     : device_(device), materials_(materials), assets_(assets), bsp_(bsp) {
     rhi::PipelineDesc pd;
     pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
-    pd.vertex.spirv = openbl_prop_vs;
-    pd.pixel.spirv = openbl_prop_ps;
+    pd.vertex = openbl_prop_vs_code;
+    pd.pixel = openbl_prop_ps_code;
     pd.vertex_stride = sizeof(Vertex);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0},
                      {1, rhi::Format::RG32_Float, 12},

@@ -45,8 +45,8 @@ bool glass_debris_in_view(const GlassDebrisDraw& debris, const std::array<float,
 GlassDebrisRenderer::GlassDebrisRenderer(rhi::Device& device, MaterialSystem& materials)
     : device_(device), materials_(materials) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_glass_debris_vs;
-    pd.pixel.spirv = openbl_glass_debris_ps;
+    pd.vertex = openbl_glass_debris_vs_code;
+    pd.pixel = openbl_glass_debris_ps_code;
     pd.vertex_stride = kVertexFloats * sizeof(float);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 12}, {2, rhi::Format::RG32_Float, 24}};
     pd.texture_count = 3;

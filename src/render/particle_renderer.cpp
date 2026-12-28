@@ -303,8 +303,8 @@ void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,
 
 void ParticleRenderer::create_pipeline() {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_particle_vs;
-    pd.pixel.spirv = openbl_particle_ps;
+    pd.vertex = openbl_particle_vs_code;
+    pd.pixel = openbl_particle_ps_code;
     pd.vertex_stride = 3 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.texture_count = 1;
@@ -319,14 +319,14 @@ void ParticleRenderer::create_pipeline() {
     view_pipeline_ = device_.create_pipeline(pd);
     // Refracting particles: the sprite, the normal map and the frame behind.
     pd.depth_test = true;
-    pd.pixel.spirv = openbl_particle_refract_ps;
+    pd.pixel = openbl_particle_refract_ps_code;
     pd.pixel_entry = "ps_refract";
     pd.texture_count = 3;
     refract_pipeline_ = device_.create_pipeline(pd);
     // Soft ones: the sprite and the view's depth.
-    pd.vertex.spirv = openbl_particle_soft_vs;
+    pd.vertex = openbl_particle_soft_vs_code;
     pd.vertex_entry = "vs_soft";
-    pd.pixel.spirv = openbl_particle_soft_ps;
+    pd.pixel = openbl_particle_soft_ps_code;
     pd.pixel_entry = "ps_soft";
     pd.texture_count = 2;
     soft_pipeline_ = device_.create_pipeline(pd);

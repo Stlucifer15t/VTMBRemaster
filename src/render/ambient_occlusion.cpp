@@ -10,8 +10,8 @@ namespace openbl::render {
 
 AmbientOcclusion::AmbientOcclusion(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_ambient_occlusion_vs;
-    pd.pixel.spirv = openbl_ambient_occlusion_ps;
+    pd.vertex = openbl_ambient_occlusion_vs_code;
+    pd.pixel = openbl_ambient_occlusion_ps_code;
     pd.vertex_stride = 2 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RG32_Float, 0}};
     pd.texture_count = 2;

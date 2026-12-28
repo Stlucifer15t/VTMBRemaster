@@ -21,8 +21,8 @@ GodLightRenderer::GodLightRenderer(rhi::Device& device, std::span<const std::uin
                                    std::uint32_t vertices)
     : vertex_count_(vertices) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_god_light_vs;
-    pd.pixel.spirv = openbl_god_light_ps;
+    pd.vertex = openbl_god_light_vs_code;
+    pd.pixel = openbl_god_light_ps_code;
     pd.vertex_stride = sizeof(float);
     pd.attributes = {{0, rhi::Format::R32_Float, 0}};
     pd.texture_count = 1;

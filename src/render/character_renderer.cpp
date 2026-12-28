@@ -1480,8 +1480,8 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
       flex_controllers_(options.flex_controllers) {
     rhi::PipelineDesc pd;
     pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
-    pd.vertex.spirv = openbl_skinned_vs;
-    pd.pixel.spirv = openbl_skinned_ps;
+    pd.vertex = openbl_skinned_vs_code;
+    pd.pixel = openbl_skinned_ps_code;
     pd.vertex_stride = sizeof(Vertex);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0},
                      {1, rhi::Format::RG32_Float, 12},
@@ -1510,8 +1510,8 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     sampler_ = device.create_sampler({});
 
     rhi::PipelineDesc sd;
-    sd.vertex.spirv = openbl_shadow_vs;
-    sd.pixel.spirv = openbl_shadow_ps;
+    sd.vertex = openbl_shadow_vs_code;
+    sd.pixel = openbl_shadow_ps_code;
     sd.vertex_stride = 6 * sizeof(float);
     sd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 12}};
     sd.texture_count = 4; // Each light's depth map, and the blob (Simple).
@@ -1522,7 +1522,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     sd.blend = rhi::BlendMode::Modulate;
     shadow_pipeline_ = device.create_pipeline(sd);
     // On other characters: their vertices skinned (position, normal, bones, weights).
-    sd.vertex.spirv = openbl_shadow_skinned_vs;
+    sd.vertex = openbl_shadow_skinned_vs_code;
     sd.vertex_entry = "vs_skinned";
     sd.vertex_stride = sizeof(Vertex);
     sd.attributes = {{0, rhi::Format::RGB32_Float, 0},
@@ -1531,7 +1531,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
                      {4, rhi::Format::RGBA8_UNorm, 40}};
     shadow_skinned_pipeline_ = device.create_pipeline(sd);
     // On prop entities: PropRenderer's vertices (position, normal).
-    sd.vertex.spirv = openbl_shadow_model_vs;
+    sd.vertex = openbl_shadow_model_vs_code;
     sd.vertex_entry = "vs_model";
     sd.vertex_stride = 48;
     sd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RGB32_Float, 20}};

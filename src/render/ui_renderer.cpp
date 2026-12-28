@@ -53,8 +53,8 @@ float UiFont::descent() const {
 
 UiRenderer::UiRenderer(rhi::Device& device, const vfs::GameFileSystem& files) : device_(device), files_(files) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_ui_vs;
-    pd.pixel.spirv = openbl_ui_ps;
+    pd.vertex = openbl_ui_vs_code;
+    pd.pixel = openbl_ui_ps_code;
     pd.vertex_stride = 3 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.texture_count = 1;

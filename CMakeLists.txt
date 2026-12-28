@@ -26,6 +26,22 @@ option(OPENBL_BUILD_GAME "Build the renderer and the game (VTMBRemastered) (fetc
 option(OPENBL_BUILD_PROBE "Build the bring-up probe (VTMBProbe)" OFF)
 option(OPENBL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
+# Which rendering backends are built (src/rhi/CMakeLists.txt). Defined here so
+# Dependencies.cmake can fetch SPIRV-Cross and build the host shader tools for
+# a cross-build before the rhi directory is added.
+option(OPENBL_RHI_VULKAN "Build the Vulkan backend (needs volk, VMA and the Vulkan headers)" ON)
+option(OPENBL_RHI_OPENGL "Build the OpenGL ES backend (Android)" OFF)
+# GLES 3.0 has no SSBOs: per-draw shader data (CommandList::set_shader_data)
+# goes into a RGBA32UI texture instead of a structured buffer, and the shaders
+# read it with texelFetch (shaders/shader_data.hlsli). The Vulkan backend also
+# implements this path so it can be built and compared against the default.
+option(OPENBL_SHADER_DATA_TEXTURE "Store per-draw shader data in an RGBA32UI texture (GLES mode)" OFF)
+if(OPENBL_RHI_OPENGL)
+    # The GLES backend has no structured buffers; its shaders always use the
+    # texture path (docs/ANDROID_GLES.md §6).
+    set(OPENBL_SHADER_DATA_TEXTURE ON CACHE BOOL "Store per-draw shader data in an RGBA32UI texture (GLES mode)" FORCE)
+endif()
+
 # The release preset (RelWithDebInfo) inlines with MSVC as Release does:
 # CMake's /Ob1 inlines only what is marked inline, which leaves std::min,
 # std::max and small helpers as calls in hot loops; /Ob2 made frames 9-13%

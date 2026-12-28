@@ -26,8 +26,8 @@ std::uint32_t bits(float v) {
 
 WetReflections::WetReflections(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc fd;
-    fd.vertex.spirv = openbl_wet_reflections_vs;
-    fd.pixel.spirv = openbl_wet_reflections_march_ps;
+    fd.vertex = openbl_wet_reflections_vs_code;
+    fd.pixel = openbl_wet_reflections_march_ps_code;
     fd.pixel_entry = "ps_march";
     fd.vertex_stride = 2 * sizeof(float);
     fd.attributes = {{0, rhi::Format::RG32_Float, 0}};
@@ -38,7 +38,7 @@ WetReflections::WetReflections(rhi::Device& device) : device_(device) {
     fd.depth_test = false;
     fd.depth_write = false;
     march_ = device_.create_pipeline(fd);
-    fd.pixel.spirv = openbl_wet_reflections_apply_ps;
+    fd.pixel = openbl_wet_reflections_apply_ps_code;
     fd.pixel_entry = "ps_apply";
     fd.blend = rhi::BlendMode::Premultiplied;
     apply_ = device_.create_pipeline(fd);

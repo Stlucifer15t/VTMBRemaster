@@ -21,8 +21,8 @@ struct PushConstants {
 
 ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_feedback_vs;
-    pd.pixel.spirv = openbl_feedback_ps;
+    pd.vertex = openbl_feedback_vs_code;
+    pd.pixel = openbl_feedback_ps_code;
     pd.vertex_stride = 2 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RG32_Float, 0}};
     pd.texture_count = 3;

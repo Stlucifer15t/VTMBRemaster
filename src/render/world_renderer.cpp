@@ -1019,8 +1019,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
 
     rhi::PipelineDesc pd;
     pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
-    pd.vertex.spirv = openbl_world_vs;
-    pd.pixel.spirv = openbl_world_ps;
+    pd.vertex = openbl_world_vs_code;
+    pd.pixel = openbl_world_ps_code;
     pd.vertex_stride = sizeof(Vertex);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0},
                      {1, rhi::Format::RG32_Float, 12},
@@ -1050,7 +1050,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
 
     // Realistic glass (OpenBL's): with the view behind it, sharp and blurred
     // twice, and its depth.
-    pd.pixel.spirv = openbl_glass_ps;
+    pd.pixel = openbl_glass_ps_code;
     pd.pixel_entry = "ps_glass";
     pd.texture_count = 7 + kLampShadowMaps + 4;
     pd.blend = rhi::BlendMode::Premultiplied;
@@ -1059,7 +1059,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         pd.cull = c == 0 ? rhi::CullMode::Back : rhi::CullMode::None;
         pane_pipelines_[c] = device.create_pipeline(pd);
     }
-    pd.pixel.spirv = openbl_world_ps;
+    pd.pixel = openbl_world_ps_code;
     pd.pixel_entry = "ps_main";
     pd.texture_count = 7 + kLampShadowMaps;
 
@@ -1071,8 +1071,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     decal_pipelines_[1] = device.create_pipeline(pd);
 
     rhi::PipelineDesc wd;
-    wd.vertex.spirv = openbl_water_vs;
-    wd.pixel.spirv = openbl_water_ps;
+    wd.vertex = openbl_water_vs_code;
+    wd.pixel = openbl_water_ps_code;
     wd.vertex_stride = sizeof(Vertex);
     wd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}};
     wd.texture_count = 6; // dudv, normal map, reflection, refraction, envmap (cheap water), refraction depth.
@@ -1146,8 +1146,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     }
     if (!gloss_batches_.empty()) {
         rhi::PipelineDesc gd;
-        gd.vertex.spirv = openbl_floor_gloss_vs;
-        gd.pixel.spirv = openbl_floor_gloss_ps;
+        gd.vertex = openbl_floor_gloss_vs_code;
+        gd.pixel = openbl_floor_gloss_ps_code;
         gd.vertex_stride = sizeof(Vertex);
         gd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}, {2, rhi::Format::RGB32_Float, 40}};
         gd.texture_count = 3; // Base, envmap mask, the view's depth.

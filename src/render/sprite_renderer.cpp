@@ -129,8 +129,8 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
         std::count_if(sprites_.begin(), sprites_.end(), [](const Sprite& s) { return !s.hidden; }));
 
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_sprite_vs;
-    pd.pixel.spirv = openbl_sprite_ps;
+    pd.vertex = openbl_sprite_vs_code;
+    pd.pixel = openbl_sprite_ps_code;
     pd.vertex_stride = 3 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
     pd.texture_count = 1;

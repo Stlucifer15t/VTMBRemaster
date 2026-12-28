@@ -196,8 +196,8 @@ DetailPropRenderer::DetailPropRenderer(rhi::Device& device, MaterialSystem& mate
 
     rhi::PipelineDesc pd;
     pd.alpha_to_coverage = true; // OpenBL's: alpha-tested edges smoothed under anti-aliasing.
-    pd.vertex.spirv = openbl_detail_vs;
-    pd.pixel.spirv = openbl_detail_ps;
+    pd.vertex = openbl_detail_vs_code;
+    pd.pixel = openbl_detail_ps_code;
     pd.vertex_stride = sizeof(Vertex);
     pd.attributes = {{0, rhi::Format::RGB32_Float, 0}, {1, rhi::Format::RG32_Float, 12}, {2, rhi::Format::RGB32_Float, 20},
                      {3, rhi::Format::R32_Float, 32}};

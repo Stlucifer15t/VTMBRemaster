@@ -29,8 +29,8 @@ std::uint64_t next_version() {
 
 GlassScene::GlassScene(rhi::Device& device) : device_(device) {
     rhi::PipelineDesc pd;
-    pd.vertex.spirv = openbl_bloom_vs;
-    pd.pixel.spirv = openbl_bloom_ps;
+    pd.vertex = openbl_bloom_vs_code;
+    pd.pixel = openbl_bloom_ps_code;
     pd.vertex_stride = 2 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RG32_Float, 0}};
     pd.texture_count = 1;

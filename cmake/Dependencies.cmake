@@ -134,11 +134,50 @@ set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
 set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
 set(ENABLE_HLSL ON CACHE BOOL "" FORCE)
-FetchContent_Declare(glslang
-    GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
-    GIT_TAG vulkan-sdk-1.4.363.0
-    GIT_SHALLOW TRUE
-    SYSTEM)
+if(CMAKE_CROSSCOMPILING)
+    # A cross-build cannot run an Android glslang: only fetch the sources here,
+    # and cmake/host-tools builds the compiler for the host below.
+    FetchContent_Declare(glslang
+        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+        GIT_TAG vulkan-sdk-1.4.363.0
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR openbl-no-cmake
+        SYSTEM)
+else()
+    FetchContent_Declare(glslang
+        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+        GIT_TAG vulkan-sdk-1.4.363.0
+        GIT_SHALLOW TRUE
+        SYSTEM)
+endif()
+
+# SPIRV-Cross (Apache-2.0): translates the same SPIR-V to GLSL ES for the GLES
+# backend (docs/ANDROID_GLES.md §4.1, §5). Only fetched when that backend is on.
+if(OPENBL_RHI_OPENGL)
+    set(SPIRV_CROSS_CLI ON CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_MSL OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_CPP OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_UTIL OFF CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_GLSL ON CACHE BOOL "" FORCE)
+    set(SPIRV_CROSS_ENABLE_REFLECT ON CACHE BOOL "" FORCE)
+    if(CMAKE_CROSSCOMPILING)
+        FetchContent_Declare(SPIRVCross
+            GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+            GIT_TAG vulkan-sdk-1.4.363.0
+            GIT_SHALLOW TRUE
+            SOURCE_SUBDIR openbl-no-cmake
+            SYSTEM)
+    else()
+        FetchContent_Declare(SPIRVCross
+            GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+            GIT_TAG vulkan-sdk-1.4.363.0
+            GIT_SHALLOW TRUE
+            SYSTEM)
+    endif()
+endif()
 
 # Dear ImGui (MIT): the mod editor's interface (src/editor). It has no CMake
 # project of its own.
@@ -149,6 +188,42 @@ FetchContent_Declare(imgui
     SOURCE_SUBDIR openbl-no-cmake)
 
 FetchContent_MakeAvailable(SDL3 VulkanHeaders volk vma glm glslang imgui)
+if(OPENBL_RHI_OPENGL)
+    FetchContent_MakeAvailable(SPIRVCross)
+endif()
+
+# A cross-build (Android) cannot execute the shader compilers it builds for the
+# target, so build host copies from the same fetched sources. The shader rules
+# (cmake/Shaders.cmake) run these and depend on the target below.
+if(CMAKE_CROSSCOMPILING)
+    include(ExternalProject)
+    set(host_tools_bin ${CMAKE_BINARY_DIR}/host-tools)
+    if(CMAKE_HOST_WIN32)
+        set(host_exe .exe)
+    else()
+        set(host_exe "")
+    endif()
+    set(host_glslang ${host_tools_bin}/glslang/StandAlone/glslang${host_exe})
+    set(host_spirv_cross ${host_tools_bin}/spirv-cross/spirv-cross${host_exe})
+    set(host_tools_args
+        -DCMAKE_BUILD_TYPE=Release
+        -DGLSLANG_SOURCE_DIR=${glslang_SOURCE_DIR}
+        -DOPENBL_HOST_SPIRV_CROSS=${OPENBL_RHI_OPENGL})
+    set(host_byproducts ${host_glslang})
+    if(OPENBL_RHI_OPENGL)
+        list(APPEND host_tools_args -DSPIRV_CROSS_SOURCE_DIR=${SPIRVCross_SOURCE_DIR})
+        list(APPEND host_byproducts ${host_spirv_cross})
+        set(OPENBL_HOST_SPIRV_CROSS ${host_spirv_cross})
+    endif()
+    ExternalProject_Add(openbl_host_shader_tools
+        SOURCE_DIR ${CMAKE_SOURCE_DIR}/cmake/host-tools
+        BINARY_DIR ${host_tools_bin}
+        CMAKE_ARGS ${host_tools_args}
+        INSTALL_COMMAND ""
+        BUILD_BYPRODUCTS ${host_byproducts}
+        EXCLUDE_FROM_ALL TRUE)
+    set(OPENBL_HOST_GLSLANG ${host_glslang})
+endif()
 
 add_library(openbl_vma INTERFACE)
 target_include_directories(openbl_vma SYSTEM INTERFACE ${vma_SOURCE_DIR}/include)
