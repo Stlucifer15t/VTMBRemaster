@@ -20091,6 +20091,14 @@ int main(int argc, char** argv) {
             // Everything of that run is closed but the window and the
             // device; the next mounts its mods and loads everything anew.
             if (state.next) {
+                // The previous run's GL resources were destroyed on return,
+                // but the driver may still have queued their backing storage
+                // for GPU work. Finish that work before the next run uploads
+                // its own textures; otherwise mod selection can briefly hold
+                // both runs' GPU allocations at once on Android.
+                if (display.device) {
+                    display.device->wait_idle();
+                }
                 before = lasting;
                 before->insert(before->end(), state.playing.begin(), state.playing.end());
                 arguments = lasting;
