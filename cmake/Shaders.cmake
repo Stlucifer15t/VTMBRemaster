@@ -60,11 +60,12 @@ function(openbl_add_shader target source stage entry symbol)
         list(APPEND shader_data_def -DOPENBL_SHADER_DATA_TEXTURE=1)
     endif()
 
-    # The GLES backend reads GLSL ES 3.00 (the floor, docs/ANDROID_GLES.md §6)
-    # and binds by location; the clip-space fixup keeps the reversed depth.
-    # No --flip-vert-y: the projection is already Y-flipped for Vulkan, so the
-    # GL framebuffer is upside down in GL terms (row 0 = the scene's top, as
-    # Vulkan's SV_Position expects) and end_frame() flips it when presenting.
+    # The GLES backend reads GLSL ES 3.10 (cmake/TranslateShader.cmake: varyings
+    # link by layout(location), which 3.00 does not have). The clip-space fixup
+    # keeps the reversed depth. No --flip-vert-y: the projection is already
+    # Y-flipped for Vulkan, so the GL framebuffer is upside down in GL terms
+    # (row 0 = the scene's top, as Vulkan's SV_Position expects) and
+    # end_frame() flips it when presenting.
     set(essl_commands)
     if(OPENBL_RHI_OPENGL)
         set(essl_commands
