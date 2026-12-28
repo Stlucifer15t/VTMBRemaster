@@ -195,8 +195,15 @@ Window::Window(const WindowDesc& desc) {
     // One API to a window: SDL asks the system for the surface and the pixel
     // format when the window is made, not when the context is.
     const SDL_WindowFlags api_flag = desc.api == GraphicsApi::OpenGLES ? SDL_WINDOW_OPENGL : SDL_WINDOW_VULKAN;
+    SDL_WindowFlags window_flags = api_flag | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef __ANDROID__
+    // Ask SDL's Android activity to hide system bars and use the display
+    // cutout area too. Otherwise the game gets a landscape surface but still
+    // leaves the status/navigation-bar inset visible.
+    window_flags |= SDL_WINDOW_FULLSCREEN;
+#endif
     window_ = SDL_CreateWindow(desc.title.c_str(), static_cast<int>(desc.width), static_cast<int>(desc.height),
-                               api_flag | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                               window_flags);
     if (!window_) {
         const std::string error = SDL_GetError();
         SDL_Quit();

@@ -850,6 +850,9 @@ overrides that manifest value with `FULL_USER` unless given an explicit orientat
 `src/platform/window.cpp` therefore sets `SDL_HINT_ORIENTATIONS` to
 `LandscapeLeft LandscapeRight` before `SDL_Init` on Android, so SDL's later Java orientation
 request stays in landscape after the folder picker closes and the game window is created.
+The Android window also requests `SDL_WINDOW_FULLSCREEN`, which tells SDL's activity to hide
+system bars and use the display cutout area instead of leaving the status-bar inset around
+the game.
 
 **Universal signing key and automatic versions.** One OpenBL release key signs both APKs.
 The keystore is never in the repository: CI decodes it from the repository secrets
