@@ -19,7 +19,15 @@ RenderThread::RenderThread() {
     on_main_ = true;
     instance_ = this;
     const char* threaded = std::getenv("OPENBL_RENDER_THREAD");
-    if (!threaded || std::strcmp(threaded, "0") != 0) {
+#if defined(__ANDROID__)
+    // GLES draws on whichever thread has the context current; SDL's Android
+    // context belongs to the main thread, so frames stay on it unless asked
+    // otherwise (docs/ANDROID_GLES.md §8).
+    const bool use_thread = threaded && std::strcmp(threaded, "1") == 0;
+#else
+    const bool use_thread = !threaded || std::strcmp(threaded, "0") != 0;
+#endif
+    if (use_thread) {
         thread_ = std::thread([this] { loop(); });
     }
     const char* trace = std::getenv("OPENBL_RENDER_JOINS");

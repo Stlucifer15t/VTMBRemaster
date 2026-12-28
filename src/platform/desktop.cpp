@@ -116,6 +116,10 @@ bool log_without_terminal([[maybe_unused]] const std::filesystem::path& log) {
                 std::filesystem::create_directories(in, ec);
                 add(std::filesystem::path(in) / "log.txt");
             }
+            // A file manager cannot reach Android/data on Android 11+: keep a
+            // copy in Download, where the user can pick it up.
+            std::filesystem::create_directories("/storage/emulated/0/Download/VTMBRemastered", ec);
+            add("/storage/emulated/0/Download/VTMBRemastered/log.txt");
         }
         void add(const std::filesystem::path& file) {
             auto stream = std::make_unique<std::ofstream>(file, std::ios::app);

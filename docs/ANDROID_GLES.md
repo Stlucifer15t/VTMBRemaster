@@ -825,7 +825,11 @@ but not yet run against the parity PNGs). The GLES backend itself is Milestone 3
 `gles: program link failed` — ESSL 3.00 has no `layout(location)` on varyings and the
 stages, translated separately, name them differently. Shaders are now translated to
 **ESSL 3.10** for every pipeline (the phone is GLES 3.2; a 3.0-only device gets a clear
-"needs GLES 3.1" error from pipeline creation instead).
+"needs GLES 3.1" error from pipeline creation instead). After that the app ran with a
+black screen: the render thread (src/app/render_thread.cpp) issued GL calls on a thread
+without the EGL context, which lives on the main thread; on Android the render thread is
+now off unless `OPENBL_RENDER_THREAD=1`. The Android log is also copied to
+`Download/VTMBRemastered/log.txt`, which a phone's file manager can open.
 
 - **Shader translation.** `openbl_add_shader` (`cmake/Shaders.cmake`) compiles each HLSL entry
   point to SPIR-V with glslang as before, then (with `OPENBL_RHI_OPENGL`) runs SPIRV-Cross
