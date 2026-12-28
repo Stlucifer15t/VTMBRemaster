@@ -8,14 +8,15 @@
 
 namespace openbl::render {
 
-// Uploads every mip that is present in the VTF, starting at the largest
-// available one. Block-compressed formats are uploaded as-is when the device
-// takes them (Device::supports_format), else decoded to RGBA8; other formats
-// are decoded to RGBA8 on the CPU. Texels stay as stored (UNORM): shaders
-// decode colour themselves (shaders/color.hlsli). `frame` selects one frame of
-// an animated texture.
+// Uploads the VTF's available mip chain. Block-compressed formats are uploaded
+// as-is when the device takes them (Device::supports_format), else decoded to
+// RGBA8 on the CPU and, when a lower mip exists, the largest mip is skipped to
+// limit GPU memory. Other formats are decoded to RGBA8 on the CPU. Texels stay
+// as stored (UNORM): shaders decode colour themselves (shaders/color.hlsli).
+// `frame` selects one frame of an animated texture.
 // Throws formats::FormatError if no image data is present.
-std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::VtfTexture& vtf, std::uint32_t frame = 0);
+std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::VtfTexture& vtf,
+                                         std::uint32_t frame = 0);
 
 // upload_vtf in two steps, the first on any thread: the texture's
 // description and, where its texels are decoded on the CPU or a cube's faces

@@ -35,9 +35,19 @@ std::optional<rhi::Format> native_format(formats::VtfFormat f) {
 
 PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame, const rhi::Device* device) {
     const auto& h = vtf.header();
-    const std::uint32_t first = vtf.largest_available_mip();
+    std::uint32_t first = vtf.largest_available_mip();
     if (first >= h.mip_count) {
         throw formats::FormatError("texture has no image data");
+    }
+    auto native = native_format(h.format);
+    if (native && rhi::format_is_block_compressed(*native) && device && !device->supports_format(*native)) {
+        native.reset(); // No BC on this GPU (Mali): decode to RGBA8 instead.
+        // RGBA8 takes four to eight times the storage of the source DXT data.
+        // On devices that cannot sample BC textures, use the next mip where
+        // available to keep that expansion from overwhelming GPU memory.
+        if (first + 1 < h.mip_count) {
+            ++first;
+        }
     }
     PreparedTexture out;
     out.frame = frame;
@@ -51,10 +61,6 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
     desc.cube = vtf.face_count() >= 6 && desc.width == desc.height;
     const std::uint32_t faces = desc.cube ? 6 : 1;
 
-    auto native = native_format(h.format);
-    if (native && rhi::format_is_block_compressed(*native) && device && !device->supports_format(*native)) {
-        native.reset(); // No BC on this GPU (Mali): decode to RGBA8 instead.
-    }
     desc.format = native ? *native : rhi::Format::RGBA8_UNorm;
     if (native && faces == 1) {
         return out;
@@ -68,7 +74,8 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
                 const auto* p = reinterpret_cast<const std::uint8_t*>(image.data());
                 block.insert(block.end(), p, p + image.size());
             } else {
-                const auto rgba = formats::decode_to_rgba8(h.format, image, vtf.mip_width(m), vtf.mip_height(m));
+                const auto rgba =
+                    formats::decode_to_rgba8(h.format, image, vtf.mip_width(m), vtf.mip_height(m));
                 block.insert(block.end(), rgba.begin(), rgba.end());
             }
         }
