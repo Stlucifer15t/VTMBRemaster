@@ -22,8 +22,16 @@ compiler, no volk, no VMA and no CPython are built at all — §1, §6, §8), bu
 repository holds no vendored third-party source, and the Java always matches the pinned tag),
 and lets Gradle pack the `.so`, the Java and the manifest.
 
-Generated, and ignored: `app/src/main/jniLibs/` (the library) and
-`app/src/main/java/org/libsdl/` (SDL's Java).
+Generated, and ignored: `app/src/main/jniLibs/` and `game/src/main/jniLibs/` (the
+libraries) and `app/src/main/java/org/libsdl/` / `game/src/main/java/org/libsdl/` (SDL's
+Java).
+
+Signing and versions: `android/common.gradle` signs both APKs with the universal OpenBL
+release key when `OPENBL_KEYSTORE_FILE`, `OPENBL_KEYSTORE_PASSWORD`, `OPENBL_KEY_ALIAS` and
+`OPENBL_KEY_PASSWORD` are set (CI reads them from repository secrets; a local copy is picked
+up from `~/.config/openbl/`). The keystore and passwords are never committed. Every build
+gets a higher `versionCode` (seconds since 2020-01-01) and a new `versionName`
+(`0.1.<date>.<versionCode>`) from `android/build.gradle`.
 
 ## What is here
 

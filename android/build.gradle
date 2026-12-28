@@ -3,3 +3,11 @@
 plugins {
     id 'com.android.application' version '8.7.3' apply false
 }
+
+// Every build gets a higher versionCode and a new versionName. Seconds since
+// 2020-01-01T00:00:00Z: positive, monotonic on every build, and small enough
+// for Android's 32-bit versionCode for centuries (docs/ANDROID_GLES.md §15).
+def openblVersionCode = (int) ((System.currentTimeMillis() / 1000L) - 1577836800L)
+def openblVersionName = "0.1.${new java.text.SimpleDateFormat('yyyy.MM.dd', Locale.ROOT).format(new Date())}.${openblVersionCode}"
+ext.openblVersionCode = openblVersionCode
+ext.openblVersionName = openblVersionName

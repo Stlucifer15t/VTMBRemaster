@@ -1,0 +1,20 @@
+// Shared by :app and :game. Release signing comes from the environment (CI
+// secrets) or from -P properties, never from a keystore committed to the repo
+// (docs/ANDROID_GLES.md §15). Without a keystore the build keeps Gradle's
+// per-machine debug key, which cannot update over another machine's install.
+def openblKeystoreFile = System.getenv("OPENBL_KEYSTORE_FILE") ?: findProperty("OPENBL_KEYSTORE_FILE")
+def openblStorePassword = System.getenv("OPENBL_KEYSTORE_PASSWORD") ?: findProperty("OPENBL_KEYSTORE_PASSWORD")
+def openblKeyAlias = System.getenv("OPENBL_KEY_ALIAS") ?: findProperty("OPENBL_KEY_ALIAS") ?: "openbl"
+def openblKeyPassword = System.getenv("OPENBL_KEY_PASSWORD") ?: findProperty("OPENBL_KEY_PASSWORD") ?: openblStorePassword
+def openblHaveSigning = false
+if (openblKeystoreFile && openblStorePassword) {
+    def f = file(openblKeystoreFile)
+    openblHaveSigning = f.exists() && f.length() > 0
+}
+ext.openblHaveSigning = openblHaveSigning
+ext.openblSigning = [
+    storeFile: openblKeystoreFile,
+    storePassword: openblStorePassword,
+    keyAlias: openblKeyAlias,
+    keyPassword: openblKeyPassword
+]

@@ -831,6 +831,36 @@ without the EGL context, which lives on the main thread; on Android the render t
 now off unless `OPENBL_RENDER_THREAD=1`. The Android log is also copied to
 `Download/VTMBRemastered/log.txt`, which a phone's file manager can open.
 
+**Second phone run (2026-12-28):** the game launches, loads the main menu and the demo level
+script, then fails to link a pipeline: `The number of fragment samplers (17) is greater than
+the maximum number allowed (16)`. Cause: HLSL helpers in `color.hlsli`/`world.hlsl` took
+`Texture2D`/`TextureCube`/`SamplerState` parameters; glslang compiled each as a separate
+SPIR-V image/sampler parameter and SPIRV-Cross emitted a separate combined sampler uniform
+named `param...` for each (no texture unit of its own, and counted against GLES's 16
+fragment sampler limit). Fix: `shaders/envmap.hlsli` uses the declared globals directly, and
+`world.hlsl`'s `lamp_blocked` selects its lamp map by index instead of taking a texture
+parameter; `cmake/EmbedShader.cmake` also merges an image's dummy combined sampler
+(`Load`/`texelFetch`) into its real sampler when the shader has both (the lightmap in
+`glass.hlsl`, whose 17 uniforms become 16). All 72 shaders were checked with the pinned
+glslang/SPIRV-Cross: no `param` samplers remain and the largest shader has 16.
+
+**Landscape.** Both activities (`android/app` and `android/game`) declare
+`android:screenOrientation="sensorLandscape"`; the game no longer starts in portrait.
+
+**Universal signing key and automatic versions.** One OpenBL release key signs both APKs.
+The keystore is never in the repository: CI decodes it from the repository secrets
+`ANDROID_KEYSTORE_BASE64` into `$RUNNER_TEMP/openbl-release.p12` and passes
+`OPENBL_KEYSTORE_PASSWORD`, `OPENBL_KEY_ALIAS`, `OPENBL_KEY_PASSWORD` as environment
+variables to Gradle (`android/common.gradle`); locally a copy lives outside the repo in
+`~/.config/openbl/` and `android/build.sh` picks it up. Without it Gradle falls back to its
+per-machine debug key. APKs built before this change were signed with the CI runner's
+ephemeral debug key, so the first APK signed with the universal key must be installed after
+uninstalling the old app once; every APK after that installs over the previous one.
+`android/build.gradle` computes `versionCode` from the build's seconds since 2020-01-01
+(monotonic on every build, well under Android's 32-bit limit) and `versionName` as
+`0.1.<UTC date>.<versionCode>`. CI prints `apksigner verify --print-certs` and
+`aapt2 dump badging` for each APK.
+
 - **Shader translation.** `openbl_add_shader` (`cmake/Shaders.cmake`) compiles each HLSL entry
   point to SPIR-V with glslang as before, then (with `OPENBL_RHI_OPENGL`) runs SPIRV-Cross
   with `--es --version 300 --fixup-clipspace --glsl-emit-push-constant-as-ubo

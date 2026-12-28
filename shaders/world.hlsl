@@ -156,6 +156,8 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(10, 0)]] Texture2D<float> lamp_map2;
 [[vk::binding(11, 0)]] Texture2D<float> lamp_map3;
 
+#include "envmap.hlsli"
+
 static const float kLampMapSize = 1024.0; // LampShadows::kSize.
 
 // The light lamp `i` brings to `world` (normal `n`) that props keep from
@@ -164,7 +166,14 @@ static const float kLampMapSize = 1024.0; // LampShadows::kSize.
 // nine rows: its view and projection (4), origin and reach, intensity
 // times its style and its fade, attenuation and inner cone (2 for a bulb),
 // direction and outer cone, the projection's [2][2] and [3][2].
-float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3 light) {
+float lamp_depth(uint i, int2 q) {
+    if (i == 0) return lamp_map0.Load(int3(q, 0));
+    if (i == 1) return lamp_map1.Load(int3(q, 0));
+    if (i == 2) return lamp_map2.Load(int3(q, 0));
+    return lamp_map3.Load(int3(q, 0));
+}
+
+float3 lamp_blocked(uint i, float3 world, float3 n, float3 light) {
     const uint r = kLampShadows + i * 9;
     const float4 color = SD_F4(style_values, r + 5);
     if (color.w <= 0.0) {
@@ -222,7 +231,7 @@ float3 lamp_blocked(uint i, Texture2D<float> map, float3 world, float3 n, float3
     [unroll] for (int y = 0; y < 4; ++y) {
         [unroll] for (int x = 0; x < 4; ++x) {
             const int2 q = clamp(base + int2(x - 1, y - 1), int2(0, 0), int2(1023, 1023));
-            const float depth = map.Load(int3(q, 0));
+            const float depth = lamp_depth(i, q);
             const float caster = depth <= 0.0 ? 1e9 : depth_to_z.y / (depth + depth_to_z.x);
             shadow += (caster < clip.w - bias ? 1.0 : 0.0) * wx[x] * wy[y];
         }
@@ -241,10 +250,10 @@ float3 lamp_shadowed(float3 world, float3 n, float3 light) {
         return light;
     }
     // Written out: glslang drops calls made in an [unroll] loop (as shadow.hlsl found).
-    float3 blocked = lamp_blocked(0, lamp_map0, world, n, light);
-    blocked += lamp_blocked(1, lamp_map1, world, n, light);
-    blocked += lamp_blocked(2, lamp_map2, world, n, light);
-    blocked += lamp_blocked(3, lamp_map3, world, n, light);
+    float3 blocked = lamp_blocked(0, world, n, light);
+    blocked += lamp_blocked(1, world, n, light);
+    blocked += lamp_blocked(2, world, n, light);
+    blocked += lamp_blocked(3, world, n, light);
     // Half taking the lamps' own colour out (a warm lamp's shadow left in
     // the cool light), half darkening what is there by the same share: the
     // lamps' light is an estimate of the bake's, and where it runs over in
@@ -523,12 +532,11 @@ float4 ps_colour(VSOutput input, uint flags) {
         // normal). The normal map's alpha is the mask, whatever the material
         // names, applied before the tint and contrast (lightmappedgeneric_ps20).
         const float3 normal = bump.x * input.tangent_s + bump.y * input.tangent_t + bump.z * normalize(input.normal);
-        const float3 env = envmap_reflection(normal, SD_F4(style_values, kEye).xyz - input.world, envmap, texture_sampler);
+        const float3 env = envmap_reflection(normal, SD_F4(style_values, kEye).xyz - input.world);
         encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
     } else if (flags & kEnvmap) {
-        encoded = add_envmap(encoded, input.normal, SD_F4(style_values, kEye).xyz - input.world, envmap, envmap_mask,
-                             texture_sampler, input.uv, base.a, (flags >> kEnvmapMaskShift) & 3, material_param(6),
-                             material_param(7).x);
+        encoded = add_envmap(encoded, input.normal, SD_F4(style_values, kEye).xyz - input.world, input.uv, base.a,
+                             (flags >> kEnvmapMaskShift) & 3, material_param(6), material_param(7).x);
     }
     // Additive surfaces fade out in fog; the rest blend towards its colour.
     const float3 result = (flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);

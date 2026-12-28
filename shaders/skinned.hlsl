@@ -336,6 +336,8 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(5, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(6, 0)]] Texture2D detail;      // Raw values.
 
+#include "envmap.hlsli"
+
 float4 ps_colour(VSOutput input) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kBurn) {
@@ -379,8 +381,8 @@ float4 ps_colour(VSOutput input) {
         float3 refracted = iris_texture.Sample(texture_sampler, screen).rgb * tint.rgb;
         if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
             refracted = add_envmap(refracted, input.world_normal, SD_F4(shader_data, pc.envmap_block).xyz - input.world,
-                                   envmap, envmap_mask, texture_sampler, input.uv, 1.0, 0,
-                                   SD_F4(shader_data, pc.params_row + 6), SD_F4(shader_data, pc.params_row + 7).x);
+                                   input.uv, 1.0, 0, SD_F4(shader_data, pc.params_row + 6),
+                                   SD_F4(shader_data, pc.params_row + 7).x);
         }
         if (tint.a < 1.0) {
             // Partly there: the rest is the frame as it is (what is drawn to starts as its copy).
@@ -475,13 +477,12 @@ float4 ps_colour(VSOutput input) {
     if ((pc.flags & kEnvmap) && pc.envmap_block != 0 && (pc.flags & kBump)) {
         // About the bumped normal, masked by the normal map's alpha before the
         // tint and contrast, as for bump-mapped world surfaces.
-        const float3 env = envmap_reflection(direction_to_world(bumped), SD_F4(shader_data, pc.envmap_block).xyz - input.world,
-                                             envmap, texture_sampler);
+        const float3 env = envmap_reflection(direction_to_world(bumped), SD_F4(shader_data, pc.envmap_block).xyz - input.world);
         encoded = saturate(encoded + envmap_term(env * bump.a, SD_F4(shader_data, pc.params_row + 6),
                                                  SD_F4(shader_data, pc.params_row + 7).x));
     } else if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
-        encoded = add_envmap(encoded, input.world_normal, SD_F4(shader_data, pc.envmap_block).xyz - input.world, envmap,
-                             envmap_mask, texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3,
+        encoded = add_envmap(encoded, input.world_normal, SD_F4(shader_data, pc.envmap_block).xyz - input.world,
+                             input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3,
                              SD_F4(shader_data, pc.params_row + 6), SD_F4(shader_data, pc.params_row + 7).x);
     }
     if (pc.flags & kOverlay) {

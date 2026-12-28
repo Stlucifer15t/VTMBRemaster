@@ -109,32 +109,6 @@ float4 with_coverage(float4 colour) {
     return kAlphaToCoverage ? float4(colour.rgb, g_coverage) : colour;
 }
 
-// The cube map's encoded colour seen along the eye vector reflected about
-// `normal` (both world space; `normal` need not be unit length).
-float3 envmap_reflection(float3 normal, float3 to_eye, TextureCube cube, SamplerState s) {
-    const float3 n = normalize(normal);
-    const float3 r = 2.0 * dot(n, to_eye) * n - to_eye;
-    return cube.Sample(s, r).rgb;
-}
-
-// Adds the environment map to encoded colour: the eye vector reflected about
-// `normal` (both world space) samples the cube map; the mask comes from
-// `mask_mode` (0 none, 1 mask texture colour, 2 1 - base alpha, 3 mask
-// texture alpha). `tone`: $envmaptint rgb and contrast; `saturation`.
-float3 add_envmap(float3 encoded, float3 normal, float3 to_eye, TextureCube cube, Texture2D mask_texture,
-                  SamplerState s, float2 uv, float base_alpha, uint mask_mode, float4 tone, float saturation) {
-    const float3 env = envmap_reflection(normal, to_eye, cube, s);
-    float3 mask = float3(1, 1, 1);
-    if (mask_mode == 1) {
-        mask = mask_texture.Sample(s, uv).rgb;
-    } else if (mask_mode == 2) {
-        mask = (1.0 - base_alpha).xxx;
-    } else if (mask_mode == 3) {
-        mask = mask_texture.Sample(s, uv).aaa;
-    }
-    return saturate(encoded + envmap_term(env, tone, saturation) * mask);
-}
-
 // A model's bumped normal (unit) from the normal map's texel x 2 - 1 in the
 // vertex's tangent frame, as vertexlit_and_unlit_generic_bump does:
 // binormal = cross(normal, tangent) x handedness. Compiled tangents are not

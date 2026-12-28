@@ -26,6 +26,16 @@ root="$(cd "$here/.." && pwd)"
 build="${OPENBL_ANDROID_BUILD:-$root/build/android-arm64}"
 game_build="${OPENBL_ANDROID_GAME_BUILD:-$root/build/android-arm64-game}"
 abi="${OPENBL_ANDROID_ABI:-arm64-v8a}"
+
+# A local copy of the universal signing key (~/.config/openbl, outside the
+# repository): CI passes the same material through GitHub Actions secrets
+# (docs/ANDROID_GLES.md §15).
+if [[ -z "${OPENBL_KEYSTORE_FILE:-}" && -f "$HOME/.config/openbl/openbl-release.p12" && -f "$HOME/.config/openbl/openbl-signing-password" ]]; then
+  export OPENBL_KEYSTORE_FILE="$HOME/.config/openbl/openbl-release.p12"
+  export OPENBL_KEYSTORE_PASSWORD="$(cat "$HOME/.config/openbl/openbl-signing-password")"
+  export OPENBL_KEY_PASSWORD="${OPENBL_KEY_PASSWORD:-$OPENBL_KEYSTORE_PASSWORD}"
+  export OPENBL_KEY_ALIAS="${OPENBL_KEY_ALIAS:-openbl}"
+fi
 api="${OPENBL_ANDROID_API:-26}"
 
 find_ndk() {

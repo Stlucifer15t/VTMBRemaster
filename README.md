@@ -33,14 +33,14 @@ What works today:
 
 ### Android port
 
-The Android build is a sideloaded APK that runs on the phone itself; the build machine is GitHub Actions, so no PC is needed. The plan, the decisions and every milestone's evidence are in [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md).
+The Android build is a sideloaded APK that runs on the phone itself; the build machine is GitHub Actions, so no PC is needed. APKs are signed with one universal OpenBL key (kept in CI secrets, never in the repository) and get a new `versionCode`/`versionName` on every build, so later builds install over the previous one. The plan, the decisions and every milestone's evidence are in [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md).
 
 | Milestone | State |
 |---|---|
 | **1** — the APK opens, clears the screen, writes a log file | Done; log from the TECNO CK6 (Mali-G52 MC2, Android 14) in the docs |
 | **2** — finds the game folder and lists what it mounts | Done; in-app folder picker, `gamedir.txt`, `args.txt`; mount log verified on the phone |
 | **2.5** — per-draw tables in an `RGBA32UI` texture (GLES has no SSBOs) | Done; the same shaders run on Vulkan and GLES, desktop guard green |
-| **3** — one textured map with lightmaps on GLES | Backend and game APK built (CI green); first phone run found a shader-link issue; ESSL 3.10 fix built (CI green), retesting on phone |
+| **3** — one textured map with lightmaps on GLES | Launches and loads on the phone; landscape, sampler-limit fix and universal signing/versioning in place |
 | **4** — props, NPCs and sky | Planned |
 | **5** — touch: looking around and walking | Planned |
 

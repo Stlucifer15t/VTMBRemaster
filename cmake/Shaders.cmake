@@ -100,7 +100,7 @@ function(openbl_add_shader target source stage entry symbol)
                 -DENTRY=${entry}
                 -DES_VERSION_FILE=${essl_version}
                 -P ${PROJECT_SOURCE_DIR}/cmake/EmbedShader.cmake
-        DEPENDS ${source_abs} ${PROJECT_SOURCE_DIR}/shaders/color.hlsli ${PROJECT_SOURCE_DIR}/shaders/shader_data.hlsli
+        DEPENDS ${source_abs} ${PROJECT_SOURCE_DIR}/shaders/color.hlsli ${PROJECT_SOURCE_DIR}/shaders/envmap.hlsli ${PROJECT_SOURCE_DIR}/shaders/shader_data.hlsli
                 ${PROJECT_SOURCE_DIR}/cmake/EmbedShader.cmake ${PROJECT_SOURCE_DIR}/cmake/TranslateShader.cmake
                 ${ARGN} ${tool_deps}
         COMMENT "Compiling shader ${source} (${stage}, ${entry})"

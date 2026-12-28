@@ -196,6 +196,8 @@ VSOutput vs_main(VSInput input) {
 [[vk::binding(5, 0)]] Texture2D bumpmap;     // Tangent-space normal map, raw values.
 [[vk::binding(6, 0)]] Texture2D detail;      // Raw values.
 
+#include "envmap.hlsli"
+
 float4 ps_colour(VSOutput input) {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kMultiplyLayers) {
@@ -240,12 +242,11 @@ float4 ps_colour(VSOutput input) {
         // About the bumped normal, masked by the normal map's alpha before the
         // tint and contrast, as for bump-mapped world surfaces.
         const float3 normal = mul(model_to_world(), float4(bumped, 0.0));
-        const float3 env = envmap_reflection(normal, SD_F4(material_params, kEye).xyz - input.world, envmap, texture_sampler);
+        const float3 env = envmap_reflection(normal, SD_F4(material_params, kEye).xyz - input.world);
         encoded = saturate(encoded + envmap_term(env * bump.a, material_param(6), material_param(7).x));
     } else if (pc.flags & kEnvmap) {
-        encoded = add_envmap(encoded, input.world_normal, SD_F4(material_params, kEye).xyz - input.world, envmap, envmap_mask,
-                             texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3, material_param(6),
-                             material_param(7).x);
+        encoded = add_envmap(encoded, input.world_normal, SD_F4(material_params, kEye).xyz - input.world, input.uv,
+                             base.a, (pc.flags >> kEnvmapMaskShift) & 3, material_param(6), material_param(7).x);
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, SD_F4(material_params, 0), fog);
     const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
@@ -262,7 +263,7 @@ float4 ps_refract(VSOutput input) {
         const float3 to_eye = SD_F4(material_params, kEye).xyz - input.world;
         const float fog = fog_amount(input.depth_z.x, input.depth_z.y, SD_F4(material_params, 0), SD_F4(material_params, 1));
         // At full strength, as the original adds it.
-        const float3 env = envmap_reflection(input.world_normal, to_eye, envmap, texture_sampler);
+        const float3 env = envmap_reflection(input.world_normal, to_eye);
         seen = saturate(seen + envmap_term(env, material_param(6), material_param(7).x) * (1.0 - fog));
     }
     return float4(seen, 1.0 - (float)(pc.flags >> kFadeShift) / 255.0);

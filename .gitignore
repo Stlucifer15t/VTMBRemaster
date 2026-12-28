@@ -32,3 +32,9 @@ android/app/src/main/java/org/libsdl/
 android/app/build/
 android/.gradle/
 android/local.properties
+# Android signing material never goes in the repository.
+*.p12
+*.jks
+*.keystore
+android/keystore.properties
+android/local.properties

@@ -19,6 +19,43 @@ file(READ "${SPV_HEADER}" spv_text)
 string(REPLACE "const uint32_t ${SYMBOL}[] =" "inline constexpr std::uint32_t ${SYMBOL}[] =" spv_text "${spv_text}")
 string(REPLACE "#pragma once" "" spv_text "${spv_text}")
 
+# The images the shader samples, from SPIRV-Cross's reflection JSON: each
+# separate image's name and binding (the texture unit). The combined samplers
+# SPIRV-Cross emits are named SPIRV_Cross_Combined<image><sampler>, so the
+# backend matches the image name as a prefix. The sampler names are kept too:
+# the ESSL cleanup below merges an image's dummy combined sampler (from Load/
+# texelFetch) into its real sampler when the shader has both, because GLES
+# counts every combined sampler uniform against the 16-sampler fragment limit.
+set(images_text "")
+set(image_count 0)
+set(image_names "")
+set(sampler_names "")
+if(REFLECT AND EXISTS "${REFLECT}")
+    file(READ "${REFLECT}" json)
+    string(JSON n ERROR_VARIABLE json_err LENGTH "${json}" "separate_images")
+    if(NOT json_err AND n GREATER 0)
+        math(EXPR last "${n} - 1")
+        foreach(i RANGE ${last})
+            string(JSON name GET "${json}" "separate_images" ${i} "name")
+            string(JSON binding GET "${json}" "separate_images" ${i} "binding")
+            string(APPEND images_text "    {\"${name}\", ${binding}},\n")
+            list(APPEND image_names "${name}")
+            math(EXPR image_count "${image_count} + 1")
+        endforeach()
+    endif()
+    string(JSON sn ERROR_VARIABLE json_s_err LENGTH "${json}" "separate_samplers")
+    if(NOT json_s_err AND sn GREATER 0)
+        math(EXPR slast "${sn} - 1")
+        foreach(i RANGE ${slast})
+            string(JSON sname GET "${json}" "separate_samplers" ${i} "name")
+            list(APPEND sampler_names "${sname}")
+        endforeach()
+    endif()
+endif()
+if(image_count EQUAL 0)
+    set(images_text "    {\"\", 0},\n")
+endif()
+
 # The ESSL source as a C string, in chunks small enough for MSVC's 64 KB
 # string-literal limit (the largest shader is about 156 KB).
 set(es_text "")
@@ -28,6 +65,24 @@ if(ESSL AND EXISTS "${ESSL}")
     # (docs/ANDROID_GLES.md §5); SPIRV-Cross's CLI has no precision option, so
     # raise the fragment stage's default here.
     string(REPLACE "precision mediump float;" "precision highp float;" raw "${raw}")
+    # Merge an image's dummy combined sampler (Load/texelFetch) into its real
+    # sampler when the shader uses the image both ways (the lightmap): both are
+    # the same GL texture and unit, and each uniform counts against GLES's 16
+    # fragment sampler limit (docs/ANDROID_GLES.md §15).
+    foreach(img ${image_names})
+        set(dummy "SPIRV_Cross_Combined${img}SPIRV_Cross_DummySampler")
+        set(real "")
+        foreach(smp ${sampler_names})
+            set(candidate "SPIRV_Cross_Combined${img}${smp}")
+            if(raw MATCHES "${candidate}")
+                set(real "${candidate}")
+            endif()
+        endforeach()
+        if(NOT real STREQUAL "" AND raw MATCHES "${dummy}")
+            string(REGEX REPLACE "[^\n]*${dummy};[ \t\r]*\n" "" raw "${raw}")
+            string(REPLACE "${dummy}" "${real}" raw "${raw}")
+        endif()
+    endforeach()
     string(LENGTH "${raw}" raw_len)
     set(chunk_size 8000)
     set(pos 0)
@@ -43,29 +98,6 @@ if(ESSL AND EXISTS "${ESSL}")
 endif()
 if(es_text STREQUAL "")
     set(es_text "    \"\"\n")
-endif()
-
-# The images the shader samples, from SPIRV-Cross's reflection JSON: each
-# separate image's name and binding (the texture unit). The combined samplers
-# SPIRV-Cross emits are named SPIRV_Cross_Combined<image><sampler>, so the
-# backend matches the image name as a prefix.
-set(images_text "")
-set(image_count 0)
-if(REFLECT AND EXISTS "${REFLECT}")
-    file(READ "${REFLECT}" json)
-    string(JSON n ERROR_VARIABLE json_err LENGTH "${json}" "separate_images")
-    if(NOT json_err AND n GREATER 0)
-        math(EXPR last "${n} - 1")
-        foreach(i RANGE ${last})
-            string(JSON name GET "${json}" "separate_images" ${i} "name")
-            string(JSON binding GET "${json}" "separate_images" ${i} "binding")
-            string(APPEND images_text "    {\"${name}\", ${binding}},\n")
-            math(EXPR image_count "${image_count} + 1")
-        endforeach()
-    endif()
-endif()
-if(image_count EQUAL 0)
-    set(images_text "    {\"\", 0},\n")
 endif()
 
 if(ES_VERSION_FILE AND EXISTS "${ES_VERSION_FILE}")
