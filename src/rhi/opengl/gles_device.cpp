@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -111,6 +112,44 @@ void check_fbo(const char* where) {
         std::cout << "gles framebuffer incomplete at " << where << ": 0x" << std::hex << status << std::dec << "\n";
         fail(where);
     }
+}
+
+std::uint64_t estimated_texture_bytes(const TextureDesc& desc) {
+    std::uint64_t total = 0;
+    std::uint32_t width = desc.width;
+    std::uint32_t height = desc.height;
+    const std::uint64_t faces = desc.cube ? 6 : 1;
+    for (std::uint32_t mip = 0; mip < desc.mip_levels; ++mip) {
+        total += static_cast<std::uint64_t>(format_image_size(desc.format, width, height)) * faces;
+        width = std::max(1u, width / 2);
+        height = std::max(1u, height / 2);
+    }
+    return total;
+}
+
+const char* format_name(Format format) {
+    switch (format) {
+    case Format::Undefined: return "Undefined";
+    case Format::RGBA8_UNorm: return "RGBA8_UNorm";
+    case Format::RGBA8_sRGB: return "RGBA8_sRGB";
+    case Format::BGRA8_UNorm: return "BGRA8_UNorm";
+    case Format::BGRA8_sRGB: return "BGRA8_sRGB";
+    case Format::BC1_UNorm: return "BC1_UNorm";
+    case Format::BC1_sRGB: return "BC1_sRGB";
+    case Format::BC2_UNorm: return "BC2_UNorm";
+    case Format::BC2_sRGB: return "BC2_sRGB";
+    case Format::BC3_UNorm: return "BC3_UNorm";
+    case Format::BC3_sRGB: return "BC3_sRGB";
+    case Format::R32_Float: return "R32_Float";
+    case Format::RG32_Float: return "RG32_Float";
+    case Format::RGB32_Float: return "RGB32_Float";
+    case Format::RGBA32_Float: return "RGBA32_Float";
+    case Format::RGBA16_Float: return "RGBA16_Float";
+    case Format::RGBA16_UInt: return "RGBA16_UInt";
+    case Format::RGBA8_UInt: return "RGBA8_UInt";
+    case Format::D32_Float: return "D32_Float";
+    }
+    return "Unknown";
 }
 
 // The GL target a texture is bound to.
@@ -620,6 +659,9 @@ private:
     std::uint64_t frames_ = 0;
     double frame_ms_ = 0;
     double total_ms_ = 0;
+    std::uint64_t texture_creations_ = 0;
+    std::uint64_t texture_estimated_bytes_ = 0;
+    bool first_begin_logged_ = false;
 };
 
 GlesRenderTarget::GlesRenderTarget(GlesDevice& device, std::uint32_t width, std::uint32_t height,
@@ -1005,6 +1047,18 @@ std::unique_ptr<Texture> GlesDevice::create_texture(const TextureDesc& desc,
     const bool convert_bgra = (desc.format == Format::BGRA8_UNorm && !has_bgra_) || desc.format == Format::BGRA8_sRGB;
     const GLenum target = desc.cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
     const std::uint32_t faces = desc.cube ? 6 : 1;
+    const std::uint64_t estimated_bytes = estimated_texture_bytes(desc);
+    ++texture_creations_;
+    if (std::numeric_limits<std::uint64_t>::max() - texture_estimated_bytes_ < estimated_bytes) {
+        texture_estimated_bytes_ = std::numeric_limits<std::uint64_t>::max();
+    } else {
+        texture_estimated_bytes_ += estimated_bytes;
+    }
+    std::cout << "gles: texture allocation #" << texture_creations_ << " " << desc.width << "x" << desc.height
+              << " mips=" << desc.mip_levels << " faces=" << faces << " format=" << format_name(desc.format)
+              << " estimated_bytes=" << estimated_bytes << " cumulative_estimated_bytes="
+              << texture_estimated_bytes_ << "\n";
+    std::cout.flush();
 
     GLuint id = 0;
     glGenTextures(1, &id);
@@ -1336,6 +1390,11 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
     glClearColor(desc.clear_color[0], desc.clear_color[1], desc.clear_color[2], desc.clear_color[3]);
     glClearDepthf(0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (!first_begin_logged_) {
+        first_begin_logged_ = true;
+        std::cout << "gles: first frame begun " << width_ << "x" << height_ << "\n";
+        std::cout.flush();
+    }
     list_.reset_frame();
     list_.set_window_target(draw_fbo, width_, height_, window_samples_);
     list_.bind_shader_data_texture();
@@ -1427,7 +1486,8 @@ void GlesDevice::end_frame() {
     present(final_fbo, width_, height_);
     list_.in_frame_ = false;
     const auto before = std::chrono::steady_clock::now();
-    if (!context_.swap_buffers()) {
+    const bool swapped = context_.swap_buffers();
+    if (!swapped) {
         static bool warned = false;
         if (!warned) {
             warned = true;
@@ -1436,6 +1496,11 @@ void GlesDevice::end_frame() {
     }
     const auto after = std::chrono::steady_clock::now();
     ++frames_;
+    if (frames_ == 1) {
+        std::cout << "gles: first frame ended; swap=" << (swapped ? "ok" : "failed") << " size=" << width_ << "x"
+                  << height_ << "\n";
+        std::cout.flush();
+    }
     frame_ms_ = std::chrono::duration<double, std::milli>(after - before).count();
     total_ms_ += frame_ms_;
     if (frames_ % 60 == 0) {
