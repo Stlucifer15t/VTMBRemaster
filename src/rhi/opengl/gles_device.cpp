@@ -129,8 +129,8 @@ public:
         previous_ = static_cast<GLuint>(prev);
     }
     ~TextureBindingGuard() {
-        glBindTexture(target_, previous_);
         glActiveTexture(static_cast<GLenum>(unit_));
+        glBindTexture(target_, previous_);
     }
     TextureBindingGuard(const TextureBindingGuard&) = delete;
     TextureBindingGuard& operator=(const TextureBindingGuard&) = delete;
@@ -1440,7 +1440,9 @@ void GlesCommandList::reset_frame() {
     shader_data_cursor_ = 0;
     shader_data_blocks_.clear();
     shader_data_ubo_cursor_ = 0;
-    shader_data_cpu_.resize(device_.shader_data_capacity(), 0);
+    if (shader_data_cpu_.size() != device_.shader_data_capacity()) {
+        shader_data_cpu_.resize(device_.shader_data_capacity());
+    }
     push_cursor_ = 0;
 }
 
@@ -1642,7 +1644,9 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
             capacity *= 2;
         }
         device_.ensure_shader_data_capacity(capacity);
-        shader_data_cpu_.resize(device_.shader_data_capacity(), 0);
+        if (shader_data_cpu_.size() != device_.shader_data_capacity()) {
+        shader_data_cpu_.resize(device_.shader_data_capacity());
+    }
         // The texture was recreated; put back what this frame already placed.
         const std::size_t row_bytes = 1024 * 16;
         const std::size_t used_rows = (shader_data_cursor_ + row_bytes - 1) / row_bytes;
@@ -1707,11 +1711,13 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
 }
 
 void GlesCommandList::set_scissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) {
+    // The offscreen target's row 0 is the scene's top (Vulkan's orientation),
+    // so a top-left rectangle maps straight onto glScissor.
+    (void)current_height_;
     const GLint sx = std::max<std::int32_t>(x, 0);
     const GLint sy = std::max<std::int32_t>(y, 0);
-    const GLint gy = static_cast<GLint>(current_height_) - sy - static_cast<GLint>(height);
     glEnable(GL_SCISSOR_TEST);
-    glScissor(sx, gy, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+    glScissor(sx, sy, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
 }
 
 void GlesCommandList::draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t vertex_offset) {
