@@ -853,6 +853,8 @@ request stays in landscape after the folder picker closes and the game window is
 The Android window also requests `SDL_WINDOW_FULLSCREEN`, which tells SDL's activity to hide
 system bars and use the display cutout area instead of leaving the status-bar inset around
 the game.
+GLES push-constant UBOs transpose the leading row-major HLSL matrix before upload because
+the renderers provide those matrices in GLM's column-major representation.
 
 **Universal signing key and automatic versions.** One OpenBL release key signs both APKs.
 The keystore is never in the repository: CI decodes it from the repository secrets

@@ -360,6 +360,7 @@ public:
     GLuint program(bool alpha_to_coverage, bool float_target) const;
     std::uint32_t es_version() const { return es_version_; }
     std::uint32_t push_size() const { return desc_.push_constant_size; }
+    bool row_major_push_matrix() const { return row_major_push_matrix_; }
 
 private:
     GlesDevice& device_;
@@ -369,6 +370,7 @@ private:
     mutable GLuint fs_[2][2] = {};
     mutable GLuint programs_[2][2] = {};
     std::uint32_t es_version_ = 300;
+    bool row_major_push_matrix_ = false;
 };
 
 class GlesBindGroup final : public BindGroup {
@@ -731,6 +733,12 @@ GlesRenderTarget::~GlesRenderTarget() {
 }
 
 GlesPipeline::GlesPipeline(GlesDevice& device, const PipelineDesc& desc) : device_(device), desc_(desc) {
+    // HLSL push-constant matrices are emitted as row-major UBO members by
+    // SPIRV-Cross, while the renderers pass GLM matrices (column-major bytes).
+    // Their first push-constant member is the view-projection matrix. Record
+    // that layout so push_constants() can transpose just that first 64 bytes.
+    const std::string_view vertex_source(desc.vertex.glsl_es.data(), desc.vertex.glsl_es.size());
+    row_major_push_matrix_ = vertex_source.find("layout(row_major) mat4 ") != std::string_view::npos;
     if (desc.texture_count + 1 > device_.max_texture_units()) {
         fail("pipeline needs more texture units than the device has");
     }
@@ -1629,6 +1637,17 @@ void GlesCommandList::push_constants(const void* data, std::uint32_t size) {
     push_cursor_ = (offset + block_size + align - 1) / align * align;
     push_scratch_.assign(block_size, 0);
     std::memcpy(push_scratch_.data(), data, size);
+    if (pipeline_->row_major_push_matrix() && size >= sizeof(float) * 16) {
+        std::array<float, 16> column_major{};
+        std::array<float, 16> row_major{};
+        std::memcpy(column_major.data(), push_scratch_.data(), sizeof(column_major));
+        for (std::size_t row = 0; row < 4; ++row) {
+            for (std::size_t column = 0; column < 4; ++column) {
+                row_major[row * 4 + column] = column_major[column * 4 + row];
+            }
+        }
+        std::memcpy(push_scratch_.data(), row_major.data(), sizeof(row_major));
+    }
     glBindBuffer(GL_UNIFORM_BUFFER, device_.push_ubo());
     glBufferSubData(GL_UNIFORM_BUFFER, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(block_size),
                     push_scratch_.data());
