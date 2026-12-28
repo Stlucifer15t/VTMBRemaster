@@ -815,3 +815,49 @@ branch) both succeed. Two pre-existing desktop blockers were fixed on the way: C
 **Not yet verified:** a pixel-for-pixel comparison of the texture path against the default
 Vulkan render (the phone is the first GLES target; the desktop Vulkan texture path is built
 but not yet run against the parity PNGs). The GLES backend itself is Milestone 3.
+
+## 15. Milestone 3 as built: shader translation, the GLES backend, the game APK
+
+**Not yet verified on the phone** (the first CI build of the game APK has not run yet).
+
+- **Shader translation.** `openbl_add_shader` (`cmake/Shaders.cmake`) compiles each HLSL entry
+  point to SPIR-V with glslang as before, then (with `OPENBL_RHI_OPENGL`) runs SPIRV-Cross
+  with `--es --version 300 --fixup-clipspace --glsl-emit-push-constant-as-ubo
+  --combined-samplers-inherit-bindings` and `--reflect`. `cmake/EmbedShader.cmake` joins
+  the SPIR-V array, the ESSL source (fragment default precision raised to `highp`), the
+  image-name → texture-unit table (from the reflection JSON) and a `ShaderCode` constant in
+  one header. Renderers use `<symbol>_code` instead of `<symbol>`; `rhi::ShaderCode` gained
+  `glsl_es` and `glsl_es_images`.
+- **Host tools for cross-builds.** An Android configure cannot execute the arm64 glslang or
+  SPIRV-Cross, so `cmake/Dependencies.cmake` fetches their sources and adds an
+  `ExternalProject` (`cmake/host-tools`) that builds host copies from the same pinned tags;
+  the shader rules run those.
+- **The GLES backend** (`src/rhi/opengl/gles_device.cpp`) implements the whole `rhi::Device`
+  and `CommandList` surface: buffers, textures (BGRA upload when the extension exists, CPU
+  swap otherwise; BC only when `GL_EXT_texture_compression_s3tc` is listed), samplers,
+  render targets (FBO + depth texture or renderbuffer, MSAA renderbuffers with resolve,
+  `RGBA16_Float` when `GL_EXT_color_buffer_float`), pipelines (ESSL compiled at pipeline
+  creation; alpha-to-coverage and float-target variants are extra fragment compiles with
+  `#define SPIRV_CROSS_CONSTANT_ID_*`; uniform blocks bound by name — shader data block at
+  1, push constants at 0; combined samplers assigned the texture unit of their image),
+  bind groups, scissor, indexed draws, render targets, depth clear, cube-face copies and
+  mip generation. Per-draw shader data goes to a `GL_RGBA32UI` texture (1024 texels a row)
+  plus a small uniform block ring; push constants go to a dynamic uniform-buffer ring.
+  Frames are drawn into an offscreen FBO whose row 0 is the scene's top (no
+  `--flip-vert-y`: `gl_FragCoord`/`SV_Position` and the top-left scissor then match
+  Vulkan's), and `end_frame` flips the image once when blitting to the panel. The output
+  gamma pass uses the same `gamma.hlsl` pipeline. Winding is swapped for the Y-flipped
+  projection, and the front face is inverted accordingly.
+- **App integration.** `main.cpp` reads `args.txt` (one argument per line) on Android,
+  defaults to `--backend gles` there (`--backend vulkan` overrides), includes SDL's
+  `SDL_main.h` on Android, and the app builds as `libopenbl_game.so`; `src/app/CMakeLists.txt`
+  skips the mod editor on Android. `platform::log_without_terminal` tees stdout/stderr to
+  `log.txt` (external app files folder, then internal) and logcat. The Android module
+  `android/game` (`org.openbl.game`) shows the same folder picker as the probe when no
+  `gamedir.txt` exists, then starts the native game; `android/build.sh` gained
+  `game-configure`, `game-native`, `game-apk` and `game-all`, and `.github/workflows/android.yml`
+  gained a `game-apk` job publishing to the rolling `android-game` release.
+- **Verified locally:** all shaders used by `world.hlsl` and `gamma.hlsl` translate and embed;
+  the generated header compiles; `gles_device.cpp` passes a syntax/warning check against the
+  Khronos GLES 3 headers. **Unverified:** the Android cross-compile and first phone run
+  (CPython 2.1 on bionic and the game code's Android paths are the next things CI will tell).
