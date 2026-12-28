@@ -3,8 +3,8 @@
 //   VTMBRemastered                     the main menu
 //   VTMBRemastered --map sm_pier_1     fly through a map
 
-#include <SDL3/SDL.h>
 #if defined(__ANDROID__)
+#include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_system.h>
 #endif
