@@ -23,7 +23,10 @@ if(OPENBL_BUILD_GAME)
     add_subdirectory(render)
     add_subdirectory(ui)
     add_subdirectory(app)
-    add_subdirectory(editor)
+    if(NOT ANDROID)
+        # The mod editor is a desktop program (docs/ANDROID_GLES.md §8).
+        add_subdirectory(editor)
+    endif()
 endif()
 
 if(OPENBL_BUILD_PROBE)

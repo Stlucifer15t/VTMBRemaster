@@ -3,15 +3,26 @@
 #include "openbl/platform/window.hpp"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_system.h>
 
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
 #include <optional>
+#include <streambuf>
+#include <string>
 #include <system_error>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
+#endif
+#if defined(__ANDROID__)
+#include <android/log.h>
 #endif
 
 namespace openbl::platform {
@@ -88,7 +99,84 @@ bool log_without_terminal([[maybe_unused]] const std::filesystem::path& log) {
     }
     return true;
 #else
+#if defined(__ANDROID__)
+    // Android has no terminal: every line of stdout/stderr goes to the log
+    // file (external app folder first, so a file manager can reach it without
+    // adb), and to logcat under the app's tag. The tee lives until the
+    // process ends.
+    class AndroidTee final : public std::streambuf {
+    public:
+        AndroidTee() {
+            std::error_code ec;
+            if (const char* ext = SDL_GetAndroidExternalStoragePath()) {
+                std::filesystem::create_directories(ext, ec);
+                add(std::filesystem::path(ext) / "log.txt");
+            }
+            if (const char* in = SDL_GetAndroidInternalStoragePath()) {
+                std::filesystem::create_directories(in, ec);
+                add(std::filesystem::path(in) / "log.txt");
+            }
+        }
+        void add(const std::filesystem::path& file) {
+            auto stream = std::make_unique<std::ofstream>(file, std::ios::app);
+            if (!stream->is_open()) {
+                return;
+            }
+            files_.push_back(std::move(stream));
+            sinks_.push_back(files_.back()->rdbuf());
+        }
+        void set_forward(std::streambuf* out) { out_ = out; }
+
+    protected:
+        int overflow(int c) override {
+            if (c == EOF) {
+                return 0;
+            }
+            if (c == '\n') {
+                emit();
+            } else {
+                line_.push_back(static_cast<char>(c));
+            }
+            return c;
+        }
+        int sync() override {
+            if (!line_.empty()) {
+                emit();
+            }
+            return 0;
+        }
+
+    private:
+        void emit() {
+            for (std::streambuf* sink : sinks_) {
+                sink->sputn(line_.data(), static_cast<std::streamsize>(line_.size()));
+                sink->sputc('\n');
+                sink->pubsync();
+            }
+            __android_log_print(ANDROID_LOG_INFO, "VTMBRemastered", "%s", line_.c_str());
+            if (out_) {
+                out_->sputn(line_.data(), static_cast<std::streamsize>(line_.size()));
+                out_->sputc('\n');
+                out_->pubsync();
+            }
+            line_.clear();
+        }
+        std::streambuf* out_ = nullptr;
+        std::vector<std::unique_ptr<std::ofstream>> files_;
+        std::vector<std::streambuf*> sinks_;
+        std::string line_;
+    };
+    (void)log;
+    auto* tee = new AndroidTee();
+    tee->set_forward(std::cout.rdbuf());
+    std::cout.rdbuf(tee);
+    std::cerr.rdbuf(tee);
+    std::cout << "log: Android logging to log.txt and logcat\n";
+    return true;
+#else
+    (void)log;
     return false;
+#endif
 #endif
 }
 

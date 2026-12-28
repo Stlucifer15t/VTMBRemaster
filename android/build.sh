@@ -24,6 +24,7 @@ phase="${1:-all}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 build="${OPENBL_ANDROID_BUILD:-$root/build/android-arm64}"
+game_build="${OPENBL_ANDROID_GAME_BUILD:-$root/build/android-arm64-game}"
 abi="${OPENBL_ANDROID_ABI:-arm64-v8a}"
 api="${OPENBL_ANDROID_API:-26}"
 
@@ -64,6 +65,62 @@ case "$phase" in
     ;;
   native)
     ninja -C "$build" openbl_probe
+    ;;
+  game-configure)
+    find_ndk
+    echo "== NDK: $ANDROID_NDK_HOME"
+    cmake -S "$root" -B "$game_build" -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+      -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$api" -DANDROID_STL=c++_static \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DOPENBL_BUILD_GAME=ON -DOPENBL_BUILD_TESTS=OFF -DOPENBL_BUILD_TOOLS=OFF \
+      -DOPENBL_BUILD_PROBE=OFF -DOPENBL_RHI_VULKAN=OFF -DOPENBL_RHI_OPENGL=ON \
+      -DOPENBL_WITH_FFMPEG=OFF
+    ;;
+  game-native)
+    ninja -C "$game_build" openbl_game
+    ;;
+  game-apk)
+    so="$(find "$game_build" -name "libopenbl_game.so" -print -quit)"
+    if [[ -z "$so" ]]; then
+      echo "android/build.sh: no libopenbl_game.so under $game_build (run the game-native phase)" >&2
+      exit 1
+    fi
+    echo "== library: $so"
+    file "$so" || true
+    ls -l "$so"
+    jni="$root/android/game/src/main/jniLibs/$abi"
+    mkdir -p "$jni"
+    cp "$so" "$jni/"
+
+    sdl_src="$(find "$game_build/_deps" -maxdepth 1 -type d -name 'sdl*-src' -print -quit)"
+    java_dir="$sdl_src/android-project/app/src/main/java/org/libsdl"
+    if [[ ! -d "$java_dir" ]]; then
+      echo "android/build.sh: no SDL java under $java_dir" >&2
+      ls -d "$game_build/_deps"/* 2>/dev/null | sed 's/^/    /' >&2
+      exit 1
+    fi
+    rm -rf "$root/android/game/src/main/java/org/libsdl"
+    mkdir -p "$root/android/game/src/main/java/org"
+    cp -r "$java_dir" "$root/android/game/src/main/java/org/libsdl"
+    echo "== SDL java: $(ls "$root/android/game/src/main/java/org/libsdl/app" | wc -l) files"
+
+    gradle="${GRADLE:-gradle}"
+    ndk_version="${OPENBL_NDK_VERSION:-${ANDROID_NDK_HOME:-}}"
+    ndk_version="${ndk_version##*/}"
+    args=()
+    if [[ -n "$ndk_version" ]]; then
+      args+=("-POPENBL_NDK_VERSION=$ndk_version")
+    fi
+    ( cd "$root/android" && "$gradle" --no-daemon --stacktrace "${args[@]}" :game:assembleDebug )
+    apk="$root/android/game/build/outputs/apk/debug/game-debug.apk"
+    ls -l "$apk"
+    echo "== APK: $apk"
+    ;;
+  game-all)
+    "$0" game-configure
+    "$0" game-native
+    "$0" game-apk
     ;;
   apk)
     so="$(find "$build" -name "libopenbl_probe.so" -print -quit)"
@@ -111,7 +168,7 @@ case "$phase" in
     "$0" apk
     ;;
   *)
-    echo "usage: android/build.sh [configure|native|apk|all]" >&2
+    echo "usage: android/build.sh [configure|native|apk|all|game-configure|game-native|game-apk|game-all]" >&2
     exit 2
     ;;
 esac

@@ -150,6 +150,84 @@ jobs:
         if: failure()
         run: python3 android/report-failure.py ci.log
 
+  game-apk:
+    name: VTMBRemastered APK (arm64, GLES)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OPENBL_ANDROID_ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}
+      OPENBL_ANDROID_API: '26'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          {
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+            ls "$ANDROID_HOME/ndk" 2>/dev/null || echo "(no NDK installed)"
+            cmake --version | head -1
+            ninja --version
+            java -version 2>&1 | head -1
+          } 2>&1 | tee -a ci.log
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: true
+
+      - name: Configure (CMake, arm64, GLES backend, game)
+        run: bash android/build.sh game-configure 2>&1 | tee -a ci.log
+
+      - name: Build libopenbl_game.so
+        run: bash android/build.sh game-native 2>&1 | tee -a ci.log
+
+      - name: Pack the APK (Gradle)
+        run: bash android/build.sh game-apk 2>&1 | tee -a ci.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VTMBRemastered-arm64-debug
+          path: android/game/build/outputs/apk/debug/game-debug.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Put the APK where a phone can get it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=android-game
+          notes=/tmp/game-notes.md
+          cat > "$notes" <<'NOTES'
+          The Milestone 3 build of docs/ANDROID_GLES.md: VTMBRemastered on Android with the
+          OpenGL ES backend. Install it, choose the game folder on first launch, then the
+          log is in `Android/data/org.openbl.game/files/log.txt`.
+          NOTES
+          sed -i 's/^ *//' "$notes"
+          gh release create "$tag" --title "VTMBRemastered for Android (Milestone 3)" --notes-file "$notes" --prerelease 2>/dev/null \
+            || echo "the ${tag} release already exists; its asset is replaced below"
+          gh release upload "$tag" android/game/build/outputs/apk/debug/game-debug.apk --clobber
+          echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/game-debug.apk"
+
+      - name: Show what the failing command said
+        if: failure()
+        run: |
+          {
+            echo '--- the first failing command, in full'
+            sed -e 's/\x1b\[[0-9;?]*[ -/]*[@-~]//g' ci.log | awk '/FAILED:/{f=1} f{print; n++} n>60{exit}'
+          } | tee -a ci.log
+
+      - name: Publish the log as annotations
+        if: failure()
+        run: python3 android/report-failure.py ci.log
+
   desktop:
     name: Desktop build (the no-regression guard)
     runs-on: ubuntu-24.04

@@ -1,6 +1,6 @@
-// The Android shell for VTMBProbe and, later, VTMBRemastered (docs/ANDROID_GLES.md §9).
-// Only one module: the engine itself is built by CMake (android/build.sh) and its
-// shared library is handed to this project as a jniLib.
+// The Android shells for VTMBProbe (:app) and VTMBRemastered (:game)
+// (docs/ANDROID_GLES.md §9). The engine itself is built by CMake
+// (android/build.sh) and its shared library is handed to this project as a jniLib.
 //
 // The plugin and dependency repositories have to be named: the Android Gradle
 // Plugin is published on Google's maven, not on Gradle's plugin portal.
@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'VTMBProbe'
-include ':app'
+rootProject.name = 'VTMBAndroid'
+include ':app', ':game'

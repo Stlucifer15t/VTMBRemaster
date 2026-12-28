@@ -3,6 +3,12 @@
 //   VTMBRemastered                     the main menu
 //   VTMBRemastered --map sm_pier_1     fly through a map
 
+#include <SDL3/SDL.h>
+#if defined(__ANDROID__)
+#include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
+#endif
+
 #include "camera.hpp"
 #include "drive.hpp"
 #include "render_thread.hpp"
@@ -122,6 +128,7 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/render/ui_renderer.hpp"
+#include "openbl/rhi/opengl.hpp"
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
 #include "openbl/ui/confirm_dialog.hpp"
@@ -360,6 +367,9 @@ struct Options {
     float sequence_fps = 30.0f;
     bool validation = false;
     bool vsync = true;
+    // --backend gles|vulkan: which rendering backend to use. Empty: the
+    // platform's default (OpenGL ES on Android, Vulkan elsewhere).
+    std::string backend;
     // --vulkan-driver PATH: an imported Vulkan loader/driver library to use
     // instead of the system one (docs/ANDROID_GLES.md §1.2). Empty: system,
     // or the path in vulkan_driver.txt beside gamedir.txt in the user folder.
@@ -653,6 +663,11 @@ Options parse_args(const std::vector<std::string>& argv) {
             o.sequence_fps = std::stof(next());
         } else if (a == "--validation") {
             o.validation = true;
+        } else if (a == "--backend") {
+            o.backend = next();
+            if (o.backend != "gles" && o.backend != "vulkan") {
+                throw std::runtime_error("--backend expects gles or vulkan");
+            }
         } else if (a == "--vulkan-driver") {
             o.vulkan_driver = next();
         } else if (a == "--no-hud") {
@@ -14808,7 +14823,7 @@ std::vector<std::string> lasting_arguments(const std::vector<std::string>& given
                                                       "-condebug",
                                                       "--no-hud", "--dialogue-npc-lines"};
     static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov",
-                                                       "--take-changes", "--vulkan-driver"};
+                                                       "--take-changes", "--vulkan-driver", "--backend"};
     std::vector<std::string> out;
     for (std::size_t i = 0; i < given.size(); ++i) {
         if (kAlone.contains(given[i])) {
@@ -14852,8 +14867,18 @@ int run(const Options& given, Display& kept, Run& state) {
         console.set_cvar("developer", "1");
     }
     const bool window_kept = kept.window != nullptr; // From the run before, as its settings left it.
+    if (options.backend.empty()) {
+#if defined(__ANDROID__)
+        options.backend = "gles";
+#else
+        options.backend = "vulkan";
+#endif
+    }
+    const bool use_gles = options.backend == "gles";
     if (!kept.window) {
-        kept.window = std::make_unique<platform::Window>(platform::WindowDesc{"VTMBRemastered", options.width, options.height});
+        platform::WindowDesc wd{"VTMBRemastered", options.width, options.height};
+        wd.api = use_gles ? platform::GraphicsApi::OpenGLES : platform::GraphicsApi::Vulkan;
+        kept.window = std::make_unique<platform::Window>(wd);
     }
     platform::Window& window = *kept.window;
     if (!kept.audio) {
@@ -14862,6 +14887,9 @@ int run(const Options& given, Display& kept, Run& state) {
     window.set_relative_mouse(false);
     window.hold_text_input(false);
     window.set_text_input(false);
+    if (!kept.device && use_gles) {
+        kept.device = rhi::create_gles_device(window, {options.vsync});
+    }
     if (!kept.device) {
         if (options.vulkan_driver.empty()) {
             // An imported driver named in the user folder (vulkan_driver.txt,
@@ -19981,6 +20009,37 @@ int run(const Options& given, Display& kept, Run& state) {
 
 int main(int argc, char** argv) {
     std::vector<std::string> arguments(argv + 1, argv + argc);
+#if defined(__ANDROID__)
+    // Android has no argv: arguments come from args.txt, one per line, in the
+    // app's files folder, its external files folder, or Download/VTMBRemastered
+    // (docs/ANDROID_GLES.md §8).
+    {
+        std::vector<std::filesystem::path> candidates;
+        candidates.push_back(platform::user_data_dir() / "args.txt");
+        if (const char* ext = SDL_GetAndroidExternalStoragePath()) {
+            candidates.push_back(std::filesystem::path(ext) / "args.txt");
+        }
+        candidates.emplace_back("/storage/emulated/0/Download/VTMBRemastered/args.txt");
+        candidates.emplace_back("/storage/emulated/0/Download/args.txt");
+        for (const auto& file : candidates) {
+            std::ifstream in(file);
+            if (!in.is_open()) {
+                continue;
+            }
+            std::vector<std::string> from_file;
+            for (std::string line; std::getline(in, line);) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+                    line.pop_back();
+                }
+                if (!line.empty() && line[0] != '#') {
+                    from_file.push_back(line);
+                }
+            }
+            arguments.insert(arguments.begin(), from_file.begin(), from_file.end());
+            break;
+        }
+    }
+#endif
     bool logged = false; // No terminal: errors are shown in a box.
     try {
         const auto user = std::find(arguments.begin(), arguments.end(), "--user-dir");
