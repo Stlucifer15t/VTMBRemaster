@@ -14875,6 +14875,16 @@ int run(const Options& given, Display& kept, Run& state) {
 #endif
     }
     const bool use_gles = options.backend == "gles";
+#if !defined(OPENBL_HAVE_GLES_BACKEND)
+    if (use_gles) {
+        throw std::runtime_error("--backend gles: this build has no OpenGL ES backend (OPENBL_RHI_OPENGL is off)");
+    }
+#endif
+#if !defined(OPENBL_HAVE_VULKAN_BACKEND)
+    if (!use_gles) {
+        throw std::runtime_error("--backend vulkan: this build has no Vulkan backend (OPENBL_RHI_VULKAN is off)");
+    }
+#endif
     if (!kept.window) {
         platform::WindowDesc wd{"VTMBRemastered", options.width, options.height};
         wd.api = use_gles ? platform::GraphicsApi::OpenGLES : platform::GraphicsApi::Vulkan;
@@ -14890,10 +14900,9 @@ int run(const Options& given, Display& kept, Run& state) {
     if (!kept.device && use_gles) {
 #if defined(OPENBL_HAVE_GLES_BACKEND)
         kept.device = rhi::create_gles_device(window, {options.vsync});
-#else
-        throw std::runtime_error("--backend gles: this build has no OpenGL ES backend (OPENBL_RHI_OPENGL is off)");
 #endif
     }
+#if defined(OPENBL_HAVE_VULKAN_BACKEND)
     if (!kept.device) {
         if (options.vulkan_driver.empty()) {
             // An imported driver named in the user folder (vulkan_driver.txt,
@@ -14912,6 +14921,7 @@ int run(const Options& given, Display& kept, Run& state) {
         }
         kept.device = rhi::create_vulkan_device(window, {options.validation, options.vsync, options.vulkan_driver});
     }
+#endif
     const std::unique_ptr<rhi::Device>& device = kept.device;
     // What is kept by the files it came from is the last run's.
     g_vfe_cache.clear();

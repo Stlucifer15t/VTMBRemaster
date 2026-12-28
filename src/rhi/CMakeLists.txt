@@ -23,6 +23,7 @@ endif()
 
 if(OPENBL_RHI_VULKAN)
     target_sources(openbl_rhi PRIVATE vulkan/vulkan_device.cpp vulkan/vma_impl.cpp)
+    target_compile_definitions(openbl_rhi PUBLIC OPENBL_HAVE_VULKAN_BACKEND=1)
     target_link_libraries(openbl_rhi PRIVATE volk openbl_vma)
     # Vulkan functions come from volk; VMA must not link or fetch them itself.
     target_compile_definitions(openbl_rhi PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=0)
