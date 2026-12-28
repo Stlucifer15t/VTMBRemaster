@@ -182,6 +182,13 @@ void wait_precisely(double seconds) {
 }
 
 Window::Window(const WindowDesc& desc) {
+#ifdef __ANDROID__
+    // SDL's Android Java layer allows every orientation for a resizable
+    // window. This game window is resizable for desktop/window handling, but
+    // the phone game is landscape-only. Make SDL request both landscape
+    // directions before video initialization and window creation.
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());
     }

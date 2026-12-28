@@ -51,6 +51,8 @@ jobs:
       OPENBL_ANDROID_API: '26'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # What this runner image has, so a failure can be read as a missing tool
       # rather than as a mystery.
@@ -183,6 +185,8 @@ jobs:
       OPENBL_ANDROID_API: '26'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Toolchain
         run: |
@@ -283,6 +287,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # FFmpeg off and SDL's console-build escape on: the runner has neither
       # libavformat-dev nor the X11 development headers, and neither is what this

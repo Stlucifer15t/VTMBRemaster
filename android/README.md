@@ -30,7 +30,7 @@ Signing and versions: `android/common.gradle` signs both APKs with the universal
 release key when `OPENBL_KEYSTORE_FILE`, `OPENBL_KEYSTORE_PASSWORD`, `OPENBL_KEY_ALIAS` and
 `OPENBL_KEY_PASSWORD` are set (CI reads them from repository secrets; a local copy is picked
 up from `~/.config/openbl/`). The keystore and passwords are never committed. Every build
-gets a higher `versionCode` (seconds since 2020-01-01) and a new `versionName`
+gets a `versionCode` from the full Git revision count and a matching compact `versionName`
 (`0.1.<date>.<versionCode>`) from `android/build.gradle`.
 
 ## What is here

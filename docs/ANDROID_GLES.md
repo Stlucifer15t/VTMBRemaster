@@ -845,7 +845,11 @@ parameter; `cmake/EmbedShader.cmake` also merges an image's dummy combined sampl
 glslang/SPIRV-Cross: no `param` samplers remain and the largest shader has 16.
 
 **Landscape.** Both activities (`android/app` and `android/game`) declare
-`android:screenOrientation="sensorLandscape"`; the game no longer starts in portrait.
+`android:screenOrientation="sensorLandscape"`. SDL treats the window as resizable and
+overrides that manifest value with `FULL_USER` unless given an explicit orientation hint.
+`src/platform/window.cpp` therefore sets `SDL_HINT_ORIENTATIONS` to
+`LandscapeLeft LandscapeRight` before `SDL_Init` on Android, so SDL's later Java orientation
+request stays in landscape after the folder picker closes and the game window is created.
 
 **Universal signing key and automatic versions.** One OpenBL release key signs both APKs.
 The keystore is never in the repository: CI decodes it from the repository secrets
@@ -856,9 +860,11 @@ variables to Gradle (`android/common.gradle`); locally a copy lives outside the 
 per-machine debug key. APKs built before this change were signed with the CI runner's
 ephemeral debug key, so the first APK signed with the universal key must be installed after
 uninstalling the old app once; every APK after that installs over the previous one.
-`android/build.gradle` computes `versionCode` from the build's seconds since 2020-01-01
-(monotonic on every build, well under Android's 32-bit limit) and `versionName` as
-`0.1.<UTC date>.<versionCode>`. CI prints `apksigner verify --print-certs` and
+`android/build.gradle` uses the full Git revision count as `versionCode` and
+`0.1.<versionCode>` as `versionName`; both are compact and advance with committed
+changes. CI checks out full history so local and CI builds of the same commit agree.
+The first APK with this smaller code needs a clean reinstall because Android rejects
+version downgrades; later APKs install as updates. CI prints `apksigner verify --print-certs` and
 `aapt2 dump badging` for each APK.
 
 - **Shader translation.** `openbl_add_shader` (`cmake/Shaders.cmake`) compiles each HLSL entry
