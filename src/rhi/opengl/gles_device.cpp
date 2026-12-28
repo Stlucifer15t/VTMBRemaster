@@ -358,6 +358,7 @@ public:
     const PipelineDesc& desc() const { return desc_; }
     GLuint vao() const { return vao_; }
     GLuint program(bool alpha_to_coverage, bool float_target) const;
+    std::uint32_t es_version() const { return es_version_; }
     std::uint32_t push_size() const { return desc_.push_constant_size; }
 
 private:
@@ -367,6 +368,7 @@ private:
     GLuint vs_ = 0;
     mutable GLuint fs_[2][2] = {};
     mutable GLuint programs_[2][2] = {};
+    std::uint32_t es_version_ = 300;
 };
 
 class GlesBindGroup final : public BindGroup {
@@ -526,6 +528,7 @@ public:
     bool has_bgra() const { return has_bgra_; }
     bool has_color_buffer_float() const { return has_color_buffer_float_; }
     bool has_s3tc() const { return has_s3tc_; }
+    bool has_gles_31() const { return major_version_ > 3 || (major_version_ == 3 && minor_version_ >= 1); }
     std::uint32_t max_texture_units() const { return max_texture_units_; }
     std::uint32_t max_samples() const { return max_samples_; }
     float max_anisotropy() const { return max_anisotropy_; }
@@ -580,6 +583,8 @@ private:
     std::uint32_t max_texture_units_ = 0;
     std::uint32_t max_samples_ = 1;
     std::uint32_t max_texture_size_ = 0;
+    std::int32_t major_version_ = 3;
+    std::int32_t minor_version_ = 0;
     std::uint32_t max_uniform_block_size_ = 0;
     float max_anisotropy_ = 1.0f;
     std::size_t uniform_align_ = 256;
@@ -735,6 +740,10 @@ GlesPipeline::GlesPipeline(GlesDevice& device, const PipelineDesc& desc) : devic
     if (desc.vertex.glsl_es.empty() || desc.vertex.glsl_es[0] == '\0' ||
         desc.pixel.glsl_es.empty() || desc.pixel.glsl_es[0] == '\0') {
         fail("pipeline shader has no GLSL ES (was the build made without the GLES backend?)");
+    }
+    es_version_ = std::max(desc.vertex.glsl_es_version, desc.pixel.glsl_es_version);
+    if (es_version_ > 300 && !device_.has_gles_31()) {
+        fail("pipeline needs ESSL 3.10 (GLES 3.1), which this device does not have");
     }
     GLint prev_vao = 0;
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
@@ -926,6 +935,8 @@ void GlesDevice::query_capabilities() {
     GLint major = 0, minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
+    major_version_ = major;
+    minor_version_ = minor;
     info_.backend = "OpenGL ES " + std::to_string(major) + "." + std::to_string(minor);
 }
 

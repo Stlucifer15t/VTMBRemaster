@@ -51,6 +51,7 @@ function(openbl_add_shader target source stage entry symbol)
     set(spv ${out_dir}/${symbol}.spv)
     set(spv_header ${out_dir}/${symbol}.spv.h)
     set(essl ${out_dir}/${symbol}.essl)
+    set(essl_version ${out_dir}/${symbol}.essl_version)
     set(reflect ${out_dir}/${symbol}.reflect.json)
     set(output ${out_dir}/${symbol}.h)
     get_filename_component(source_abs ${source} ABSOLUTE)
@@ -67,9 +68,12 @@ function(openbl_add_shader target source stage entry symbol)
     set(essl_commands)
     if(OPENBL_RHI_OPENGL)
         set(essl_commands
-            COMMAND ${spirv_cross_tool} ${spv} --es --version 300 --fixup-clipspace
-                    --glsl-emit-push-constant-as-ubo --combined-samplers-inherit-bindings
-                    --output ${essl}
+            COMMAND ${CMAKE_COMMAND}
+                    -DSPIRV_CROSS=${spirv_cross_tool}
+                    -DSPV=${spv}
+                    -DESSL=${essl}
+                    -DVERSION_FILE=${essl_version}
+                    -P ${PROJECT_SOURCE_DIR}/cmake/TranslateShader.cmake
             COMMAND ${spirv_cross_tool} ${spv} --reflect --output ${reflect})
     endif()
 
@@ -93,9 +97,11 @@ function(openbl_add_shader target source stage entry symbol)
                 -DSOURCE=${source}
                 -DSTAGE=${stage}
                 -DENTRY=${entry}
+                -DES_VERSION_FILE=${essl_version}
                 -P ${PROJECT_SOURCE_DIR}/cmake/EmbedShader.cmake
         DEPENDS ${source_abs} ${PROJECT_SOURCE_DIR}/shaders/color.hlsli ${PROJECT_SOURCE_DIR}/shaders/shader_data.hlsli
-                ${PROJECT_SOURCE_DIR}/cmake/EmbedShader.cmake ${ARGN} ${tool_deps}
+                ${PROJECT_SOURCE_DIR}/cmake/EmbedShader.cmake ${PROJECT_SOURCE_DIR}/cmake/TranslateShader.cmake
+                ${ARGN} ${tool_deps}
         COMMENT "Compiling shader ${source} (${stage}, ${entry})"
         VERBATIM)
     target_sources(${target} PRIVATE ${output})

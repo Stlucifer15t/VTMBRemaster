@@ -157,7 +157,7 @@ case "$phase" in
     if [[ -n "$ndk_version" ]]; then
       args+=("-POPENBL_NDK_VERSION=$ndk_version")
     fi
-    ( cd "$root/android" && "$gradle" --no-daemon --stacktrace "${args[@]}" assembleDebug )
+    ( cd "$root/android" && "$gradle" --no-daemon --stacktrace "${args[@]}" :app:assembleDebug )
     apk="$root/android/app/build/outputs/apk/debug/app-debug.apk"
     ls -l "$apk"
     echo "== APK: $apk"

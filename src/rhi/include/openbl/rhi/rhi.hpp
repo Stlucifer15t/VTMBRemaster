@@ -122,10 +122,12 @@ struct ShaderImageBinding {
 // Compiled shader code for each backend; a backend uses the field it needs.
 struct ShaderCode {
     std::span<const std::uint32_t> spirv;
-    // GLES: the GLSL ES source (empty when the GLES backend was not built) and
-    // the images it samples, mapped to texture units.
+    // GLES: the GLSL ES source (empty when the GLES backend was not built), the
+    // images it samples mapped to texture units, and the ESSL version it needs
+    // (300, or 310 for a construct ES 3.0 lacks such as textureGather).
     std::span<const char> glsl_es;
     std::span<const ShaderImageBinding> glsl_es_images;
+    std::uint32_t glsl_es_version = 300;
 };
 
 struct VertexAttribute {
