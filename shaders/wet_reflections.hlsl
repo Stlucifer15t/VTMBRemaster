@@ -41,7 +41,9 @@ static const uint kCoverStart = kHeader;
 
 struct PushConstants {
     uint mode; // Unused: the entry points differ.
-    float pad[3];
+    // Three scalars, not float pad[3]: std140's 16-byte array stride does not
+    // match HLSL's packed array, and SPIRV-Cross refuses that block for ESSL.
+    float pad0, pad1, pad2;
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
