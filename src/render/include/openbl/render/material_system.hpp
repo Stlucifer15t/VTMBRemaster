@@ -182,7 +182,10 @@ public:
     // Reads the named materials (as material() takes them) and the textures
     // they name ahead of their use, on core::JobPool's threads together, so
     // that material() and texture() find them read: a map's load
-    // (map_material_names). What is still unused at end_prefetch is dropped.
+    // (map_material_names). Devices without BC texture support defer texture
+    // reads and decoding to texture(), one at a time, to avoid retaining the
+    // whole map's expanded textures in memory. What is still unused at
+    // end_prefetch is dropped.
     // The materials and textures made are the same as without it.
     void prefetch(const std::vector<std::string>& names);
     void end_prefetch();

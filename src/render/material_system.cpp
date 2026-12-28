@@ -288,6 +288,17 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
             prefetched_materials_.emplace(round_keys[i], std::move(*read[i]));
         }
     }
+    // On devices without BC support, prepare_vtf expands every DXT texture to
+    // RGBA8. Prefetching all of a map's textures together would retain both
+    // their assembled VTFs and those much larger decoded copies while the
+    // renderers upload them. Keep material prefetching, but let texture() read,
+    // decode and upload each texture only when the renderer needs it.
+    if (!device_.supports_format(rhi::Format::BC1_UNorm) ||
+        !device_.supports_format(rhi::Format::BC2_UNorm) ||
+        !device_.supports_format(rhi::Format::BC3_UNorm)) {
+        std::fprintf(stderr, "textures: deferring bulk prefetch (device lacks BC texture support)\n");
+        return;
+    }
     // Read, and decoded for the device (upload_vtf's first step).
     std::vector<std::optional<std::optional<formats::VtfTexture>>> vtfs(paths.size());
     std::vector<std::optional<PreparedTexture>> prepared(paths.size());
