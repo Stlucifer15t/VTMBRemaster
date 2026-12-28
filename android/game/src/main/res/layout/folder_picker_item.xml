@@ -1,0 +1,29 @@
+<!-- One row of the folder picker: an icon and the folder's name. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="?android:attr/selectableItemBackground"
+    android:paddingStart="20dp"
+    android:paddingEnd="20dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp">
+
+    <ImageView
+        android:id="@+id/folder_icon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:src="@drawable/picker_folder_icon"
+        android:contentDescription="@null" />
+
+    <TextView
+        android:id="@+id/folder_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="14dp"
+        android:textColor="@color/picker_item"
+        android:textSize="16sp"
+        android:maxLines="1"
+        android:ellipsize="end" />
+</LinearLayout>

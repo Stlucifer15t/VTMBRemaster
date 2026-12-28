@@ -3,13 +3,18 @@ package org.openbl.game;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
@@ -45,6 +50,15 @@ public class VTMBGameActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         return new String[] { "openbl_vtmb" };
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        // The manifest already says sensorLandscape; this pins it before any
+        // window exists, so SDL's own orientation logic (SDLActivity reads the
+        // manifest and re-applies it) starts from the same answer.
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        super.onCreate(savedInstanceState);
     }
 
     @Override
@@ -88,10 +102,10 @@ public class VTMBGameActivity extends SDLActivity {
         }
         if (!hasAllFilesAccess()) {
             pickerShowing = true;
-            // An explicit light dialog theme: the app's NoTitleBar.Fullscreen
-            // theme left the dialog white on white until a row was tapped.
+            // The dark device-default dialog: the app's fullscreen theme left
+            // the light variant white on white until a row was tapped.
             AlertDialog.Builder builder =
-                    new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+                    new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
             builder.setTitle("All-files access needed");
             builder.setMessage("To read the game folder on shared storage, allow all-files access for VTMBRemastered in the next screen, then come back.");
             builder.setCancelable(false);
@@ -232,10 +246,31 @@ public class VTMBGameActivity extends SDLActivity {
         if (parent != null) {
             names.add(0, "..");
         }
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, names);
+        // The picker's own rows: an icon and the name, on the dark dialog,
+        // instead of the plain white text of the system list item.
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, R.layout.folder_picker_item, R.id.folder_name, names) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parentView) {
+                View row = convertView;
+                if (row == null) {
+                    row = getLayoutInflater().inflate(R.layout.folder_picker_item, parentView, false);
+                }
+                final String name = names.get(position);
+                final boolean up = name.equals("..");
+                final TextView text = (TextView) row.findViewById(R.id.folder_name);
+                text.setText(up ? getString(R.string.picker_up_label) : name);
+                ((ImageView) row.findViewById(R.id.folder_icon)).setImageResource(
+                        up ? R.drawable.picker_up_icon : R.drawable.picker_folder_icon);
+                return row;
+            }
+        };
         AlertDialog.Builder builder =
-                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
-        builder.setTitle(dir.getAbsolutePath());
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        // The header carries the instruction and the path being browsed; the
+        // dialog's own title would be one cramped, truncating line.
+        final View header = getLayoutInflater().inflate(R.layout.folder_picker_title, null);
+        ((TextView) header.findViewById(R.id.folder_path)).setText(dir.getAbsolutePath());
+        builder.setCustomTitle(header);
         builder.setCancelable(false);
         builder.setAdapter(adapter, new DialogInterface.OnClickListener() {
             @Override

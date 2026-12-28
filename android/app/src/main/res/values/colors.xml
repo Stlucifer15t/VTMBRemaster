@@ -1,0 +1,11 @@
+<resources>
+    <!-- The folder picker's colours: a dark, Bloodlines-flavoured palette
+         (docs/ANDROID_GLES.md §15). Duplicated in :app's res for the probe. -->
+    <color name="picker_header">#221519</color>
+    <color name="picker_accent">#8a1a12</color>
+    <color name="picker_title">#e8e0d8</color>
+    <color name="picker_path">#9a8f8a</color>
+    <color name="picker_item">#d8cfc6</color>
+    <color name="picker_folder">#c9a15a</color>
+    <color name="picker_up">#8a8f98</color>
+</resources>

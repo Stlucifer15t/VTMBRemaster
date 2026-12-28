@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">VTMBProbe</string>
+    <string name="picker_title">CHOOSE THE GAME FOLDER</string>
+    <string name="picker_up_label">.. (up one level)</string>
 </resources>
