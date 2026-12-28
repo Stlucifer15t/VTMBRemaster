@@ -31,7 +31,11 @@ std::string trim(std::string_view s) {
 
 // As the C library's asctime, without the newline: "Mon Oct 12 16:06:19 2026".
 std::string stamp_of(std::filesystem::file_time_type t) {
-    const auto system = std::chrono::clock_cast<std::chrono::system_clock>(t);
+    // std::chrono::clock_cast is C++20 but missing from the NDK's libc++:
+    // shift by the two clocks' current difference instead.
+    const auto system = std::chrono::system_clock::now() +
+                        std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                            t - std::filesystem::file_time_type::clock::now());
     const std::time_t tt = std::chrono::system_clock::to_time_t(system);
     std::tm local{};
 #ifdef _WIN32
