@@ -29,7 +29,7 @@ What works today:
 | `openbl-cli` inspection tool | Working |
 | The game, `VTMBRemastered`: window, input, Vulkan backend | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
 | Vulkan 1.1 devices and imported drivers | Accepted: `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2`, optional BC textures, `--vulkan-driver PATH` |
-| Android port (GLES 3.0 floor) | Milestones 1, 2 and 2.5 done; Milestone 3 (GLES backend + game APK) built, first phone run pending — [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md) |
+| Android port (GLES 3.0 floor) | Milestones 1, 2 and 2.5 done; Milestone 3 (GLES backend + game APK) built and CI-green, first phone run pending — [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md) |
 
 ### Android port
 
@@ -40,7 +40,7 @@ The Android build is a sideloaded APK that runs on the phone itself; the build m
 | **1** — the APK opens, clears the screen, writes a log file | Done; log from the TECNO CK6 (Mali-G52 MC2, Android 14) in the docs |
 | **2** — finds the game folder and lists what it mounts | Done; in-app folder picker, `gamedir.txt`, `args.txt`; mount log verified on the phone |
 | **2.5** — per-draw tables in an `RGBA32UI` texture (GLES has no SSBOs) | Done; the same shaders run on Vulkan and GLES, desktop guard green |
-| **3** — one textured map with lightmaps on GLES | Backend and game APK built; awaiting the first phone run |
+| **3** — one textured map with lightmaps on GLES | Backend and game APK built (CI green); awaiting the first phone run |
 | **4** — props, NPCs and sky | Planned |
 | **5** — touch: looking around and walking | Planned |
 

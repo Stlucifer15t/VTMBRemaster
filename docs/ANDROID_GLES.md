@@ -818,7 +818,10 @@ but not yet run against the parity PNGs). The GLES backend itself is Milestone 3
 
 ## 15. Milestone 3 as built: shader translation, the GLES backend, the game APK
 
-**Not yet verified on the phone** (the first CI build of the game APK has not run yet).
+**VERIFIED in CI** (run 52260782993, 2026-12-28): the `game-apk` job built
+`libopenbl_vtmb.so` and packed `game-debug.apk` (14.2 MB), published on the rolling
+`android-game` release; the probe APK and the desktop guard are green on the same commit.
+**Not yet verified on the phone.**
 
 - **Shader translation.** `openbl_add_shader` (`cmake/Shaders.cmake`) compiles each HLSL entry
   point to SPIR-V with glslang as before, then (with `OPENBL_RHI_OPENGL`) runs SPIRV-Cross
@@ -851,7 +854,9 @@ but not yet run against the parity PNGs). The GLES backend itself is Milestone 3
 - **App integration.** `main.cpp` reads `args.txt` (one argument per line) on Android,
   defaults to `--backend gles` there (`--backend vulkan` overrides), includes SDL's
   `SDL_main.h` on Android, and the app builds as `libopenbl_vtmb.so`; `src/app/CMakeLists.txt`
-  skips the mod editor on Android. `platform::log_without_terminal` tees stdout/stderr to
+  skips the mod editor on Android. The shadow pass needs `textureGather` (ESSL 310, so a
+  GLES 3.1 device); `cmake/TranslateShader.cmake` tries ESSL 300 first and falls back to
+  310 for it, and `ShaderCode::glsl_es_version` records which a pipeline needs. `platform::log_without_terminal` tees stdout/stderr to
   `log.txt` (external app files folder, then internal) and logcat. The Android module
   `android/game` (`org.openbl.game`) shows the same folder picker as the probe when no
   `gamedir.txt` exists, then starts the native game; `android/build.sh` gained
