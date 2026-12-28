@@ -850,7 +850,7 @@ but not yet run against the parity PNGs). The GLES backend itself is Milestone 3
   projection, and the front face is inverted accordingly.
 - **App integration.** `main.cpp` reads `args.txt` (one argument per line) on Android,
   defaults to `--backend gles` there (`--backend vulkan` overrides), includes SDL's
-  `SDL_main.h` on Android, and the app builds as `libopenbl_game.so`; `src/app/CMakeLists.txt`
+  `SDL_main.h` on Android, and the app builds as `libopenbl_vtmb.so`; `src/app/CMakeLists.txt`
   skips the mod editor on Android. `platform::log_without_terminal` tees stdout/stderr to
   `log.txt` (external app files folder, then internal) and logcat. The Android module
   `android/game` (`org.openbl.game`) shows the same folder picker as the probe when no

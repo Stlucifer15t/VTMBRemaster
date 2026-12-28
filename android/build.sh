@@ -78,12 +78,12 @@ case "$phase" in
       -DOPENBL_WITH_FFMPEG=OFF
     ;;
   game-native)
-    ninja -C "$game_build" openbl_game
+    ninja -C "$game_build" openbl_vtmb
     ;;
   game-apk)
-    so="$(find "$game_build" -name "libopenbl_game.so" -print -quit)"
+    so="$(find "$game_build" -name "libopenbl_vtmb.so" -print -quit)"
     if [[ -z "$so" ]]; then
-      echo "android/build.sh: no libopenbl_game.so under $game_build (run the game-native phase)" >&2
+      echo "android/build.sh: no libopenbl_vtmb.so under $game_build (run the game-native phase)" >&2
       exit 1
     fi
     echo "== library: $so"

@@ -44,7 +44,7 @@ public class VTMBGameActivity extends SDLActivity {
 
     @Override
     protected String[] getLibraries() {
-        return new String[] { "openbl_game" };
+        return new String[] { "openbl_vtmb" };
     }
 
     @Override

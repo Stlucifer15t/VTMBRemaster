@@ -186,7 +186,7 @@ jobs:
       - name: Configure (CMake, arm64, GLES backend, game)
         run: bash android/build.sh game-configure 2>&1 | tee -a ci.log
 
-      - name: Build libopenbl_game.so
+      - name: Build libopenbl_vtmb.so
         run: bash android/build.sh game-native 2>&1 | tee -a ci.log
 
       - name: Pack the APK (Gradle)

@@ -2,8 +2,8 @@
 if(ANDROID)
     # On Android SDL's Java side loads the program as a shared library
     # (android/game's activity: org.libsdl.app.SDLActivity.getLibraries()).
-    add_library(openbl_game SHARED main.cpp camera.cpp drive.cpp render_thread.cpp)
-    set(OPENBL_GAME_TARGET openbl_game)
+    add_library(openbl_vtmb SHARED main.cpp camera.cpp drive.cpp render_thread.cpp)
+    set(OPENBL_GAME_TARGET openbl_vtmb)
 else()
     add_executable(VTMBRemastered main.cpp camera.cpp drive.cpp render_thread.cpp)
     set(OPENBL_GAME_TARGET VTMBRemastered)
