@@ -1502,22 +1502,12 @@ void GlesDevice::log_first_frame_readback(const char* label, GLuint fbo, std::ui
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     if (fbo == 0) {
-        // The window surface may not be readable in full (or at all) on a
-        // phone driver; sample a few single pixels inside it instead.
-        const std::pair<std::uint32_t, std::uint32_t> points[] = {
-            {w / 8, h / 8}, {w / 4, h / 4}, {w / 2, h / 2}, {3 * w / 4, 3 * h / 4}};
-        std::cout << "gles: first frame default readback " << w << "x" << h << ":";
-        for (const auto& [x, y] : points) {
-            std::uint8_t p[4] = {};
-            glReadPixels(static_cast<GLint>(x), static_cast<GLint>(y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
-            std::cout << " (" << x << "," << y << ")=(" << static_cast<int>(p[0]) << ","
-                      << static_cast<int>(p[1]) << "," << static_cast<int>(p[2]) << ","
-                      << static_cast<int>(p[3]) << ")";
-        }
-        const bool ok = check_gl("first frame default readback");
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
-        std::cout << (ok ? "" : " FAILED") << "\n";
+        // Do not glReadPixels the window surface: on the phone's Mali driver a
+        // default-framebuffer readback returned all zeros and can disturb the
+        // driver's window surface. The offscreen target is the useful check.
+        std::cout << "gles: first frame default readback skipped (window surface)\n";
         std::cout.flush();
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
         return;
     }
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(w) * h * 4);
@@ -1598,7 +1588,6 @@ void GlesDevice::end_frame() {
     }
     if (frames_ == 0) {
         log_first_frame_readback("final", final_fbo, width_, height_);
-        log_first_frame_readback("default", 0, width_, height_);
     }
     list_.in_frame_ = false;
     const auto before = std::chrono::steady_clock::now();
