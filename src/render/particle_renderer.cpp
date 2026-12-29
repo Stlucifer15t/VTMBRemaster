@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -656,11 +657,20 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
     cmd.push_constants(&pc, sizeof(pc));
 
     // Consecutive particles with the same sprite share a draw.
+    static int logged_groups = 0;
     std::size_t start = 0;
     while (start < quads.size()) {
         if (!mine(quads[start])) {
             ++start;
             continue;
+        }
+        const bool log_group = logged_groups < 80;
+        if (log_group) {
+            ++logged_groups;
+            std::cout << "particle: emitter " << index << " group start=" << start << " quads=" << quads.size()
+                      << " sprite=" << (quads[start].sprite ? quads[start].sprite->c_str() : "(null)")
+                      << " behind=" << (behind ? 1 : 0) << "\n";
+            std::cout.flush();
         }
         const rhi::Texture* tex = sprite(*quads[start].sprite);
         if (!tex && !behind) {
@@ -722,8 +732,17 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
             }
             cmd.set_bind_group(*group);
         }
+        if (log_group) {
+            std::cout << "particle: emitter " << index << " draw " << (end - start) << " quads, data "
+                      << (data_.size() * sizeof(float)) << " bytes\n";
+            std::cout.flush();
+        }
         cmd.set_shader_data(data_.data(), data_.size() * sizeof(float));
         cmd.draw_indexed(static_cast<std::uint32_t>((end - start) * 6), 0);
+        if (log_group) {
+            std::cout << "particle: emitter " << index << " draw submitted\n";
+            std::cout.flush();
+        }
         start = end;
     }
 }

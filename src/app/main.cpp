@@ -7,6 +7,12 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_system.h>
+
+#include <csignal>
+#include <fcntl.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
 #endif
 
 #include "camera.hpp"
@@ -180,6 +186,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <cstdlib>
@@ -208,6 +215,113 @@ namespace {
 // the centred notices raised in them are not shown (sim::World::hush_notices;
 // docs/UI.md#messages). OpenBL's.
 constexpr double kSessionStartHush = 2.0;
+
+#if defined(__ANDROID__)
+volatile sig_atomic_t g_crash_phase = 0;
+const char* g_crash_phase_name = "start";
+int g_crash_log_fd = -1;
+std::uintptr_t g_module_base = 0;
+
+char* crash_append(char* p, char* end, const char* s) {
+    while (*s && p < end) {
+        *p++ = *s++;
+    }
+    return p;
+}
+
+char* crash_append_u64(char* p, char* end, std::uint64_t v) {
+    char digits[24];
+    int n = 0;
+    do {
+        digits[n++] = static_cast<char>('0' + v % 10);
+        v /= 10;
+    } while (v && n < static_cast<int>(sizeof(digits)));
+    while (n > 0 && p < end) {
+        *p++ = digits[--n];
+    }
+    return p;
+}
+
+char* crash_append_hex(char* p, char* end, std::uint64_t v) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    char digits[20];
+    int n = 0;
+    do {
+        digits[n++] = kHex[v & 0xF];
+        v >>= 4;
+    } while (v && n < static_cast<int>(sizeof(digits)));
+    while (n > 0 && p < end) {
+        *p++ = digits[--n];
+    }
+    return p;
+}
+
+void crash_signal_handler(int sig, siginfo_t* info, void* context) {
+    char buffer[512];
+    char* p = buffer;
+    char* const end = buffer + sizeof(buffer) - 2;
+    p = crash_append(p, end, "\nCRASH signal=");
+    p = crash_append_u64(p, end, static_cast<std::uint64_t>(sig));
+    p = crash_append(p, end, " tid=");
+    p = crash_append_u64(p, end, static_cast<std::uint64_t>(syscall(SYS_gettid)));
+    p = crash_append(p, end, " phase=");
+    p = crash_append(p, end, g_crash_phase_name ? g_crash_phase_name : "?");
+    p = crash_append(p, end, " addr=");
+    p = crash_append_hex(p, end, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(info ? info->si_addr : nullptr)));
+#if defined(__aarch64__)
+    if (context) {
+        const auto* uc = static_cast<const ucontext_t*>(context);
+        const auto pc = static_cast<std::uint64_t>(uc->uc_mcontext.pc);
+        const auto lr = static_cast<std::uint64_t>(uc->uc_mcontext.regs[30]);
+        p = crash_append(p, end, " pc=0x");
+        p = crash_append_hex(p, end, pc);
+        p = crash_append(p, end, " pc_off=0x");
+        p = crash_append_hex(p, end, pc - g_module_base);
+        p = crash_append(p, end, " lr=0x");
+        p = crash_append_hex(p, end, lr);
+        p = crash_append(p, end, " lr_off=0x");
+        p = crash_append_hex(p, end, lr - g_module_base);
+    }
+#endif
+    p = crash_append(p, end, "\n");
+    const std::size_t len = static_cast<std::size_t>(p - buffer);
+    if (g_crash_log_fd >= 0) {
+        (void)!write(g_crash_log_fd, buffer, len);
+    }
+    (void)!write(2, buffer, len);
+}
+
+void install_crash_handler() {
+    g_crash_log_fd = open("/storage/emulated/0/Download/VTMBRemastered/log.txt", O_WRONLY | O_CREAT | O_APPEND, 0666);
+    {
+        std::ifstream maps("/proc/self/maps");
+        for (std::string line; std::getline(maps, line);) {
+            if (line.find("libopenbl_vtmb.so") != std::string::npos) {
+                g_module_base = static_cast<std::uintptr_t>(std::strtoull(line.c_str(), nullptr, 16));
+                break;
+            }
+        }
+    }
+    std::cout << "crash logger: tid=" << syscall(SYS_gettid) << " module_base=0x" << std::hex << g_module_base
+              << std::dec << " log_fd=" << g_crash_log_fd << "\n";
+    std::cout.flush();
+    struct sigaction action {};
+    action.sa_sigaction = crash_signal_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    for (const int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) {
+        sigaction(sig, &action, nullptr);
+    }
+}
+#endif
+
+void crash_phase(const char* phase) {
+#if defined(__ANDROID__)
+    g_crash_phase_name = phase;
+#else
+    (void)phase;
+#endif
+}
 
 constexpr const char* kUsage =
     "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
@@ -14593,22 +14707,46 @@ public:
     }
 
     void draw(rhi::CommandList& cmd, float aspect, float time) {
+        static int draw_logs = 0;
+        const bool log = draw_logs++ < 6;
+        crash_phase("menu scene draw");
+        if (log) {
+            std::cout << "menu: draw time=" << time << "\n";
+            std::cout.flush();
+        }
         camera_.yaw = rotation_ * time;
         const glm::mat4 projection = camera_.projection(aspect), view = camera_.view();
         if (sky_) {
+            crash_phase("menu sky");
             sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
         }
         const glm::vec3 eye = camera_.position;
+        crash_phase("menu particles update");
+        if (log) {
+            std::cout << "menu: particles update\n";
+            std::cout.flush();
+        }
         particles_->update(time, {eye.x, eye.y, eye.z});
         translucent_.clear();
+        crash_phase("menu particles collect");
         particles_->collect_translucent({eye.x, eye.y, eye.z}, 0, translucent_);
         render::sort_back_to_front(translucent_);
+        if (log) {
+            std::cout << "menu: translucent items=" << translucent_.size() << "\n";
+            std::cout.flush();
+        }
         const auto m = to_array(projection * view);
         const auto v = to_array(view);
         particles_->begin_translucent(m, {v[0], v[4], v[8]}, {v[1], v[5], v[9]}, {eye.x, eye.y, eye.z});
         for (const render::TranslucentItem& item : translucent_) {
+            crash_phase("menu particles draw");
             particles_->draw_translucent_item(cmd, item.index);
         }
+        if (log) {
+            std::cout << "menu: draw done\n";
+            std::cout.flush();
+        }
+        crash_phase("menu draw done");
     }
 
 private:
@@ -17755,13 +17893,19 @@ int run(const Options& given, Display& kept, Run& state) {
             // The menu's music, while it is up (again when it ends).
             if (menu_open && menu_scene && !session && !mixer.playing(music)) {
                 std::string path = menu_scene->music();
+                crash_phase("music decode");
                 if (const auto data = gfs->read("sound/" + path)) {
                     try {
                         music = mixer.play(path.ends_with(".mp3") ? formats::decode_mp3(*data) : formats::decode_wav(*data));
+                        std::cout << "music: playing " << path << " sound=" << music << "\n";
+                        std::cout.flush();
                     } catch (const std::exception& e) {
                         std::cout << path << ": " << e.what() << "\n";
                     }
+                } else {
+                    std::cout << "music: missing sound/" << path << "\n";
                 }
+                crash_phase("menu update");
             } else if ((!menu_open || session) && music) {
                 mixer.stop(music);
                 music = 0;
@@ -19311,6 +19455,7 @@ int run(const Options& given, Display& kept, Run& state) {
             bool record_later = false; // The map's draws, on the render thread.
             bool ui_later = false;     // The HUD's.
             if (menu_open && menu_scene) {
+                crash_phase("menu point");
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
@@ -19319,7 +19464,9 @@ int run(const Options& given, Display& kept, Run& state) {
                                   static_cast<float>(device->frame_height()), std::min(dt, 0.1f));
                 const float menu_time = in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
                                                     : options.time.value_or(menu_clock);
+                crash_phase("menu scene draw call");
                 menu_scene->draw(*cmd, aspect, menu_time);
+                crash_phase("menu ui");
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
                 main_menu->draw(!load_open && !options_open && !mods_open && !(confirm_dialog && confirm_dialog->is_open()));
                 if (options_open) {
@@ -19340,7 +19487,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (console_dialog && console_dialog->is_open()) {
                     console_dialog->draw(wall_clock); // Over the menu (docs/UI.md#console).
                 }
+                crash_phase("menu ui draw");
                 ui_renderer->draw(*cmd);
+                crash_phase("menu frame recorded");
             } else if (creating && sheet) {
                 // Black, then the sheet once there is a character, then the
                 // wizard's pop-up over it. The character stands on the sheet
@@ -19918,15 +20067,19 @@ int run(const Options& given, Display& kept, Run& state) {
                 Scene* const recorded = record_later ? scene.get() : nullptr;
                 render::UiRenderer* const ui = ui_later ? ui_renderer.get() : nullptr;
                 rhi::Device* const d = device.get();
+                crash_phase("frame submit");
                 render_thread.run([recorded, ui, d, cmd] {
                     if (recorded) {
+                        crash_phase("scene record");
                         const Profile::Scope profile("record");
                         recorded->record(*cmd);
                     }
                     if (ui) {
+                        crash_phase("scene ui draw");
                         const Profile::Scope profile("ui draw");
                         ui->draw(*cmd);
                     }
+                    crash_phase("end_frame");
                     const Profile::Scope profile("end_frame");
                     d->end_frame();
                 });
@@ -20060,6 +20213,10 @@ int main(int argc, char** argv) {
         logged = platform::log_without_terminal(
             (user != arguments.end() && user + 1 != arguments.end() ? std::filesystem::path(user[1]) : platform::user_data_dir()) /
             "log.txt");
+#if defined(__ANDROID__)
+        install_crash_handler();
+#endif
+        crash_phase("args and loop");
         const std::vector<std::string> lasting = lasting_arguments(arguments);
         Display display;
         std::optional<std::vector<std::string>> before; // The arguments of the run the mods were chosen in.

@@ -1434,6 +1434,10 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
         std::cout << "gles: first frame begun " << width_ << "x" << height_ << "\n";
         std::cout.flush();
     }
+    if (frames_ < 5) {
+        std::cout << "gles: frame " << (frames_ + 1) << " begun " << width_ << "x" << height_ << "\n";
+        std::cout.flush();
+    }
     list_.reset_frame();
     list_.set_window_target(draw_fbo, width_, height_, window_samples_);
     list_.bind_shader_data_texture();
@@ -1477,6 +1481,7 @@ void GlesDevice::present(GLuint texture, std::uint32_t w, std::uint32_t h) {
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
     glDisable(GL_STENCIL_TEST);
+    glDisable(GL_RASTERIZER_DISCARD);
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     // The offscreen frame has Vulkan's orientation (row 0 = the scene's top);
@@ -1496,6 +1501,25 @@ void GlesDevice::log_first_frame_readback(const char* label, GLuint fbo, std::ui
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read_fbo);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    if (fbo == 0) {
+        // The window surface may not be readable in full (or at all) on a
+        // phone driver; sample a few single pixels inside it instead.
+        const std::pair<std::uint32_t, std::uint32_t> points[] = {
+            {w / 8, h / 8}, {w / 4, h / 4}, {w / 2, h / 2}, {3 * w / 4, 3 * h / 4}};
+        std::cout << "gles: first frame default readback " << w << "x" << h << ":";
+        for (const auto& [x, y] : points) {
+            std::uint8_t p[4] = {};
+            glReadPixels(static_cast<GLint>(x), static_cast<GLint>(y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+            std::cout << " (" << x << "," << y << ")=(" << static_cast<int>(p[0]) << ","
+                      << static_cast<int>(p[1]) << "," << static_cast<int>(p[2]) << ","
+                      << static_cast<int>(p[3]) << ")";
+        }
+        const bool ok = check_gl("first frame default readback");
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
+        std::cout << (ok ? "" : " FAILED") << "\n";
+        std::cout.flush();
+        return;
+    }
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(w) * h * 4);
     glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
     const bool ok = check_gl("first frame readback");
@@ -1563,7 +1587,15 @@ void GlesDevice::end_frame() {
         capture_requested_ = false;
         read_capture(final_fbo, width_, height_);
     }
+    if (frames_ < 5) {
+        std::cout << "gles: frame " << (frames_ + 1) << " drawn; presenting\n";
+        std::cout.flush();
+    }
     present(final_fbo, width_, height_);
+    if (frames_ < 5) {
+        std::cout << "gles: frame " << (frames_ + 1) << " presented; swapping\n";
+        std::cout.flush();
+    }
     if (frames_ == 0) {
         log_first_frame_readback("final", final_fbo, width_, height_);
         log_first_frame_readback("default", 0, width_, height_);
@@ -1583,6 +1615,9 @@ void GlesDevice::end_frame() {
     if (frames_ == 1) {
         std::cout << "gles: first frame ended; swap=" << (swapped ? "ok" : "failed") << " size=" << width_ << "x"
                   << height_ << "\n";
+        std::cout.flush();
+    } else if (frames_ < 5) {
+        std::cout << "gles: frame " << frames_ << " ended; swap=" << (swapped ? "ok" : "failed") << "\n";
         std::cout.flush();
     }
     frame_ms_ = std::chrono::duration<double, std::milli>(after - before).count();
