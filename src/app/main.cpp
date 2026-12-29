@@ -17086,8 +17086,18 @@ int run(const Options& given, Display& kept, Run& state) {
         // input; capture runs go as fast as they can.
         FrameLimiter frame_limiter;
         auto next_frame = [&] {
+            const auto began = std::chrono::steady_clock::now();
             frame_limiter.wait(interactive ? game::frame_interval(settings) : 0.0);
-            return window.poll_events();
+            const bool keep = window.poll_events();
+            const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            if (took > 0.5) {
+                static int slow_next = 0;
+                if (slow_next++ < 20) {
+                    std::cout << "frame: the limiter and the event poll took " << took << " s\n";
+                    std::cout.flush();
+                }
+            }
+            return keep;
         };
         // The changes the mod editor made in the mods while the game runs
         // (docs/MODS.md#changes-while-playing).

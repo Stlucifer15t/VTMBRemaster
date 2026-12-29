@@ -71,6 +71,9 @@
 #ifndef GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
 #define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3
 #endif
+#ifndef GL_COMPRESSED_RGBA_ASTC_4x4_KHR
+#define GL_COMPRESSED_RGBA_ASTC_4x4_KHR 0x93B0
+#endif
 #ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
 #define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
 #endif
@@ -211,6 +214,7 @@ GlFormat gl_format(Format f, bool bgra_supported) {
     case Format::BC2_sRGB: return {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT, 0, 0, true};
     case Format::BC3_UNorm: return {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 0, 0, true};
     case Format::BC3_sRGB: return {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT, 0, 0, true};
+    case Format::ASTC_4x4_UNorm: return {GL_COMPRESSED_RGBA_ASTC_4x4_KHR, 0, 0, true};
     case Format::R32_Float: return {GL_R32F, GL_RED, GL_FLOAT};
     case Format::RG32_Float: return {GL_RG32F, GL_RG, GL_FLOAT};
     case Format::RGB32_Float: return {GL_RGB32F, GL_RGB, GL_FLOAT};
@@ -609,6 +613,7 @@ private:
     void ensure_present_resources();
     void log_first_frame_readback(const char* label, GLuint fbo, std::uint32_t w, std::uint32_t h);
     void log_window_surface();
+    std::pair<std::uint32_t, std::uint32_t> egl_surface_size() const;
     void create_shader_data_resources();
     void destroy_shader_data_resources();
 
@@ -630,6 +635,7 @@ private:
     bool has_bgra_ = false;
     bool has_color_buffer_float_ = false;
     bool has_s3tc_ = false;
+    bool has_astc_ldr_ = false;
     bool has_anisotropic_ = false;
     std::uint32_t max_texture_units_ = 0;
     std::uint32_t max_samples_ = 1;
@@ -972,10 +978,12 @@ void GlesDevice::query_capabilities() {
     has_bgra_ = has("GL_EXT_texture_format_BGRA8888");
     has_color_buffer_float_ = has("GL_EXT_color_buffer_float") || has("GL_EXT_color_buffer_half_float");
     has_s3tc_ = has("GL_EXT_texture_compression_s3tc");
+    has_astc_ldr_ = has("GL_KHR_texture_compression_astc_ldr") || has("GL_OES_texture_compression_astc");
     has_anisotropic_ = has("GL_EXT_texture_filter_anisotropic");
     std::cout << "gles has GL_EXT_texture_format_BGRA8888: " << (has_bgra_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_color_buffer_float: " << (has_color_buffer_float_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_texture_compression_s3tc: " << (has_s3tc_ ? "yes" : "no") << "\n";
+    std::cout << "gles has ASTC LDR: " << (has_astc_ldr_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_texture_filter_anisotropic: " << (has_anisotropic_ ? "yes" : "no") << "\n";
 
     GLint v = 0;
@@ -1017,6 +1025,8 @@ bool GlesDevice::supports_format(Format format) const {
     case Format::BC3_UNorm:
     case Format::BC3_sRGB:
         return has_s3tc_;
+    case Format::ASTC_4x4_UNorm:
+        return has_astc_ldr_;
     case Format::Undefined:
         return false;
     default:
@@ -1059,7 +1069,7 @@ std::unique_ptr<Texture> GlesDevice::create_texture(const TextureDesc& desc,
         fail("cube map faces must be square");
     }
     if (format_is_block_compressed(desc.format) && !supports_format(desc.format)) {
-        fail("this device has no BC texture support (Device::supports_format)");
+        fail("this device has no support for this compressed texture format (Device::supports_format)");
     }
     const GlFormat glf = gl_format(desc.format, has_bgra_);
     const bool convert_bgra = (desc.format == Format::BGRA8_UNorm && !has_bgra_) || desc.format == Format::BGRA8_sRGB;
@@ -1413,7 +1423,20 @@ void GlesDevice::ensure_present_resources() {
 
 CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
     context_.make_current();
-    const auto size = context_.size();
+    auto size = context_.size();
+    // SDL's pixel size on Android is the device's (the panel including the
+    // cutout); the drawable is the EGL surface's, which is smaller. Draw at
+    // the surface's size: that is what the driver composites.
+    if (const auto egl = egl_surface_size(); egl.first && egl.second && egl != size) {
+        static bool size_logged = false;
+        if (!size_logged) {
+            size_logged = true;
+            std::cout << "gles: drawing at the egl surface's " << egl.first << "x" << egl.second
+                      << " (SDL said " << size.first << "x" << size.second << ")\n";
+            std::cout.flush();
+        }
+        size = egl;
+    }
     width_ = size.first;
     height_ = size.second;
     if (width_ == 0 || height_ == 0) {
@@ -1546,29 +1569,36 @@ void GlesDevice::log_first_frame_readback(const char* label, GLuint fbo, std::ui
     std::cout.flush();
 }
 
-void GlesDevice::log_window_surface() {
+// The EGL draw surface's own size, from EGL itself. SDL's pixel size on
+// Android is the device's (the panel including the cutout), which the phone's
+// window surface is not: the context was told 2400x1080 while the surface the
+// driver composites is 2264x1026. SDL owns the display, so the functions come
+// from libEGL by name.
+std::pair<std::uint32_t, std::uint32_t> GlesDevice::egl_surface_size() const {
+    std::pair<std::uint32_t, std::uint32_t> size{0, 0};
 #if defined(__ANDROID__)
-    // The EGL surface's own size, from EGL itself: the context was made at one
-    // size and the first frame drew at another on the phone (2264x1026 then
-    // 2400x1080), and what the driver made of the window surface is its own
-    // answer. SDL owns the display, so the functions come from libEGL by name.
-    if (void* egl = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL)) {
-        const auto get_display = reinterpret_cast<void* (*)()>(dlsym(egl, "eglGetCurrentDisplay"));
-        const auto get_surface = reinterpret_cast<void* (*)(int)>(dlsym(egl, "eglGetCurrentSurface"));
-        const auto query = reinterpret_cast<unsigned (*)(void*, void*, int, int*)>(dlsym(egl, "eglQuerySurface"));
-        void* display = get_display ? get_display() : nullptr;
-        void* surface = get_surface ? get_surface(0x3059 /* EGL_DRAW */) : nullptr;
-        int w = 0, h = 0;
-        if (display && surface && query(display, surface, 0x3057 /* EGL_WIDTH */, &w) &&
-            query(display, surface, 0x3056 /* EGL_HEIGHT */, &h)) {
-            std::cout << "gles: first frame egl surface " << w << "x" << h << " (drawn " << width_ << "x" << height_
-                      << ")\n";
-        } else {
-            std::cout << "gles: first frame egl surface query failed\n";
-        }
-        dlclose(egl);
+    static const auto get_display = reinterpret_cast<void* (*)()>(dlsym(RTLD_DEFAULT, "eglGetCurrentDisplay"));
+    static const auto get_surface = reinterpret_cast<void* (*)(int)>(dlsym(RTLD_DEFAULT, "eglGetCurrentSurface"));
+    static const auto query = reinterpret_cast<unsigned (*)(void*, void*, int, int*)>(dlsym(RTLD_DEFAULT, "eglQuerySurface"));
+    void* display = get_display ? get_display() : nullptr;
+    void* surface = get_surface ? get_surface(0x3059 /* EGL_DRAW */) : nullptr;
+    int w = 0, h = 0;
+    if (display && surface && query(display, surface, 0x3057 /* EGL_WIDTH */, &w) &&
+        query(display, surface, 0x3056 /* EGL_HEIGHT */, &h) && w > 0 && h > 0) {
+        size = {static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h)};
     }
 #endif
+    return size;
+}
+
+void GlesDevice::log_window_surface() {
+    const auto egl = egl_surface_size();
+    if (egl.first && egl.second) {
+        std::cout << "gles: first frame egl surface " << egl.first << "x" << egl.second << " (drawn " << width_ << "x"
+                  << height_ << ")\n";
+    } else {
+        std::cout << "gles: first frame egl surface query failed\n";
+    }
     // What the panel's default framebuffer took, read back before the swap
     // (after it the back buffer's contents are undefined). Small probes only:
     // a full-surface readback returned zeros and disturbed this driver
@@ -1630,7 +1660,25 @@ void GlesDevice::end_frame() {
         std::cout << "gles: frame " << (frames_ + 1) << " drawn; presenting\n";
         std::cout.flush();
     }
-    present(final_fbo, width_, height_);
+    if (frames_ < 30) {
+        // A surface test, not a frame: the first 30 frames are a solid red
+        // clear of the window surface, with no texture draw at all. If the
+        // screen shows red, the surface composites and the shader-present
+        // draw is what fails; if it stays black, the surface is not shown at
+        // all (a view/compositing problem, not a GL one).
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, static_cast<GLsizei>(width_), static_cast<GLsizei>(height_));
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (frames_ == 0) {
+            std::cout << "gles: frames 0-29 are a red surface test (no texture draw)\n";
+            std::cout.flush();
+        }
+    } else {
+        present(final_fbo, width_, height_);
+    }
     if (frames_ == 0) {
         log_window_surface();
     }
@@ -1663,6 +1711,18 @@ void GlesDevice::end_frame() {
     }
     frame_ms_ = std::chrono::duration<double, std::milli>(after - before).count();
     total_ms_ += frame_ms_;
+    if (frames_ <= 20) {
+        // Where the ~2 s a frame goes: in the swap (a surface the compositor
+        // is not consuming stalls eglSwapBuffers) or in the frame's own work.
+        std::cout << "gles: frame " << frames_ << " swap took " << frame_ms_ << " ms\n";
+        std::cout.flush();
+    }
+    if (frames_ <= 20) {
+        // Where the ~2 s a frame goes: in the swap (a surface the compositor
+        // is not consuming stalls eglSwapBuffers) or in the frame's own work.
+        std::cout << "gles: frame " << frames_ << " swap took " << frame_ms_ << " ms\n";
+        std::cout.flush();
+    }
     if (frames_ % 60 == 0) {
         std::cout << "gles: presented " << frames_ << " frames, last " << frame_ms_ << " ms, mean "
                   << total_ms_ / static_cast<double>(frames_) << " ms\n";
