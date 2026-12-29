@@ -1578,15 +1578,55 @@ void GlesDevice::log_first_frame_readback(const char* label, GLuint fbo, std::ui
 std::pair<std::uint32_t, std::uint32_t> GlesDevice::egl_surface_size() const {
     std::pair<std::uint32_t, std::uint32_t> size{0, 0};
 #if defined(__ANDROID__)
-    static const auto get_display = reinterpret_cast<void* (*)()>(dlsym(RTLD_DEFAULT, "eglGetCurrentDisplay"));
-    static const auto get_surface = reinterpret_cast<void* (*)(int)>(dlsym(RTLD_DEFAULT, "eglGetCurrentSurface"));
-    static const auto query = reinterpret_cast<unsigned (*)(void*, void*, int, int*)>(dlsym(RTLD_DEFAULT, "eglQuerySurface"));
-    void* display = get_display ? get_display() : nullptr;
-    void* surface = get_surface ? get_surface(0x3059 /* EGL_DRAW */) : nullptr;
+    // SDL may load libEGL privately, so the symbols are not always in the
+    // global scope (the phone's fifth run: every dlsym came back null).
+    // dlopen the library ourselves and take them from there.
+    static const auto resolved = [] {
+        struct Fn {
+            void* (*get_display)() = nullptr;
+            void* (*get_surface)(int) = nullptr;
+            unsigned (*query)(void*, void*, int, int*) = nullptr;
+            const char* failed = nullptr;
+        } fn;
+        void* handle = dlsym(RTLD_DEFAULT, "eglGetCurrentDisplay");
+        if (!handle) {
+            handle = dlopen("libEGL.so", RTLD_NOW | RTLD_GLOBAL);
+            if (!handle) {
+                fn.failed = "dlopen libEGL.so";
+                return fn;
+            }
+        }
+        fn.get_display = reinterpret_cast<void* (*)()>(dlsym(handle, "eglGetCurrentDisplay"));
+        fn.get_surface = reinterpret_cast<void* (*)(int)>(dlsym(handle, "eglGetCurrentSurface"));
+        fn.query = reinterpret_cast<unsigned (*)(void*, void*, int, int*)>(dlsym(handle, "eglQuerySurface"));
+        if (!fn.get_display) {
+            fn.failed = "eglGetCurrentDisplay";
+        } else if (!fn.get_surface) {
+            fn.failed = "eglGetCurrentSurface";
+        } else if (!fn.query) {
+            fn.failed = "eglQuerySurface";
+        }
+        return fn;
+    }();
+    static bool failure_logged = false;
+    if (resolved.failed) {
+        if (!failure_logged) {
+            failure_logged = true;
+            std::cout << "gles: egl surface size unavailable (" << resolved.failed << ")\n";
+            std::cout.flush();
+        }
+        return size;
+    }
+    void* display = resolved.get_display();
+    void* surface = resolved.get_surface(0x3059 /* EGL_DRAW */);
     int w = 0, h = 0;
-    if (display && surface && query(display, surface, 0x3057 /* EGL_WIDTH */, &w) &&
-        query(display, surface, 0x3056 /* EGL_HEIGHT */, &h) && w > 0 && h > 0) {
+    if (display && surface && resolved.query(display, surface, 0x3057 /* EGL_WIDTH */, &w) &&
+        resolved.query(display, surface, 0x3056 /* EGL_HEIGHT */, &h) && w > 0 && h > 0) {
         size = {static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h)};
+    } else if (!failure_logged) {
+        failure_logged = true;
+        std::cout << "gles: egl surface size unavailable (display " << display << ", surface " << surface << ")\n";
+        std::cout.flush();
     }
 #endif
     return size;
@@ -1661,12 +1701,13 @@ void GlesDevice::end_frame() {
         std::cout << "gles: frame " << (frames_ + 1) << " drawn; presenting\n";
         std::cout.flush();
     }
-    if (frames_ < 30) {
-        // A surface test, not a frame: the first 30 frames are a solid red
-        // clear of the window surface, with no texture draw at all. If the
-        // screen shows red, the surface composites and the shader-present
-        // draw is what fails; if it stays black, the surface is not shown at
-        // all (a view/compositing problem, not a GL one).
+    if (frames_ < 3) {
+        // A surface test, not a frame: the first 3 frames are a solid red
+        // clear of the window surface, with no texture draw at all. The
+        // phone's fifth run answered the question it was built for (the
+        // probes read red and the screen was red: the surface composites),
+        // so only a short marker is left: a red flash, then whatever the
+        // present draw does — the menu if it works, black if it does not.
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, static_cast<GLsizei>(width_), static_cast<GLsizei>(height_));
         glDisable(GL_SCISSOR_TEST);
@@ -1674,7 +1715,7 @@ void GlesDevice::end_frame() {
         glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         if (frames_ == 0) {
-            std::cout << "gles: frames 0-29 are a red surface test (no texture draw)\n";
+            std::cout << "gles: frames 0-2 are a red surface test (no texture draw)\n";
             std::cout.flush();
         }
     } else {

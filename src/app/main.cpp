@@ -17073,9 +17073,16 @@ int run(const Options& given, Display& kept, Run& state) {
         float run_time = 0.0f; // Seconds since the start, as --hold reads them.
         // OPENBL_FRAME_PROFILE=N: the first N frames' times, each with the
         // profile's parts over a millisecond (for the stall as a map starts).
+        // On Android there is no way to set an environment variable, and the
+        // phone's frames take ~1.5 s with the swap and the limiter innocent,
+        // so its first frames are profiled by default.
         const int profiled_frames = [] {
             const char* v = std::getenv("OPENBL_FRAME_PROFILE");
+#if defined(__ANDROID__)
+            return v ? std::atoi(v) : 40;
+#else
             return v ? std::atoi(v) : 0;
+#endif
         }();
         std::map<std::string, double> frame_totals = Profile::snapshot();
         auto frame_began = std::chrono::steady_clock::now();

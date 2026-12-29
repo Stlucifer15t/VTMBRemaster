@@ -5,7 +5,9 @@
 #include "openbl/formats/image_encode.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <iostream>
 #include <optional>
 #include <vector>
 
@@ -70,6 +72,10 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
     if (native && faces == 1) {
         return out;
     }
+    // The transcode's own cost, for the first textures only: the encode runs
+    // on the thread that loads the texture, and a slow one is a frame's hitch
+    // (the phone's frames already stall; this tells whether ASTC adds to it).
+    const auto transcode_began = astc ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     for (std::uint32_t m = first; m < h.mip_count; ++m) {
         // Decoded (and transcoded), or faces gathered into one block per mip.
         std::vector<std::uint8_t> block;
@@ -90,6 +96,17 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
             }
         }
         out.blocks.push_back(std::move(block));
+    }
+    if (astc) {
+        static int transcoded_logged = 0;
+        if (transcoded_logged < 12) {
+            ++transcoded_logged;
+            std::cout << "textures: " << desc.width << "x" << desc.height << " mips=" << desc.mip_levels
+                      << " faces=" << faces << " transcoded to ASTC 4x4 in "
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - transcode_began).count()
+                      << " ms\n";
+            std::cout.flush();
+        }
     }
     return out;
 }
