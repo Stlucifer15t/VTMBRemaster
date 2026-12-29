@@ -17,6 +17,10 @@ target_link_libraries(openbl_rhi PUBLIC openbl::platform PRIVATE openbl::core op
 # The output gamma's pass (Device::set_output_gamma), used by both backends.
 openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/gamma.hlsl vert vs_main openbl_gamma_vs)
 openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/gamma.hlsl frag ps_main openbl_gamma_ps)
+# GLES presents the offscreen frame with a full-screen textured draw rather than
+# a blit to the EGL window surface.
+openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/present.hlsl vert vs_main openbl_present_vs)
+openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/present.hlsl frag ps_main openbl_present_ps)
 if(OPENBL_SHADER_DATA_TEXTURE)
     target_compile_definitions(openbl_rhi PRIVATE OPENBL_SHADER_DATA_TEXTURE=1)
 endif()

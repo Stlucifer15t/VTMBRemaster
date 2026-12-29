@@ -17,6 +17,8 @@
 
 #include "openbl_gamma_ps.h"
 #include "openbl_gamma_vs.h"
+#include "openbl_present_ps.h"
+#include "openbl_present_vs.h"
 
 #include <algorithm>
 #include <array>
@@ -453,6 +455,7 @@ public:
     void bind_shader_data_texture();
     void draw_gamma(const GlesPipeline& pipeline, GLuint frame_texture, const GlesSampler& sampler, float exponent,
                     std::uint32_t width, std::uint32_t height);
+    void draw_present(const GlesPipeline& pipeline, GLuint frame_texture, const GlesSampler& sampler);
 
     GlesDevice& device_;
     const GlesPipeline* pipeline_ = nullptr;
@@ -590,7 +593,7 @@ public:
     // Frame helpers used by the command list.
     void resolve_window();
     void draw_gamma_pass();
-    void present(GLuint fbo, std::uint32_t w, std::uint32_t h);
+    void present(GLuint texture, std::uint32_t w, std::uint32_t h);
     void read_capture(GLuint fbo, std::uint32_t w, std::uint32_t h);
 
 private:
@@ -599,6 +602,8 @@ private:
     void destroy_window_resources();
     void ensure_gamma_resources(std::uint32_t w, std::uint32_t h);
     void destroy_gamma_resources();
+    void ensure_present_resources();
+    void log_first_frame_readback(const char* label, GLuint fbo, std::uint32_t w, std::uint32_t h);
     void create_shader_data_resources();
     void destroy_shader_data_resources();
 
@@ -637,12 +642,18 @@ private:
     GLuint window_msaa_fbo_ = 0;
     GLuint window_msaa_color_rb_ = 0;
     GLuint window_msaa_depth_rb_ = 0;
+    std::uint32_t window_target_width_ = 0;
+    std::uint32_t window_target_height_ = 0;
 
     // Output gamma pass.
     std::unique_ptr<Pipeline> gamma_pipeline_;
     std::unique_ptr<Sampler> gamma_sampler_;
     GLuint gamma_color_tex_ = 0;
     GLuint gamma_fbo_ = 0;
+
+    // Final copy of the offscreen frame onto the default framebuffer.
+    std::unique_ptr<Pipeline> present_pipeline_;
+    std::unique_ptr<Sampler> present_sampler_;
 
     // Per-frame shader data texture and uniform block ring.
     GLuint shader_data_tex_ = 0;
@@ -930,6 +941,8 @@ GlesDevice::~GlesDevice() {
     glFinish();
     gamma_pipeline_.reset();
     gamma_sampler_.reset();
+    present_pipeline_.reset();
+    present_sampler_.reset();
     destroy_gamma_resources();
     destroy_window_resources();
     destroy_shader_data_resources();
@@ -1261,6 +1274,7 @@ void GlesDevice::destroy_window_resources() {
     window_msaa_fbo_ = window_msaa_color_rb_ = window_msaa_depth_rb_ = 0;
     window_resolve_fbo_ = window_depth_rb_ = window_color_tex_ = 0;
     window_samples_ = 1;
+    window_target_width_ = window_target_height_ = 0;
 }
 
 void GlesDevice::destroy_gamma_resources() {
@@ -1270,7 +1284,8 @@ void GlesDevice::destroy_gamma_resources() {
 }
 
 void GlesDevice::ensure_window_resources(std::uint32_t w, std::uint32_t h, std::uint32_t samples) {
-    if (window_resolve_fbo_ && w == width_ && h == height_ && samples == window_samples_) {
+    if (window_resolve_fbo_ && w == window_target_width_ && h == window_target_height_ &&
+        samples == window_samples_) {
         return;
     }
     destroy_gamma_resources();
@@ -1295,6 +1310,7 @@ void GlesDevice::ensure_window_resources(std::uint32_t w, std::uint32_t h, std::
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, window_color_tex_, 0);
     const GLenum draw_buffer = GL_COLOR_ATTACHMENT0;
     glDrawBuffers(1, &draw_buffer);
+    check_fbo("window resolve FBO");
     if (samples > 1) {
         glGenFramebuffers(1, &window_msaa_fbo_);
         glBindFramebuffer(GL_FRAMEBUFFER, window_msaa_fbo_);
@@ -1319,6 +1335,8 @@ void GlesDevice::ensure_window_resources(std::uint32_t w, std::uint32_t h, std::
         check_fbo("window FBO");
     }
     window_samples_ = samples;
+    window_target_width_ = w;
+    window_target_height_ = h;
     glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(prev_rb));
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex));
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
@@ -1364,6 +1382,27 @@ void GlesDevice::ensure_gamma_resources(std::uint32_t w, std::uint32_t h) {
         check_fbo("gamma FBO");
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex));
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    }
+}
+
+void GlesDevice::ensure_present_resources() {
+    if (!present_pipeline_) {
+        PipelineDesc pd;
+        pd.vertex = openbl_present_vs_code;
+        pd.pixel = openbl_present_ps_code;
+        pd.push_constant_size = 0;
+        pd.cull = CullMode::None;
+        pd.depth_test = false;
+        pd.depth_write = false;
+        pd.texture_count = 1;
+        present_pipeline_ = create_pipeline(pd);
+    }
+    if (!present_sampler_) {
+        SamplerDesc sd;
+        sd.filter = Filter::Nearest;
+        sd.address = AddressMode::Clamp;
+        sd.max_anisotropy = 1.0f;
+        present_sampler_ = create_sampler(sd);
     }
 }
 
@@ -1429,22 +1468,63 @@ void GlesDevice::draw_gamma_pass() {
                      output_gamma_, width_, height_);
 }
 
-void GlesDevice::present(GLuint fbo, std::uint32_t w, std::uint32_t h) {
+void GlesDevice::present(GLuint texture, std::uint32_t w, std::uint32_t h) {
+    ensure_present_resources();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h));
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     // The offscreen frame has Vulkan's orientation (row 0 = the scene's top);
-    // the panel's default framebuffer has GL's (row 0 = bottom). Flip once.
-    glBlitFramebuffer(0, 0, static_cast<GLint>(w), static_cast<GLint>(h), 0, static_cast<GLint>(h),
-                      static_cast<GLint>(w), 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    // the panel's default framebuffer has GL's (row 0 = bottom). The shader
+    // flips the texture coordinate vertically while drawing a full-screen
+    // triangle, instead of blitting between framebuffers.
+    list_.draw_present(static_cast<const GlesPipeline&>(*present_pipeline_), texture,
+                       static_cast<const GlesSampler&>(*present_sampler_));
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void GlesDevice::log_first_frame_readback(const char* label, GLuint fbo, std::uint32_t w, std::uint32_t h) {
+    if (w == 0 || h == 0) {
+        return;
+    }
+    GLint prev_read_fbo = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read_fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(w) * h * 4);
+    glReadPixels(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h), GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    const bool ok = check_gl("first frame readback");
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read_fbo));
+    if (!ok) {
+        std::cout << "gles: first frame " << label << " readback failed\n";
+        std::cout.flush();
+        return;
+    }
+    const std::size_t pixel_count = static_cast<std::size_t>(w) * h;
+    std::uint64_t sums[4] = {0, 0, 0, 0};
+    std::size_t nonblack = 0;
+    for (std::size_t i = 0; i < pixel_count; ++i) {
+        const std::uint8_t* p = pixels.data() + i * 4;
+        if (p[0] || p[1] || p[2]) {
+            ++nonblack;
+        }
+        for (int c = 0; c < 4; ++c) {
+            sums[c] += p[c];
+        }
+    }
+    const std::size_t center = (static_cast<std::size_t>(h) / 2) * w + w / 2;
+    const std::uint8_t* cp = pixels.data() + center * 4;
+    std::cout << "gles: first frame " << label << " readback " << w << "x" << h << ": nonblack=" << nonblack
+              << "/" << pixel_count << " avg=(" << (sums[0] / pixel_count) << "," << (sums[1] / pixel_count) << ","
+              << (sums[2] / pixel_count) << "," << (sums[3] / pixel_count) << ") center=("
+              << static_cast<int>(cp[0]) << "," << static_cast<int>(cp[1]) << "," << static_cast<int>(cp[2]) << ","
+              << static_cast<int>(cp[3]) << ")\n";
+    std::cout.flush();
 }
 
 void GlesDevice::read_capture(GLuint fbo, std::uint32_t w, std::uint32_t h) {
@@ -1484,6 +1564,10 @@ void GlesDevice::end_frame() {
         read_capture(final_fbo, width_, height_);
     }
     present(final_fbo, width_, height_);
+    if (frames_ == 0) {
+        log_first_frame_readback("final", final_fbo, width_, height_);
+        log_first_frame_readback("default", 0, width_, height_);
+    }
     list_.in_frame_ = false;
     const auto before = std::chrono::steady_clock::now();
     const bool swapped = context_.swap_buffers();
@@ -1979,6 +2063,15 @@ void GlesCommandList::draw_gamma(const GlesPipeline& pipeline, GLuint frame_text
     glBindBuffer(GL_UNIFORM_BUFFER, device_.push_ubo());
     glBufferSubData(GL_UNIFORM_BUFFER, static_cast<GLintptr>(offset), 16, data);
     glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), static_cast<GLintptr>(offset), 16);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+void GlesCommandList::draw_present(const GlesPipeline& pipeline, GLuint frame_texture, const GlesSampler& sampler) {
+    glUseProgram(pipeline.program(false, false));
+    glBindVertexArray(pipeline.vao());
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, frame_texture);
+    glBindSampler(1, sampler.id());
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
