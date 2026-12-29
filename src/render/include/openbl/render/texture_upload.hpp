@@ -9,7 +9,8 @@
 namespace openbl::render {
 
 // Uploads the VTF's available mip chain. Block-compressed formats are uploaded
-// as-is when the device takes them (Device::supports_format), else decoded to
+// as-is when the device takes them (Device::supports_format); otherwise DXT
+// textures are transcoded to ASTC 4x4 when the device takes it, or decoded to
 // RGBA8 on the CPU and, when a lower mip exists, the largest mip is skipped to
 // limit GPU memory. Other formats are decoded to RGBA8 on the CPU. Texels stay
 // as stored (UNORM): shaders decode colour themselves (shaders/color.hlsli).

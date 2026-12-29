@@ -20,6 +20,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <iostream>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -75,6 +76,7 @@ VkFormat to_vk(Format f) {
     case Format::BC2_sRGB: return VK_FORMAT_BC2_SRGB_BLOCK;
     case Format::BC3_UNorm: return VK_FORMAT_BC3_UNORM_BLOCK;
     case Format::BC3_sRGB: return VK_FORMAT_BC3_SRGB_BLOCK;
+    case Format::ASTC_4x4_UNorm: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
     case Format::R32_Float: return VK_FORMAT_R32_SFLOAT;
     case Format::RG32_Float: return VK_FORMAT_R32G32_SFLOAT;
     case Format::RGB32_Float: return VK_FORMAT_R32G32B32_SFLOAT;
@@ -777,6 +779,8 @@ public:
         surface_ = reinterpret_cast<VkSurfaceKHR>(window_.create_vulkan_surface(instance_));
         pick_physical_device();
         create_device();
+        std::cout << "vulkan: BC textures " << (bc_supported_ ? "yes" : "no") << ", ASTC LDR "
+                  << (astc_ldr_supported_ ? "yes" : "no") << "\n";
         create_allocator();
         create_frame_resources();
         create_swapchain();
@@ -865,6 +869,8 @@ public:
         case Format::BC3_UNorm:
         case Format::BC3_sRGB:
             return bc_supported_;
+        case Format::ASTC_4x4_UNorm:
+            return astc_ldr_supported_;
         case Format::Undefined:
             return false;
         default:
@@ -950,7 +956,8 @@ public:
             throw std::invalid_argument("bad texture description");
         }
         if (format_is_block_compressed(desc.format) && !supports_format(desc.format)) {
-            throw std::invalid_argument("this device has no BC texture support (Device::supports_format)");
+            throw std::invalid_argument(
+                "this device has no support for this compressed texture format (Device::supports_format)");
         }
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
@@ -1873,13 +1880,14 @@ private:
             if (!dynamic.dynamicRendering || !sync.synchronization2) {
                 continue;
             }
-            // BC textures are optional: without the feature the renderer's
-            // uploads decode DXT to RGBA8 (render/texture_upload.cpp). When it
-            // is there, the six formats the backend knows must be sampled too.
+            // BC and ASTC textures are optional: without the feature the
+            // renderer's uploads transcode DXT to the other, or decode to
+            // RGBA8 (render/texture_upload.cpp). When present, the formats the
+            // backend knows must be sampled with linear filtering too.
+            const VkFormatFeatureFlags need =
+                VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
             bool bc = f2.features.textureCompressionBC == VK_TRUE;
             if (bc) {
-                const VkFormatFeatureFlags need =
-                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
                 for (const VkFormat format :
                      {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK,
                       VK_FORMAT_BC2_SRGB_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK}) {
@@ -1890,6 +1898,12 @@ private:
                         break;
                     }
                 }
+            }
+            bool astc_ldr = f2.features.textureCompressionASTC_LDR == VK_TRUE;
+            if (astc_ldr) {
+                VkFormatProperties fp{};
+                vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, &fp);
+                astc_ldr = (fp.optimalTilingFeatures & need) == need;
             }
             std::uint32_t family_count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(pd, &family_count, nullptr);
@@ -1911,6 +1925,7 @@ private:
                     api_version_ = std::min(props.apiVersion, VK_API_VERSION_1_3);
                     has_13_ = core_13;
                     bc_supported_ = bc;
+                    astc_ldr_supported_ = astc_ldr;
                     max_anisotropy_ = f2.features.samplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.0f;
                     storage_alignment_ = std::max<VkDeviceSize>(props.limits.minStorageBufferOffsetAlignment, 16);
                     anisotropy_supported_ = f2.features.samplerAnisotropy;
@@ -1950,6 +1965,7 @@ private:
             extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
         }
         f2.features.textureCompressionBC = bc_supported_ ? VK_TRUE : VK_FALSE;
+        f2.features.textureCompressionASTC_LDR = astc_ldr_supported_ ? VK_TRUE : VK_FALSE;
         f2.features.samplerAnisotropy = anisotropy_supported_;
 
         VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
@@ -2500,6 +2516,7 @@ private:
     std::uint32_t instance_version_ = VK_API_VERSION_1_1;
     bool has_13_ = false;
     bool bc_supported_ = false;
+    bool astc_ldr_supported_ = false;
     float max_anisotropy_ = 1.0f;
     VkBool32 anisotropy_supported_ = VK_FALSE;
     VkSampleCountFlags msaa_counts_ = VK_SAMPLE_COUNT_1_BIT;

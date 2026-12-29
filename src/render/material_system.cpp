@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <sstream>
 #include <unordered_set>
 
@@ -85,6 +86,19 @@ std::optional<std::array<float, 3>> parse_vmt_color(std::string_view value) {
 
 MaterialSystem::MaterialSystem(rhi::Device& device, const AssetSource& assets)
     : device_(device), assets_(assets), checker_(create_checker_texture(device)) {
+    if (!device_.supports_format(rhi::Format::BC1_UNorm) ||
+        !device_.supports_format(rhi::Format::BC2_UNorm) ||
+        !device_.supports_format(rhi::Format::BC3_UNorm)) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            std::cout << "textures: no BC support; DXT textures "
+                      << (device_.supports_format(rhi::Format::ASTC_4x4_UNorm)
+                              ? "transcoded to ASTC 4x4 on load"
+                              : "decoded to RGBA8 with reduced mips on load")
+                      << "\n";
+        }
+    }
     const std::uint8_t flat[4] = {128, 128, 255, 255};
     const std::span<const std::byte> mip = std::as_bytes(std::span(flat));
     flat_normal_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
@@ -288,15 +302,15 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
             prefetched_materials_.emplace(round_keys[i], std::move(*read[i]));
         }
     }
-    // On devices without BC support, prepare_vtf expands every DXT texture to
-    // RGBA8. Prefetching all of a map's textures together would retain both
-    // their assembled VTFs and those much larger decoded copies while the
-    // renderers upload them. Keep material prefetching, but let texture() read,
-    // decode and upload each texture only when the renderer needs it.
+    // On devices without BC support, prepare_vtf transcodes each DXT texture
+    // to ASTC 4x4 (or decodes it to RGBA8). Prefetching all of a map's textures
+    // together would retain both their assembled VTFs and those copies while
+    // the renderers upload them. Keep material prefetching, but let texture()
+    // read, transcode and upload each texture only when the renderer needs it.
     if (!device_.supports_format(rhi::Format::BC1_UNorm) ||
         !device_.supports_format(rhi::Format::BC2_UNorm) ||
         !device_.supports_format(rhi::Format::BC3_UNorm)) {
-        std::fprintf(stderr, "textures: deferring bulk prefetch (device lacks BC texture support)\n");
+        std::cout << "textures: deferring bulk prefetch (device lacks BC texture support)\n";
         return;
     }
     // Read, and decoded for the device (upload_vtf's first step).

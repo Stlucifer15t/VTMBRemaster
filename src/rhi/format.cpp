@@ -12,6 +12,7 @@ bool format_is_block_compressed(Format format) {
     case Format::BC2_sRGB:
     case Format::BC3_UNorm:
     case Format::BC3_sRGB:
+    case Format::ASTC_4x4_UNorm:
         return true;
     default:
         return false;
@@ -29,6 +30,7 @@ std::size_t format_image_size(Format format, std::uint32_t width, std::uint32_t 
     case Format::BC2_sRGB:
     case Format::BC3_UNorm:
     case Format::BC3_sRGB:
+    case Format::ASTC_4x4_UNorm:
         return blocks * 16;
     case Format::RGBA8_UNorm:
     case Format::RGBA8_sRGB:

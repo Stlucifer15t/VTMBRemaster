@@ -13,6 +13,7 @@ add_library(openbl_formats
     from_chars.cpp
     fnt.cpp
     image_decode.cpp
+    image_encode.cpp
     image_read.cpp
     image_write.cpp
     keyvalues.cpp
@@ -52,4 +53,4 @@ add_library(openbl_formats
 add_library(openbl::formats ALIAS openbl_formats)
 
 target_include_directories(openbl_formats PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(openbl_formats PRIVATE openbl_options ZLIB::ZLIB openbl_minimp3)
+target_link_libraries(openbl_formats PRIVATE openbl_options ZLIB::ZLIB openbl_minimp3 ${OPENBL_ASTCENC_TARGET})

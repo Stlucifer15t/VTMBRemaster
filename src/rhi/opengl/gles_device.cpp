@@ -149,6 +149,7 @@ const char* format_name(Format format) {
     case Format::BC2_sRGB: return "BC2_sRGB";
     case Format::BC3_UNorm: return "BC3_UNorm";
     case Format::BC3_sRGB: return "BC3_sRGB";
+    case Format::ASTC_4x4_UNorm: return "ASTC_4x4_UNorm";
     case Format::R32_Float: return "R32_Float";
     case Format::RG32_Float: return "RG32_Float";
     case Format::RGB32_Float: return "RGB32_Float";

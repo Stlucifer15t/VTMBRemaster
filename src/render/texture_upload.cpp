@@ -2,6 +2,7 @@
 
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/image_decode.hpp"
+#include "openbl/formats/image_encode.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,12 +41,16 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
         throw formats::FormatError("texture has no image data");
     }
     auto native = native_format(h.format);
+    bool astc = false;
     if (native && rhi::format_is_block_compressed(*native) && device && !device->supports_format(*native)) {
-        native.reset(); // No BC on this GPU (Mali): decode to RGBA8 instead.
-        // RGBA8 takes four to eight times the storage of the source DXT data.
-        // On devices that cannot sample BC textures, use the next mip where
-        // available to keep that expansion from overwhelming GPU memory.
-        if (first + 1 < h.mip_count) {
+        native.reset(); // No BC on this GPU (Mali): transcode to ASTC or decode to RGBA8 instead.
+        // DXT data takes a quarter to an eighth of the RGBA8 it decodes to.
+        // A GPU that cannot sample BC may still sample ASTC, whose 4x4 blocks
+        // are 8 bits a texel (the size of BC3, a quarter of RGBA8). Only
+        // without ASTC is the RGBA8 expansion allowed to overwhelm GPU memory,
+        // so there the next mip is used where available.
+        astc = device->supports_format(rhi::Format::ASTC_4x4_UNorm);
+        if (!astc && first + 1 < h.mip_count) {
             ++first;
         }
     }
@@ -61,12 +66,12 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
     desc.cube = vtf.face_count() >= 6 && desc.width == desc.height;
     const std::uint32_t faces = desc.cube ? 6 : 1;
 
-    desc.format = native ? *native : rhi::Format::RGBA8_UNorm;
+    desc.format = native ? *native : astc ? rhi::Format::ASTC_4x4_UNorm : rhi::Format::RGBA8_UNorm;
     if (native && faces == 1) {
         return out;
     }
     for (std::uint32_t m = first; m < h.mip_count; ++m) {
-        // Decoded, or faces gathered into one block per mip.
+        // Decoded (and transcoded), or faces gathered into one block per mip.
         std::vector<std::uint8_t> block;
         for (std::uint32_t f = 0; f < faces; ++f) {
             const auto image = vtf.image(m, frame, f);
@@ -76,7 +81,12 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
             } else {
                 const auto rgba =
                     formats::decode_to_rgba8(h.format, image, vtf.mip_width(m), vtf.mip_height(m));
-                block.insert(block.end(), rgba.begin(), rgba.end());
+                if (astc) {
+                    const auto encoded = formats::encode_astc4x4(rgba, vtf.mip_width(m), vtf.mip_height(m));
+                    block.insert(block.end(), encoded.begin(), encoded.end());
+                } else {
+                    block.insert(block.end(), rgba.begin(), rgba.end());
+                }
             }
         }
         out.blocks.push_back(std::move(block));

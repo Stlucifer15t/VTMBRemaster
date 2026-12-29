@@ -28,6 +28,7 @@ enum class Format : std::uint8_t {
     BC2_sRGB,
     BC3_UNorm,
     BC3_sRGB,
+    ASTC_4x4_UNorm,
     R32_Float,
     RG32_Float,
     RGB32_Float,
@@ -269,7 +270,7 @@ public:
     // Whether create_texture takes `format` on this device. Block-compressed
     // formats are what a driver may lack: Vulkan asks for textureCompressionBC
     // (Mali has none), and a texture for a format the device lacks is decoded
-    // to RGBA8 instead (render/texture_upload.cpp).
+    // to ASTC 4x4 or RGBA8 instead (render/texture_upload.cpp).
     virtual bool supports_format(Format format) const { return format != Format::Undefined; }
 
     // The create_* calls, and destroying what they made, may be made from

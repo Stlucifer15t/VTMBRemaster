@@ -97,6 +97,7 @@ add_executable(openbl_tests
     test_nav_build.cpp
     test_mods.cpp
     test_image_decode.cpp
+    test_image_encode.cpp
     test_image_io.cpp
     test_keyvalues.cpp
     test_lip.cpp

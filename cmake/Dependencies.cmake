@@ -193,6 +193,31 @@ if(OPENBL_RHI_OPENGL)
     FetchContent_MakeAvailable(SPIRVCross)
 endif()
 
+# Arm astc-encoder (Apache-2.0): transcodes DXT textures to ASTC 4x4 for GPUs
+# without BC texture support (render/texture_upload.cpp). Only the static
+# encoder library is built; NEON on Android arm64, scalar elsewhere (desktop
+# GPUs sample BC natively, so the transcoder is only exercised by tests there).
+set(ASTCENC_CLI OFF CACHE BOOL "" FORCE)
+set(ASTCENC_SHAREDLIB OFF CACHE BOOL "" FORCE)
+set(ASTCENC_DECOMPRESSOR OFF CACHE BOOL "" FORCE)
+set(ASTCENC_UNITTEST OFF CACHE BOOL "" FORCE)
+set(ASTCENC_WERROR OFF CACHE BOOL "" FORCE)
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    set(ASTCENC_ISA_NEON ON CACHE BOOL "" FORCE)
+    set(OPENBL_ASTCENC_TARGET astcenc-neon-static)
+else()
+    set(ASTCENC_ISA_NONE ON CACHE BOOL "" FORCE)
+    set(OPENBL_ASTCENC_TARGET astcenc-none-static)
+endif()
+FetchContent_Declare(astcenc
+    GIT_REPOSITORY https://github.com/ARM-software/astc-encoder.git
+    GIT_TAG 5.7.1
+    GIT_SHALLOW TRUE
+    SYSTEM)
+FetchContent_MakeAvailable(astcenc)
+set_target_properties(${OPENBL_ASTCENC_TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_options(${OPENBL_ASTCENC_TARGET} PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
+
 # A cross-build (Android) cannot execute the shader compilers it builds for the
 # target, so build host copies from the same fetched sources. The shader rules
 # (cmake/Shaders.cmake) run these and depend on the target below.
