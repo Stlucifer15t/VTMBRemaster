@@ -28,6 +28,10 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -604,6 +608,7 @@ private:
     void destroy_gamma_resources();
     void ensure_present_resources();
     void log_first_frame_readback(const char* label, GLuint fbo, std::uint32_t w, std::uint32_t h);
+    void log_window_surface();
     void create_shader_data_resources();
     void destroy_shader_data_resources();
 
@@ -1541,6 +1546,50 @@ void GlesDevice::log_first_frame_readback(const char* label, GLuint fbo, std::ui
     std::cout.flush();
 }
 
+void GlesDevice::log_window_surface() {
+#if defined(__ANDROID__)
+    // The EGL surface's own size, from EGL itself: the context was made at one
+    // size and the first frame drew at another on the phone (2264x1026 then
+    // 2400x1080), and what the driver made of the window surface is its own
+    // answer. SDL owns the display, so the functions come from libEGL by name.
+    if (void* egl = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL)) {
+        const auto get_display = reinterpret_cast<void* (*)()>(dlsym(egl, "eglGetCurrentDisplay"));
+        const auto get_surface = reinterpret_cast<void* (*)(int)>(dlsym(egl, "eglGetCurrentSurface"));
+        const auto query = reinterpret_cast<unsigned (*)(void*, void*, int, int*)>(dlsym(egl, "eglQuerySurface"));
+        void* display = get_display ? get_display() : nullptr;
+        void* surface = get_surface ? get_surface(0x3059 /* EGL_DRAW */) : nullptr;
+        int w = 0, h = 0;
+        if (display && surface && query(display, surface, 0x3057 /* EGL_WIDTH */, &w) &&
+            query(display, surface, 0x3056 /* EGL_HEIGHT */, &h)) {
+            std::cout << "gles: first frame egl surface " << w << "x" << h << " (drawn " << width_ << "x" << height_
+                      << ")\n";
+        } else {
+            std::cout << "gles: first frame egl surface query failed\n";
+        }
+        dlclose(egl);
+    }
+#endif
+    // What the panel's default framebuffer took, read back before the swap
+    // (after it the back buffer's contents are undefined). Small probes only:
+    // a full-surface readback returned zeros and disturbed this driver
+    // (607889b3), and the shader-present path has never been read back on it
+    // at all. Non-zero here with a black screen means the draw landed and the
+    // problem is the surface's compositing; zeros mean it never reached FB0.
+    const std::pair<std::uint32_t, std::uint32_t> points[] = {
+        {width_ / 8, height_ / 8},   {width_ / 4, height_ / 4},   {width_ / 2, height_ / 2},
+        {3 * width_ / 4, 3 * height_ / 4}, {width_ - 1, height_ - 1}};
+    std::cout << "gles: first frame window-surface probes:";
+    for (const auto& [x, y] : points) {
+        std::uint8_t p[4] = {};
+        glReadPixels(static_cast<GLint>(x), static_cast<GLint>(y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+        std::cout << " (" << x << "," << y << ")=(" << static_cast<int>(p[0]) << "," << static_cast<int>(p[1]) << ","
+                  << static_cast<int>(p[2]) << "," << static_cast<int>(p[3]) << ")";
+    }
+    const bool ok = check_gl("window surface probes");
+    std::cout << (ok ? "" : " GL errors") << "\n";
+    std::cout.flush();
+}
+
 void GlesDevice::read_capture(GLuint fbo, std::uint32_t w, std::uint32_t h) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -1582,6 +1631,9 @@ void GlesDevice::end_frame() {
         std::cout.flush();
     }
     present(final_fbo, width_, height_);
+    if (frames_ == 0) {
+        log_window_surface();
+    }
     if (frames_ < 5) {
         std::cout << "gles: frame " << (frames_ + 1) << " presented; swapping\n";
         std::cout.flush();

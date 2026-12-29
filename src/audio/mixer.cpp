@@ -6,8 +6,11 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
+#include <iostream>
 #include <vector>
 
 namespace openbl::audio {
@@ -109,6 +112,18 @@ void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
     const int frames = additional / static_cast<int>(channels * sizeof(float));
     if (frames <= 0) {
         return;
+    }
+    // A heartbeat every 30 s of mixed audio: proves the device's callback
+    // runs (a phone that plays no sound and still logs this has a delivery
+    // problem, not a mix one).
+    {
+        static std::atomic<std::uint64_t> mixed{0};
+        const std::uint64_t before = mixed.fetch_add(static_cast<std::uint64_t>(frames));
+        const std::uint64_t after = before + static_cast<std::uint64_t>(frames);
+        if (before / (44100ull * 30) != after / (44100ull * 30)) {
+            std::cout << "audio: mixed " << after / 44100 << " s\n";
+            std::cout.flush();
+        }
     }
     const bool ears = m.headphones_.load();
     const bool on = m.sound_3d_.load() && !ears; // Headphones: the front pair alone.

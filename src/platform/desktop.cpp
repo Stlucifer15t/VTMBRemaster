@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <streambuf>
 #include <string>
@@ -152,6 +153,10 @@ bool log_without_terminal([[maybe_unused]] const std::filesystem::path& log) {
 
     private:
         void emit() {
+            // The audio device's callback logs from SDL's own thread (and the
+            // job pool's workers can too), so lines are assembled one at a
+            // time.
+            const std::lock_guard lock(mutex_);
             for (std::streambuf* sink : sinks_) {
                 sink->sputn(line_.data(), static_cast<std::streamsize>(line_.size()));
                 sink->sputc('\n');
@@ -169,6 +174,7 @@ bool log_without_terminal([[maybe_unused]] const std::filesystem::path& log) {
         std::vector<std::unique_ptr<std::ofstream>> files_;
         std::vector<std::streambuf*> sinks_;
         std::string line_;
+        std::mutex mutex_;
     };
     (void)log;
     auto* tee = new AndroidTee();

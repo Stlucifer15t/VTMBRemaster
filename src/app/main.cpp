@@ -9,10 +9,16 @@
 #include <SDL3/SDL_system.h>
 
 #include <csignal>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
+
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#include <link.h>
+#endif
 #endif
 
 #include "camera.hpp"
@@ -293,17 +299,37 @@ void crash_signal_handler(int sig, siginfo_t* info, void* context) {
 
 void install_crash_handler() {
     g_crash_log_fd = open("/storage/emulated/0/Download/VTMBRemastered/log.txt", O_WRONLY | O_CREAT | O_APPEND, 0666);
-    {
+    // This library's load address, for the crash PC's offset. dladdr on this
+    // file's own code first: the /proc/self/maps parse left module_base 0 on
+    // the phone, so a real signal's offsets were useless.
+    const char* how = "dladdr";
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(&install_crash_handler), &info) && info.dli_fbase) {
+        g_module_base = reinterpret_cast<std::uintptr_t>(info.dli_fbase);
+    } else {
+        how = "dl_iterate_phdr";
+        dl_iterate_phdr(
+            [](struct dl_phdr_info* p, std::size_t, void*) -> int {
+                if (p->dlpi_name && std::strstr(p->dlpi_name, "libopenbl") != nullptr) {
+                    g_module_base = static_cast<std::uintptr_t>(p->dlpi_addr);
+                    return 1;
+                }
+                return 0;
+            },
+            nullptr);
+    }
+    if (!g_module_base) {
+        how = "maps";
         std::ifstream maps("/proc/self/maps");
         for (std::string line; std::getline(maps, line);) {
-            if (line.find("libopenbl_vtmb.so") != std::string::npos) {
+            if (line.find("libopenbl") != std::string::npos) {
                 g_module_base = static_cast<std::uintptr_t>(std::strtoull(line.c_str(), nullptr, 16));
                 break;
             }
         }
     }
     std::cout << "crash logger: tid=" << syscall(SYS_gettid) << " module_base=0x" << std::hex << g_module_base
-              << std::dec << " log_fd=" << g_crash_log_fd << "\n";
+              << std::dec << " (from " << how << ") log_fd=" << g_crash_log_fd << "\n";
     std::cout.flush();
     struct sigaction action {};
     action.sa_sigaction = crash_signal_handler;
@@ -15249,6 +15275,18 @@ int run(const Options& given, Display& kept, Run& state) {
             mixer.record();
         }
         std::cout << "audio: " << (mixer.has_device() ? "playing on the default device" : "no device, silent") << "\n";
+        {
+            // What the device really is (a phone that plays nothing may have
+            // been given a format or a channel count nobody speaks).
+            SDL_AudioSpec device{};
+            int sample_frames = 0;
+            if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, &sample_frames)) {
+                std::cout << "audio: device " << device.channels << "ch at " << device.freq << " Hz ("
+                          << SDL_GetAudioFormatName(device.format) << "), " << sample_frames << " frames a callback\n";
+            } else {
+                std::cout << "audio: no device format (" << SDL_GetError() << ")\n";
+            }
+        }
         // The interface's sounds: flat, at full volume (the character
         // screen's, client.dll 0x1017c680: volume 1, no falloff).
         auto play_ui = [&](const std::string& path) {
@@ -17219,6 +17257,13 @@ int run(const Options& given, Display& kept, Run& state) {
             const float dt = fixed_step ? 1.0f / options.sequence_fps
                                         : frame_pacer.step(std::chrono::duration<float>(now - last).count());
             last = now;
+            if (dt > 0.5f) {
+                static int long_dts = 0;
+                if (long_dts++ < 20) {
+                    std::cout << "frame: dt=" << dt << " s (a stall; the clocks take 0.1 s of it)\n";
+                    std::cout.flush();
+                }
+            }
             run_time += dt;
             // Capture runs take only the input their options give (--hold,
             // --menu-clicks): keys typed into the window while it records
@@ -17896,7 +17941,19 @@ int run(const Options& given, Display& kept, Run& state) {
                 crash_phase("music decode");
                 if (const auto data = gfs->read("sound/" + path)) {
                     try {
-                        music = mixer.play(path.ends_with(".mp3") ? formats::decode_mp3(*data) : formats::decode_wav(*data));
+                        formats::AudioClip clip = path.ends_with(".mp3") ? formats::decode_mp3(*data)
+                                                                         : formats::decode_wav(*data);
+                        int peak = 0;
+                        for (const std::int16_t s : clip.samples) {
+                            const int v = s < 0 ? -static_cast<int>(s) : static_cast<int>(s);
+                            if (v > peak) {
+                                peak = v;
+                            }
+                        }
+                        std::cout << "music: " << path << ": " << clip.frames() << " frames, " << clip.channels
+                                  << "ch at " << clip.sample_rate << " Hz, " << clip.seconds() << " s, peak " << peak
+                                  << "\n";
+                        music = mixer.play(clip);
                         std::cout << "music: playing " << path << " sound=" << music << "\n";
                         std::cout.flush();
                     } catch (const std::exception& e) {
@@ -18482,7 +18539,12 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             // The game's clock stops while the menu is up; the menu has its own.
             if (menu_open || creating) {
-                menu_clock += dt;
+                // At most a tenth of a second a frame, as the scene clock's
+                // below: the first frames' stalls (the music's decode, the
+                // first present) must not run the menu's particles on by
+                // whole seconds at once (4.75 s did, and drawing what they
+                // became closed the program).
+                menu_clock += std::min(dt, 0.1f);
             } else if (!paused()) {
                 // At most a tenth of a second a frame, as the original's
                 // Host_FilterTime keeps host_frametime (engine.dll 0x2008ba30:
