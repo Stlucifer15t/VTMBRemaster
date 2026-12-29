@@ -915,3 +915,37 @@ version downgrades; later APKs install as updates. CI prints `apksigner verify -
   the generated header compiles; `gles_device.cpp` passes a syntax/warning check against the
   Khronos GLES 3 headers. **Unverified:** the Android cross-compile and first phone run
   (CPython 2.1 on bionic and the game code's Android paths are the next things CI will tell).
+
+## 16. The menu close and the black screen, as the fourth phone run left them
+
+**Phone run 4** (2026-12-29, APK of run 52601650150, commit `607889b3`): the game reaches
+the main menu, draws a first frame whose offscreen readback has the menu in it
+(`nonblack=2043616/2592000`), presents and swaps successfully — and the screen stays
+black; a few seconds later the app closes by itself, with no sound heard.
+
+**The close, explained by the log.** Frame 2's raw dt was **4.75 s** (`menu: draw
+time=4.75439`): the first frame's music decode (`music: playing music/Vampire_Theme.mp3`)
+and present happened inside it. `menu_clock += dt` took all of it (the scene clock caps at
+0.1 s a frame; the menu clock did not), so the menu's particle systems advanced 4.75 s at
+once, spawned ~2000 quads, and the draw became hundreds of one-quad groups (each a
+`set_shader_data` of `glTexSubImage2D` + UBO updates). The log then ends mid-draw with **no
+`CRASH signal=` line**, so the process was killed from outside — an ANR or a watchdog — not
+signalled. The crash logger's own `module_base=0x0` also says its `/proc/self/maps` parse
+found nothing, so even a signalled crash would have logged useless offsets.
+
+Fixes (commit `63f47293`): the menu clock takes at most 0.1 s a frame, as the scene clock
+does; the crash logger finds the module base with `dladdr` on its own code (then
+`dl_iterate_phdr`, then the maps); a `frame: dt=...` line logs any raw dt over 0.5 s.
+
+**The black screen, narrowed.** The offscreen frame has the menu; the same shader-present
+path works on a pbuffer probe of this driver; the swap reports success. What has never been
+observed is the **window surface itself** with the new path (the one full-surface readback
+of the blit path returned zeros and was dropped for disturbing the driver). The next build
+probes five pixels of FB0 **before the swap** on the first frame and asks EGL for the
+surface's own size (the context was made at 2264x1026, the first frame drew at 2400x1080):
+non-zero probes with a black screen mean the draw landed and the problem is the surface's
+compositing; zeros mean it never reached FB0.
+
+**The sound.** The mixer reports a device and the music decoded, but nothing proved either.
+The log now carries the device's format, the decoded clip's length and peak sample, and a
+heartbeat every 30 s of mixed audio from the device's callback.
