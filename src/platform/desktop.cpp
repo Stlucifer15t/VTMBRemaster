@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <streambuf>
@@ -155,26 +156,46 @@ bool log_without_terminal([[maybe_unused]] const std::filesystem::path& log) {
         void emit() {
             // The audio device's callback logs from SDL's own thread (and the
             // job pool's workers can too), so lines are assembled one at a
-            // time.
+            // time. No flush per line: the Download copy lives on FUSE, where
+            // every flushed write is a round-trip through the FUSE daemon,
+            // and the game logs tens of lines a frame (the phone's seventh
+            // run: ~1.2-2 s a frame, much of it here). The file buffers batch
+            // the lines, and everything is flushed every so often instead.
             const std::lock_guard lock(mutex_);
             for (std::streambuf* sink : sinks_) {
                 sink->sputn(line_.data(), static_cast<std::streamsize>(line_.size()));
                 sink->sputc('\n');
-                sink->pubsync();
             }
             __android_log_print(ANDROID_LOG_INFO, "VTMBRemastered", "%s", line_.c_str());
             if (out_) {
                 out_->sputn(line_.data(), static_cast<std::streamsize>(line_.size()));
                 out_->sputc('\n');
-                out_->pubsync();
             }
             line_.clear();
+            const auto now = std::chrono::steady_clock::now();
+            if (++lines_since_flush_ >= 64 || now - last_flush_ > std::chrono::seconds(2)) {
+                flush();
+                last_flush_ = now;
+            }
         }
+        // Pushes the buffered lines to the files (not per line: per batch).
+        void flush() {
+            for (std::streambuf* sink : sinks_) {
+                sink->pubsync();
+            }
+            if (out_) {
+                out_->pubsync();
+            }
+            lines_since_flush_ = 0;
+        }
+
         std::streambuf* out_ = nullptr;
         std::vector<std::unique_ptr<std::ofstream>> files_;
         std::vector<std::streambuf*> sinks_;
         std::string line_;
         std::mutex mutex_;
+        int lines_since_flush_ = 0;
+        std::chrono::steady_clock::time_point last_flush_ = std::chrono::steady_clock::now();
     };
     (void)log;
     auto* tee = new AndroidTee();

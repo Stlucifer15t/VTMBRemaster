@@ -17098,7 +17098,7 @@ int run(const Options& given, Display& kept, Run& state) {
             frame_limiter.wait(interactive ? game::frame_interval(settings) : 0.0);
             const bool keep = window.poll_events();
             const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-            if (took > 0.5) {
+            if (took > 0.2) {
                 static int slow_next = 0;
                 if (slow_next++ < 20) {
                     std::cout << "frame: the limiter and the event poll took " << took << " s\n";
@@ -19536,6 +19536,7 @@ int run(const Options& given, Display& kept, Run& state) {
             bool ui_later = false;     // The HUD's.
             if (menu_open && menu_scene) {
                 crash_phase("menu point");
+                const Profile::Scope menu_point("menu point");
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
@@ -19547,6 +19548,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 crash_phase("menu scene draw call");
                 menu_scene->draw(*cmd, aspect, menu_time);
                 crash_phase("menu ui");
+                const Profile::Scope menu_ui("menu ui");
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
                 main_menu->draw(!load_open && !options_open && !mods_open && !(confirm_dialog && confirm_dialog->is_open()));
                 if (options_open) {
@@ -19568,7 +19570,10 @@ int run(const Options& given, Display& kept, Run& state) {
                     console_dialog->draw(wall_clock); // Over the menu (docs/UI.md#console).
                 }
                 crash_phase("menu ui draw");
-                ui_renderer->draw(*cmd);
+                {
+                    const Profile::Scope menu_ui_draw("menu ui draw");
+                    ui_renderer->draw(*cmd);
+                }
                 crash_phase("menu frame recorded");
             } else if (creating && sheet) {
                 // Black, then the sheet once there is a character, then the
