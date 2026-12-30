@@ -457,6 +457,7 @@ public:
     // Frame state, set by GlesDevice::begin_frame/end_frame.
     void reset_frame();
     void report_frame();
+    void upload_push(const void* bytes, std::size_t size);
     void set_window_target(GLuint fbo, std::uint32_t width, std::uint32_t height, std::uint32_t samples);
     void restore_window_target();
     void apply_vertex_layout();
@@ -500,11 +501,13 @@ public:
     // Per-frame push-constant UBO ring.
     std::vector<std::uint8_t> push_scratch_;
     std::size_t push_cursor_ = 0;
+    bool map_push_ = true; // Fall back permanently if the driver refuses mapping.
+    bool fresh_push_store_ = true;
 
     // CPU time inside GLES calls, not GPU elapsed time. No glFinish or
     // synchronous GPU query is added: distinguish uploads/driver stalls from
     // CPU scene preparation without forcing the behaviour being measured.
-    enum Call { PipelineCall, TexturesCall, VertexCall, PushCall, DataCall, BindDataCall, DrawCall, CallCount };
+    enum Call { PipelineCall, TexturesCall, VertexCall, PushCall, UploadCall, RangeCall, DataCall, BindDataCall, DrawCall, CallCount };
     struct CallStats { double ms = 0; std::uint64_t calls = 0; };
     struct CallTimer {
         CallStats* stats;
@@ -1826,7 +1829,7 @@ void GlesDevice::end_frame() {
 
 void GlesCommandList::reset_frame() {
     ++diagnostic_frame_;
-    measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 120 == 0;
+    measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 15 == 0;
     call_stats_ = {};
     data_bytes_ = data_upload_rows_ = triangles_ = push_wraps_ = 0;
     largest_target_w_ = largest_target_h_ = 0;
@@ -1842,6 +1845,7 @@ void GlesCommandList::reset_frame() {
     window_used_ = false;
     shader_data_blocks_.clear();
     push_cursor_ = 0;
+    fresh_push_store_ = true;
 }
 
 void GlesCommandList::report_frame() {
@@ -1852,13 +1856,13 @@ void GlesCommandList::report_frame() {
     std::cout << "gles: slow frame " << diagnostic_frame_ << " " << window_width_ << "x" << window_height_
               << " samples=" << window_samples_ << " elapsed_ms=" << elapsed
               << " largest_target=" << largest_target_w_ << "x" << largest_target_h_ << "\n";
-    static constexpr const char* names[] = {"pipeline", "textures", "vertex", "push", "shader_upload", "shader_bind", "draw"};
+    static constexpr const char* names[] = {"pipeline", "textures", "vertex", "push", "push_upload", "push_range", "shader_upload", "shader_bind", "draw"};
     std::cout << "gles: CPU call timings (ms/count):";
     for (std::size_t i = 0; i < call_stats_.size(); ++i) {
         std::cout << " " << names[i] << "=" << call_stats_[i].ms << "/" << call_stats_[i].calls;
     }
     std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_
-              << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
+              << " push_path=" << (map_push_ ? "mapped" : "subdata") << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
 }
 
 void GlesCommandList::set_window_target(GLuint fbo, std::uint32_t width, std::uint32_t height,
@@ -2030,14 +2034,6 @@ void GlesCommandList::push_constants(const void* data, std::uint32_t size) {
         fail("pipeline has no push constants");
     }
     const std::size_t block_size = std::max<std::size_t>(pipeline_->push_size(), size);
-    const std::size_t align = device_.uniform_align();
-    if (push_cursor_ + block_size > device_.push_capacity()) {
-        ++push_wraps_;
-        glFinish();
-        push_cursor_ = 0;
-    }
-    const std::size_t offset = push_cursor_;
-    push_cursor_ = (offset + block_size + align - 1) / align * align;
     push_scratch_.assign(block_size, 0);
     std::memcpy(push_scratch_.data(), data, size);
     if (pipeline_->row_major_push_matrix() && size >= sizeof(float) * 16) {
@@ -2051,11 +2047,63 @@ void GlesCommandList::push_constants(const void* data, std::uint32_t size) {
         }
         std::memcpy(push_scratch_.data(), row_major.data(), sizeof(row_major));
     }
-    glBindBuffer(GL_UNIFORM_BUFFER, device_.push_ubo());
-    glBufferSubData(GL_UNIFORM_BUFFER, static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(block_size),
-                    push_scratch_.data());
-    glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), static_cast<GLintptr>(offset),
-                      static_cast<GLsizeiptr>(block_size));
+    upload_push(push_scratch_.data(), block_size);
+}
+
+// GLES has no push constants. Stream each block into its own aligned range.
+// Orphan the store on first use each frame and on wrap: earlier draws retain
+// the old storage. Within a store the cursor only advances, so an unsynchronized
+// write never overlaps a submitted range. Unmap before issuing any draw.
+void GlesCommandList::upload_push(const void* bytes, std::size_t size) {
+    const std::size_t capacity = device_.push_capacity();
+    if (!size || size > capacity) {
+        fail("push constants exceed uniform stream capacity");
+    }
+    if (push_cursor_ > capacity - size) {
+        ++push_wraps_;
+        push_cursor_ = 0;
+        fresh_push_store_ = true;
+    }
+    const auto offset = static_cast<GLintptr>(push_cursor_);
+    const auto length = static_cast<GLsizeiptr>(size);
+    const std::size_t alignment = device_.uniform_align();
+    push_cursor_ = (push_cursor_ + size + alignment - 1) / alignment * alignment;
+    {
+        const CallTimer upload(measured(UploadCall));
+        glBindBuffer(GL_UNIFORM_BUFFER, device_.push_ubo());
+        if (fresh_push_store_) {
+            glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
+            if (glGetError() != GL_NO_ERROR) {
+                // Never issue unsynchronized writes if orphaning was unsuccessful.
+                map_push_ = false;
+                std::cerr << "gles: push store allocation error; using synchronized updates\n";
+            }
+            fresh_push_store_ = false;
+        }
+        if (map_push_) {
+            void* mapped = glMapBufferRange(GL_UNIFORM_BUFFER, offset, length,
+                                            GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+            if (mapped) {
+                std::memcpy(mapped, bytes, size);
+                if (glUnmapBuffer(GL_UNIFORM_BUFFER) != GL_TRUE) {
+                    // Unmap failure invalidates the store. Replace it before
+                    // falling back and rewrite the entire current block.
+                    glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
+                    map_push_ = false;
+                }
+            } else {
+                map_push_ = false;
+            }
+            if (!map_push_) {
+                std::cerr << "gles: push mapping failed; using synchronized updates, error=" << glGetError() << "\n";
+            }
+        }
+        if (!map_push_) {
+            glBufferSubData(GL_UNIFORM_BUFFER, offset, length, bytes);
+        }
+    }
+    const CallTimer binding(measured(RangeCall));
+    glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), offset, length);
 }
 
 ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t size) {
@@ -2295,17 +2343,8 @@ void GlesCommandList::draw_gamma(const GlesPipeline& pipeline, GLuint frame_text
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, frame_texture);
     glBindSampler(1, sampler.id());
-    const std::size_t align = device_.uniform_align();
-    if (push_cursor_ + 16 > device_.push_capacity()) {
-        glFinish();
-        push_cursor_ = 0;
-    }
-    const std::size_t offset = push_cursor_;
-    push_cursor_ = (offset + 16 + align - 1) / align * align;
     const float data[4] = {exponent, 0.0f, 0.0f, 0.0f};
-    glBindBuffer(GL_UNIFORM_BUFFER, device_.push_ubo());
-    glBufferSubData(GL_UNIFORM_BUFFER, static_cast<GLintptr>(offset), 16, data);
-    glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), static_cast<GLintptr>(offset), 16);
+    upload_push(data, sizeof(data));
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
