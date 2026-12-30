@@ -11,6 +11,8 @@ add_executable(openbl_tests
     main.cpp
     test_ain.cpp
     test_from_chars.cpp
+    test_frame_pacer.cpp
+    test_fps_overlay.cpp
     test_andrei.cpp
     test_andrei_blood.cpp
     test_hengeyokai.cpp
@@ -128,7 +130,7 @@ add_executable(openbl_tests
     test_wav.cpp)
 target_link_libraries(openbl_tests PRIVATE openbl::core openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script openbl::game openbl::modding doctest::doctest ZLIB::ZLIB openbl_options openbl_glm)
 # The renderer's headers alone (render/projection.hpp): the tests draw nothing.
-target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
+target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include ${PROJECT_SOURCE_DIR}/src/rhi/include)
 # Header-only render pieces (dynamic_light.hpp) without linking the renderer.
 target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
 # Include real std headers instead of doctest's forward declarations, which newer MSVC rejects.

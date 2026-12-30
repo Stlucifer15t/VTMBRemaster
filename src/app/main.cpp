@@ -24,6 +24,8 @@
 
 #include "camera.hpp"
 #include "drive.hpp"
+#include "fps_overlay.hpp"
+#include "frame_pacer.hpp"
 #include "render_thread.hpp"
 
 #include <random>
@@ -5236,7 +5238,10 @@ private:
         const glm::vec3 pvs_eye = v.pvs_eye.value_or(eye);
         const std::array<float, 4> kept = v.keep ? std::array<float, 4>{v.keep->x, v.keep->y, v.keep->z, v.keep->w}
                                                  : std::array<float, 4>{};
-        settings_.visibility = view_visibility({pvs_eye.x, pvs_eye.y, pvs_eye.z}, m, v.keep ? &kept : nullptr);
+        {
+            const Profile::Scope profile("view CPU: visibility");
+            settings_.visibility = view_visibility({pvs_eye.x, pvs_eye.y, pvs_eye.z}, m, v.keep ? &kept : nullptr);
+        }
         prop_settings.visibility = settings_.visibility;
         settings_.dynamic_lights = &frame_lights_;
         prop_settings.dynamic_lights = &frame_model_lights_;
@@ -5264,13 +5269,18 @@ private:
             // translucent; the particles and sprites as ever (client.dll's
             // DrawHelper, 0x1019a950, runs all of its passes).
             character_settings.feeding_victim = record_.feeding_victim;
-            record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
+            record_parallel(cmd, {[&](rhi::CommandList& c) {
+                                      const Profile::Scope profile("view CPU: world opaque");
+                                      world_->draw_opaque(c, m, settings_);
+                                  },
                                   [&](rhi::CommandList& c) {
+                                      const Profile::Scope profile("view CPU: props opaque");
                                       if (props_) {
                                           props_->draw_opaque(c, m, prop_settings);
                                       }
                                   },
                                   [&](rhi::CommandList& c) {
+                                      const Profile::Scope profile("view CPU: characters opaque");
                                       if (characters_) {
                                           characters_->draw_opaque(c, m, character_settings);
                                       }
@@ -5280,23 +5290,30 @@ private:
         }
         // The opaque renderers, each recorded on a thread of its own, run in
         // this order. The shadows go on the world and the static props, under characters.
-        record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
+        record_parallel(cmd, {[&](rhi::CommandList& c) {
+                                  const Profile::Scope profile("view CPU: world opaque");
+                                  world_->draw_opaque(c, m, settings_);
+                              },
                               [&](rhi::CommandList& c) {
+                                  const Profile::Scope profile("view CPU: props opaque");
                                   if (props_) {
                                       props_->draw_opaque(c, m, prop_settings);
                                   }
                               },
                               [&](rhi::CommandList& c) {
+                                  const Profile::Scope profile("view CPU: character shadows");
                                   if (characters_ && !v.cubemap) {
                                       characters_->draw_shadows(c, m, character_settings);
                                   }
                               },
                               [&](rhi::CommandList& c) {
+                                  const Profile::Scope profile("view CPU: characters opaque");
                                   if (characters_ && !v.cubemap) {
                                       characters_->draw_opaque(c, m, character_settings);
                                   }
                               },
                               [&](rhi::CommandList& c) {
+                                  const Profile::Scope profile("view CPU: ropes and detail props");
                                   if (ropes_) {
                                       ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false, record_.wind, record_.rope_shake);
                                   }
@@ -5417,6 +5434,7 @@ private:
                           const render::CharacterDrawSettings* character_settings,
                           const rhi::Texture* depth = nullptr, // For soft particles; null: none.
                           const rhi::RenderTarget* glass = nullptr) { // What glass_view_ is copied from; null: none.
+        const Profile::Scope profile("view CPU: translucent");
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
         // The 3-D skybox has an order of its own, and the water's reflection
@@ -14925,50 +14943,6 @@ VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
     return line;
 }
 
-// The time the game steps by each frame. The clock's intervals between
-// frames scatter about the display's (measured with vsync on a 144 Hz
-// display: 5.8 to 11.3 ms where each frame is shown 6.9 ms after the last),
-// and a game stepped by them moves unevenly across evenly shown frames: the
-// world judders as the player runs. So a frame steps by the mean of the
-// last twenty intervals, what that leaves owing to the clock paid back a
-// twentieth a frame (the game keeps time with its sound); an interval far
-// from the usual (a hitch, a load, the first frames) is taken as it is.
-class FramePacer {
-public:
-    float step(float raw) {
-        if (count_ >= 4) {
-            const float usual = mean();
-            if (raw > usual * 2.5f || raw < usual * 0.25f) {
-                count_ = 0;
-                owed_ = 0.0f;
-                return raw;
-            }
-        }
-        recent_[next_] = raw;
-        next_ = (next_ + 1) % recent_.size();
-        count_ = std::min(count_ + 1, recent_.size());
-        if (count_ < 4) {
-            return raw;
-        }
-        const float usual = mean();
-        const float used = usual + std::clamp(owed_ * 0.05f, -0.1f * usual, 0.1f * usual);
-        owed_ += raw - used;
-        return used;
-    }
-
-private:
-    float mean() const {
-        float sum = 0.0f;
-        for (std::size_t i = 0; i < count_; ++i) {
-            sum += recent_[i];
-        }
-        return sum / static_cast<float>(count_);
-    }
-    std::array<float, 20> recent_{};
-    std::size_t next_ = 0, count_ = 0;
-    float owed_ = 0.0f; // Clock time not yet stepped (negative: stepped ahead of it).
-};
-
 // The options' frame rate limit (fps_max): a frame starts no sooner than
 // the limit's interval after the one before, on a schedule, so the rate
 // holds on average; a frame later than a whole interval starts the
@@ -15747,6 +15721,8 @@ int run(const Options& given, Display& kept, Run& state) {
             // Vertical sync (OpenBL's): --no-vsync turns it off for the run,
             // and capture runs keep it on, as they were made.
             device->set_vsync(options.vsync && (settings.vsync || options.screenshot || options.shots));
+            std::cout << "options: video resolution=" << settings.screen_width << "x" << settings.screen_height
+                      << " show_fps=" << settings.show_fps << " preset=" << settings.graphics_preset << "\n";
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
             // --fov and capture runs keep theirs. A shot's and a track's
             // lenses are their own: the view they give back gets it.
@@ -17344,8 +17320,8 @@ int run(const Options& given, Display& kept, Run& state) {
                 ++profiled;
             }
             const auto now = std::chrono::steady_clock::now();
-            const float dt = fixed_step ? 1.0f / options.sequence_fps
-                                        : frame_pacer.step(std::chrono::duration<float>(now - last).count());
+            const float raw_dt = std::chrono::duration<float>(now - last).count();
+            const float dt = fixed_step ? 1.0f / options.sequence_fps : frame_pacer.step(raw_dt);
             last = now;
             if (dt > 0.5f) {
                 static int long_dts = 0;
@@ -17364,9 +17340,11 @@ int run(const Options& given, Display& kept, Run& state) {
                 frame_began = now;
             }
             run_time += dt;
-            // cl_showfps's rate, smoothed over about a third of a second.
-            if (dt > 0.0f) {
-                fps_rate = fps_rate == 0.0f ? 1.0f / dt : fps_rate + (1.0f / dt - fps_rate) * 0.1f;
+            // Measure real frame intervals, not the simulation's paced clock.
+            // Time-based smoothing responds promptly at 2 fps as well as 60.
+            if (raw_dt > 0.0f) {
+                const float weight = 1.0f - std::exp(-raw_dt / 0.35f);
+                fps_rate = fps_rate == 0.0f ? 1.0f / raw_dt : fps_rate + (1.0f / raw_dt - fps_rate) * weight;
             }
             // Capture runs take only the input their options give (--hold,
             // --menu-clicks): keys typed into the window while it records
@@ -19642,11 +19620,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (!settings.show_fps) {
                     return;
                 }
-                if (const render::UiFont* font = ui_renderer->font("Default")) {
-                    char buf[24];
-                    std::snprintf(buf, sizeof buf, "%d fps", static_cast<int>(std::lround(fps_rate)));
-                    ui_renderer->text(*font, 8.0f, 8.0f, buf, render::UiColor{1.0f, 1.0f, 1.0f, 1.0f});
-                }
+                draw_fps_overlay(*ui_renderer, fps_rate);
             };
             if (menu_open && menu_scene) {
                 crash_phase("menu point");
@@ -20265,7 +20239,13 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             {
                 // The rest of the frame, on the render thread.
-                if (ui_later) {
+                // A cinematic may have no HUD at all. The diagnostic overlay
+                // is independent, and comes after the cutscene's UI/fades.
+                if (settings.show_fps && !(menu_open && menu_scene)) {
+                    if (!ui_later) {
+                        ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
+                        ui_later = true;
+                    }
                     draw_fps();
                 }
                 Scene* const recorded = record_later ? scene.get() : nullptr;

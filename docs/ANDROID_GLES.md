@@ -949,3 +949,44 @@ compositing; zeros mean it never reached FB0.
 **The sound.** The mixer reports a device and the music decoded, but nothing proved either.
 The log now carries the device's format, the decoded clip's length and peak sample, and a
 heartbeat every 30 s of mixed audio from the device's callback.
+
+## 17. Reduced resolution, invisible FPS and the theatre cutscene (2026-12-30)
+
+The supplied `cc6f5b10e9ce4007/log.txt` has three appended launches. The first two
+start at **800x363**, becoming **800x360** after the surface settles; the last
+starts at **1200x544** and contains only menu work. The GLES resolution choice
+does size the offscreen frame. In the two theatre runs, 159 logged main-view
+samples have a median **434.63 ms** (range 354.71–1958.33 ms). Resolution alone
+has not solved the cutscene slowdown.
+
+**Measurement correction:** `Profile::Lap` measures CPU wall time, not GPU
+timestamps. A long `draw: main view` can include scene preparation, driver
+submission and synchronization. Calling the previous log proof of a fill-rate
+bottleneck was not justified. The next build adds `view CPU:` scopes for
+visibility, opaque world/props/characters, shadows, ropes/detail props and
+translucency, plus bounded `gles: CPU call timings` summaries for uploads,
+pipeline/texture/vertex changes and draws. Slow-frame summaries include actual
+frame size, samples, largest auxiliary target, upload bytes/rows, triangle count
+and push-ring wraps. No GPU waits or synchronous queries are added. These are
+CPU timings, including any driver blocking, not GPU execution timings.
+
+**Two FPS submission defects (code verified):** `text(..., y=8)` uses a baseline,
+not a top edge, so larger glyphs can be clipped; requesting a missing `Default`
+scheme font draws nothing. Also, the game only added FPS when `ui_later` was
+already true; cinematics can omit the HUD entirely. The diagnostic now uses
+font-independent red bitmap glyphs on a dark panel, sized relative to the frame
+height, drawn even without a HUD and unaffected by HUD opacity. Its rate is
+measured from raw wall-clock intervals, not the simulation's smoothed `dt`.
+
+**Clock defect (reproduced in a standalone test):** outlier resets cleared the
+sample count but not the circular write index. During refill, `mean()` read the
+first four entries even when the new samples were written elsewhere. Feeding a
+76.5 s load followed by 0.43 s frames reproduced a false 19.4475 s step every
+fifth frame, matching the repeated ~19 s steps in the log. Resetting the write
+index fixes the recurring stale-history steps. This does not account for the
+separately measured render cost. Tests cover resets at every ring offset and
+the overlay's colour, bounds, size and opacity restoration at three frame sizes.
+
+Phone visual verification and the detailed render breakdown remain pending.
+No game APK was launched during this investigation; the original log and game
+assets were not modified.

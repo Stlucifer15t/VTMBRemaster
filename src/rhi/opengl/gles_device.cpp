@@ -456,6 +456,7 @@ public:
 
     // Frame state, set by GlesDevice::begin_frame/end_frame.
     void reset_frame();
+    void report_frame();
     void set_window_target(GLuint fbo, std::uint32_t width, std::uint32_t height, std::uint32_t samples);
     void restore_window_target();
     void apply_vertex_layout();
@@ -499,6 +500,31 @@ public:
     // Per-frame push-constant UBO ring.
     std::vector<std::uint8_t> push_scratch_;
     std::size_t push_cursor_ = 0;
+
+    // CPU time inside GLES calls, not GPU elapsed time. No glFinish or
+    // synchronous GPU query is added: distinguish uploads/driver stalls from
+    // CPU scene preparation without forcing the behaviour being measured.
+    enum Call { PipelineCall, TexturesCall, VertexCall, PushCall, DataCall, BindDataCall, DrawCall, CallCount };
+    struct CallStats { double ms = 0; std::uint64_t calls = 0; };
+    struct CallTimer {
+        CallStats* stats;
+        std::chrono::steady_clock::time_point start;
+        explicit CallTimer(CallStats* s) : stats(s), start(s ? std::chrono::steady_clock::now()
+                                                          : std::chrono::steady_clock::time_point{}) {}
+        ~CallTimer() {
+            if (stats) {
+                stats->ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                ++stats->calls;
+            }
+        }
+    };
+    CallStats* measured(Call c) { return measure_calls_ ? &call_stats_[c] : nullptr; }
+    std::array<CallStats, CallCount> call_stats_{};
+    std::chrono::steady_clock::time_point frame_start_;
+    std::uint64_t diagnostic_frame_ = 0, slow_reports_ = 0, data_bytes_ = 0, data_upload_rows_ = 0;
+    std::uint64_t triangles_ = 0, push_wraps_ = 0;
+    std::uint32_t largest_target_w_ = 0, largest_target_h_ = 0;
+    bool measure_calls_ = true;
 };
 
 // Clears an FBO's color and/or depth without disturbing the caller's state.
@@ -1451,6 +1477,11 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
         size = {w, std::max(1u, static_cast<std::uint32_t>(
                                      std::lround(static_cast<double>(w) * size.second / size.first)))};
     }
+    if (width_ != size.first || height_ != size.second) {
+        std::cout << "gles: frame size " << size.first << "x" << size.second
+                  << "; surface " << surface_w_ << "x" << surface_h_
+                  << "; requested " << frame_w_ << "x" << frame_h_ << "\n";
+    }
     width_ = size.first;
     height_ = size.second;
     if (width_ == 0 || height_ == 0) {
@@ -1790,9 +1821,16 @@ void GlesDevice::end_frame() {
         std::cout.flush();
     }
     check_gl("end_frame");
+    list_.report_frame();
 }
 
 void GlesCommandList::reset_frame() {
+    ++diagnostic_frame_;
+    measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 120 == 0;
+    call_stats_ = {};
+    data_bytes_ = data_upload_rows_ = triangles_ = push_wraps_ = 0;
+    largest_target_w_ = largest_target_h_ = 0;
+    frame_start_ = std::chrono::steady_clock::now();
     pipeline_ = nullptr;
     bind_group_ = nullptr;
     vertex_buffer_ = nullptr;
@@ -1804,6 +1842,23 @@ void GlesCommandList::reset_frame() {
     window_used_ = false;
     shader_data_blocks_.clear();
     push_cursor_ = 0;
+}
+
+void GlesCommandList::report_frame() {
+    const double elapsed = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - frame_start_).count();
+    if (!measure_calls_ || elapsed < 100.0) return;
+    ++slow_reports_;
+    std::cout << "gles: slow frame " << diagnostic_frame_ << " " << window_width_ << "x" << window_height_
+              << " samples=" << window_samples_ << " elapsed_ms=" << elapsed
+              << " largest_target=" << largest_target_w_ << "x" << largest_target_h_ << "\n";
+    static constexpr const char* names[] = {"pipeline", "textures", "vertex", "push", "shader_upload", "shader_bind", "draw"};
+    std::cout << "gles: CPU call timings (ms/count):";
+    for (std::size_t i = 0; i < call_stats_.size(); ++i) {
+        std::cout << " " << names[i] << "=" << call_stats_[i].ms << "/" << call_stats_[i].calls;
+    }
+    std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_
+              << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
 }
 
 void GlesCommandList::set_window_target(GLuint fbo, std::uint32_t width, std::uint32_t height,
@@ -1929,6 +1984,7 @@ void GlesCommandList::apply_pipeline_state() {
 }
 
 void GlesCommandList::set_pipeline(const Pipeline& pipeline) {
+    const CallTimer timer(measured(PipelineCall));
     pipeline_ = &static_cast<const GlesPipeline&>(pipeline);
     if (!target_active_) {
         window_used_ = true;
@@ -1937,6 +1993,7 @@ void GlesCommandList::set_pipeline(const Pipeline& pipeline) {
 }
 
 void GlesCommandList::set_bind_group(const BindGroup& group) {
+    const CallTimer timer(measured(TexturesCall));
     bind_group_ = &static_cast<const GlesBindGroup&>(group);
     const auto& textures = bind_group_->textures();
     for (std::size_t i = 0; i < textures.size(); ++i) {
@@ -1945,6 +2002,7 @@ void GlesCommandList::set_bind_group(const BindGroup& group) {
 }
 
 void GlesCommandList::set_vertex_buffer(const Buffer& buffer, std::size_t offset) {
+    const CallTimer timer(measured(VertexCall));
     vertex_buffer_ = &static_cast<const GlesBuffer&>(buffer);
     vertex_offset_ = offset;
     if (pipeline_) {
@@ -1958,6 +2016,7 @@ void GlesCommandList::set_index_buffer(const Buffer& buffer, std::size_t offset)
 }
 
 void GlesCommandList::push_constants(const void* data, std::uint32_t size) {
+    const CallTimer timer(measured(PushCall));
     if (!pipeline_) {
         fail("no pipeline bound");
     }
@@ -1973,6 +2032,7 @@ void GlesCommandList::push_constants(const void* data, std::uint32_t size) {
     const std::size_t block_size = std::max<std::size_t>(pipeline_->push_size(), size);
     const std::size_t align = device_.uniform_align();
     if (push_cursor_ + block_size > device_.push_capacity()) {
+        ++push_wraps_;
         glFinish();
         push_cursor_ = 0;
     }
@@ -1999,6 +2059,8 @@ void GlesCommandList::push_constants(const void* data, std::uint32_t size) {
 }
 
 ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t size) {
+    const CallTimer timer(measured(DataCall));
+    data_bytes_ += size;
     if (!pipeline_) {
         fail("no pipeline bound");
     }
@@ -2024,6 +2086,7 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
         const std::uint8_t* base = static_cast<const std::uint8_t*>(data);
         std::size_t ty = 0;
         while (remaining > 0) {
+            ++data_upload_rows_;
             const std::size_t row_texels = std::min<std::size_t>(remaining, 1024);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(ty), static_cast<GLsizei>(row_texels), 1,
                             GL_RGBA_INTEGER, GL_UNSIGNED_INT, base);
@@ -2044,6 +2107,7 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
 }
 
 void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
+    const CallTimer timer(measured(BindDataCall));
     if (!pipeline_) {
         fail("no pipeline bound");
     }
@@ -2072,6 +2136,8 @@ void GlesCommandList::set_scissor(std::int32_t x, std::int32_t y, std::uint32_t 
 }
 
 void GlesCommandList::draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t vertex_offset) {
+    const CallTimer timer(measured(DrawCall));
+    triangles_ += index_count / 3;
     if (!pipeline_) {
         fail("no pipeline bound");
     }
@@ -2096,6 +2162,11 @@ void GlesCommandList::begin_render_target(const RenderTarget& target, const floa
         fail("render target already active");
     }
     const auto& t = static_cast<const GlesRenderTarget&>(target);
+    if (static_cast<std::uint64_t>(t.width()) * t.height() >
+        static_cast<std::uint64_t>(largest_target_w_) * largest_target_h_) {
+        largest_target_w_ = t.width();
+        largest_target_h_ = t.height();
+    }
     target_ = &t;
     target_active_ = true;
     current_fbo_ = t.draw_fbo();
