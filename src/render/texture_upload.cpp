@@ -4,7 +4,10 @@
 #include "openbl/formats/image_decode.hpp"
 #include "openbl/formats/image_encode.hpp"
 
+#include "openbl/render/astc_cache.hpp"
 #include <algorithm>
+#include <atomic>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -72,6 +75,22 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
     if (native && faces == 1) {
         return out;
     }
+    // Hash the selected frame's actual source bytes, including every available face and mip.
+    // Skip tiny textures: their conversion costs less than a filesystem transaction.
+    const bool cacheable = astc && std::uint64_t{desc.width} * desc.height * faces >= 4096 && astc_cache().enabled();
+    std::uint64_t key = 0;
+    if (cacheable) {
+        const std::array<std::uint32_t, 5> layout{desc.width, desc.height, desc.mip_levels, faces,
+                                                  static_cast<std::uint32_t>(h.format)};
+        key = AstcCache::hash(std::as_bytes(std::span(layout)));
+        std::vector<std::size_t> sizes;
+        for (std::uint32_t m = first; m < h.mip_count; ++m) {
+            sizes.push_back(std::size_t{16} * faces * ((vtf.mip_width(m)+3)/4) * ((vtf.mip_height(m)+3)/4));
+            for (std::uint32_t face = 0; face < faces; ++face)
+                key = AstcCache::hash(vtf.image(m, frame, face), key);
+        }
+        if (astc_cache().read(key, sizes, out.blocks)) return out;
+    }
     // The transcode's own cost, for the first textures only: the encode runs
     // on the thread that loads the texture, and a slow one is a frame's hitch
     // (the phone's frames already stall; this tells whether ASTC adds to it).
@@ -88,8 +107,9 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
                 const auto rgba =
                     formats::decode_to_rgba8(h.format, image, vtf.mip_width(m), vtf.mip_height(m));
                 if (astc) {
-                    const auto encoded = formats::encode_astc4x4(rgba, vtf.mip_width(m), vtf.mip_height(m));
-                    block.insert(block.end(), encoded.begin(), encoded.end());
+                    auto encoded = formats::encode_astc4x4(rgba, vtf.mip_width(m), vtf.mip_height(m));
+                    if (faces == 1) block = std::move(encoded);
+                    else block.insert(block.end(), encoded.begin(), encoded.end());
                 } else {
                     block.insert(block.end(), rgba.begin(), rgba.end());
                 }
@@ -98,9 +118,9 @@ PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame,
         out.blocks.push_back(std::move(block));
     }
     if (astc) {
-        static int transcoded_logged = 0;
-        if (transcoded_logged < 12) {
-            ++transcoded_logged;
+        if (cacheable) astc_cache().write(key, out.blocks);
+        static std::atomic<unsigned> transcoded_logged{0};
+        if (transcoded_logged.fetch_add(1) < 12) {
             std::cout << "textures: " << desc.width << "x" << desc.height << " mips=" << desc.mip_levels
                       << " faces=" << faces << " transcoded to ASTC 4x4 in "
                       << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - transcode_began).count()

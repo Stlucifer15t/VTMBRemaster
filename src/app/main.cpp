@@ -51,6 +51,7 @@
 #include "openbl/render/particle_renderer.hpp"
 #include "openbl/render/rain_renderer.hpp"
 #include "openbl/render/texture_upload.hpp"
+#include "openbl/render/astc_cache.hpp"
 #include "openbl/render/projection.hpp"
 #include "openbl/render/prop_renderer.hpp"
 #include "openbl/render/sky_renderer.hpp"
@@ -15614,6 +15615,19 @@ int run(const Options& given, Display& kept, Run& state) {
         // The Renderer combo shows what this run uses (its choice is kept in
         // backend.txt, not config.cfg: the device is made before any is read).
         settings.graphics_backend = use_gles ? 0 : 1;
+#ifdef __ANDROID__
+        const auto configure_texture_cache = [&] {
+            constexpr unsigned budgets[] = {0, 128, 256, 512};
+            if (const char* path = SDL_GetAndroidCachePath(); path && *path) {
+                const unsigned mib = budgets[std::clamp(settings.texture_cache, 0, 3)];
+                render::astc_cache().configure(std::filesystem::path(path) / "vtmb-astc", mib * 1024u * 1024u,
+                                               settings.clear_texture_cache);
+                std::cout << "texture cache: budget_mib=" << mib << " enabled=" << render::astc_cache().enabled() << "\n";
+            }
+            settings.clear_texture_cache = false;
+        };
+        configure_texture_cache();
+#endif
         g_bindings = &bindings;
         g_console = &console;
         auto save_config = [&]() {
@@ -15849,6 +15863,12 @@ int run(const Options& given, Display& kept, Run& state) {
             if (loaded) {
                 loading->finish();
                 std::cout << "load: " << loading->times() << "\n";
+#ifdef __ANDROID__
+                const auto cache_stats = render::astc_cache().take_stats();
+                std::cout << "texture cache: hits=" << cache_stats.hits << " misses=" << cache_stats.misses
+                          << " reused_bytes=" << cache_stats.bytes << " writes=" << cache_stats.writes
+                          << " errors=" << cache_stats.errors << " io_ms=" << cache_stats.io_ms << "\n";
+#endif
                 if (loading_screen) {
                     loading_screen->fade_out();
                 }
@@ -17794,6 +17814,10 @@ int run(const Options& given, Display& kept, Run& state) {
                         case ui::OptionsDialog::Action::Ok: {
                             const game::Settings before = settings;
                             settings = options_dialog->settings();
+#ifdef __ANDROID__
+                            if (settings.texture_cache != before.texture_cache || settings.clear_texture_cache)
+                                configure_texture_cache();
+#endif
                             bindings = options_dialog->bindings();
                             // The window moves only if its options did (not
                             // back over a size dragged since).

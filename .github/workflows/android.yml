@@ -308,7 +308,7 @@ jobs:
           cmake --build build/desktop --target openbl_bridge_tests openbl_touch_tests 2>&1 | tee -a ci.log
           build/desktop/tests/openbl_touch_tests
           build/desktop/tests/openbl_bridge_tests --test-case='BLSE:*' 2>&1 | tee -a ci.log
-          build/desktop/tests/openbl_bridge_tests --test-case='ASTC 4x4*,FPS overlay:*,Cutscene progress:*,Scripted sequences:*,Camera tracks:*' 2>&1 | tee -a ci.log
+          build/desktop/tests/openbl_bridge_tests --test-case='ASTC cache:*,ASTC 4x4*,FPS overlay:*,Cutscene progress:*,Scripted sequences:*,Camera tracks:*' 2>&1 | tee -a ci.log
 
       # The backends are chosen by which sources go into openbl_rhi
       # (src/rhi/CMakeLists.txt), so the objects are the evidence.

@@ -261,6 +261,10 @@ private:
     std::size_t missing_textures_ = 0;
     // prefetch's materials and textures until they are used (nullopt: no such file).
     bool prefetching_ = false;
+    std::unordered_map<std::string, std::string> next_texture_;
+    void prefetch_pair(const std::string& path);
+    std::size_t paired_reads_ = 0, paired_hits_ = 0;
+    std::string lookahead_;
     std::unordered_map<std::string, std::optional<formats::Material>> prefetched_materials_;
     std::unordered_map<std::string, std::optional<formats::VtfTexture>> prefetched_textures_;
     std::unordered_map<std::string, PreparedTexture> prefetched_uploads_; // Their textures, decoded.

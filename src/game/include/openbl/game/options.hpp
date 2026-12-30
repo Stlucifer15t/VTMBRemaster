@@ -79,6 +79,8 @@ struct Settings {
     // Kept in backend.txt beside gamedir.txt in the user folder, for it is
     // read before any config.cfg is (the device is made first).
     int graphics_backend = 0;
+    int texture_cache = 2;
+    bool clear_texture_cache = false; // One-shot request; never persisted.
     // OpenBL's: vertical sync (saved as mat_vsync; the original syncs unless
     // started with -mat_novsync).
     bool vsync = true;

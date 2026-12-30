@@ -302,6 +302,10 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 combo(600, 148, "", "Preset", s.graphics_preset,
                       {"Very low", "Low", "Medium", "High"}),                  // OpenBL's: sets the Visual page at once.
                 check(600, 124, "", "Show FPS", s.show_fps),                   // OpenBL's: the rate atop the view.
+#ifdef __ANDROID__
+                combo(40, 268, "", "Texture cache", s.texture_cache, {"Off", "128 MiB", "256 MiB", "512 MiB"}),
+                check(340, 284, "", "Clear cache on OK", s.clear_texture_cache),
+#endif
                 combo(600, 220, "", "Renderer", s.graphics_backend,
                       {"OpenGL ES", "Vulkan"})}; // OpenBL's: the next start's; Vulkan uses the system driver.
     }

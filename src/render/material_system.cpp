@@ -302,15 +302,13 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
             prefetched_materials_.emplace(round_keys[i], std::move(*read[i]));
         }
     }
-    // On devices without BC support, prepare_vtf transcodes each DXT texture
-    // to ASTC 4x4 (or decodes it to RGBA8). Prefetching all of a map's textures
-    // together would retain both their assembled VTFs and those copies while
-    // the renderers upload them. Keep material prefetching, but let texture()
-    // read, transcode and upload each texture only when the renderer needs it.
+    // On transcoding devices retain just the next candidate, never an entire map's decoded data.
     if (!device_.supports_format(rhi::Format::BC1_UNorm) ||
         !device_.supports_format(rhi::Format::BC2_UNorm) ||
         !device_.supports_format(rhi::Format::BC3_UNorm)) {
-        std::cout << "textures: deferring bulk prefetch (device lacks BC texture support)\n";
+        if (core::JobPool::shared().workers()) {
+            for (std::size_t i = 1; i < paths.size(); ++i) next_texture_.emplace(paths[i-1], paths[i]);
+        }
         return;
     }
     // Read, and decoded for the device (upload_vtf's first step).
@@ -339,7 +337,63 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
     }
 }
 
+void MaterialSystem::prefetch_pair(const std::string& path) {
+    if (next_texture_.empty()) return;
+    // Stop speculating when the renderer visits materials in an unrelated order.
+    if (paired_reads_ >= 32 && paired_hits_ * 4 < paired_reads_ && path != lookahead_) return;
+    if (path == lookahead_) {
+        ++paired_hits_;
+        lookahead_.clear();
+        return;
+    }
+    if (prefetched_textures_.contains(path)) return;
+    const auto next = next_texture_.find(path);
+    if (next == next_texture_.end()) return;
+    const auto& other = next->second;
+    if (textures_.contains(other) || prefetched_textures_.contains(other) || cubemap_paths_.contains(other)) return;
+    if (!lookahead_.empty()) {
+        prefetched_textures_.erase(lookahead_);
+        prefetched_uploads_.erase(lookahead_);
+        lookahead_.clear();
+    }
+    // Read two files at most. Source sizes are unknown until the TTH/TTZ pair is assembled.
+    // Never speculate on conversion of a large, animated or multi-face image.
+    std::optional<formats::VtfTexture> pair[2];
+    ++paired_reads_;
+    core::JobPool::shared().parallel_for(2, [&](std::size_t i) {
+        try {
+            pair[i] = load_vtf(assets_, i ? other : path);
+        } catch (const std::exception&) {
+            // Demand loading retries and reports malformed files.
+        }
+    });
+    const auto small = [](const formats::VtfTexture& v) {
+        return v.face_count() == 1 && v.header().frame_count == 1 && v.expected_size() <= 2 * 1024 * 1024 &&
+               std::uint64_t{v.header().width} * v.header().height <= 512 * 512;
+    };
+    if (pair[0] && pair[1] && small(*pair[0]) && small(*pair[1]) && !cubemap_paths_.contains(path)) {
+        std::optional<PreparedTexture> prepared[2];
+        core::JobPool::shared().parallel_for(2, [&](std::size_t i) {
+            try {
+                prepared[i] = prepare_vtf(*pair[i], 0, &device_);
+            } catch (const std::exception&) {
+            }
+        });
+        if (prepared[0]) prefetched_uploads_.emplace(path, std::move(*prepared[0]));
+        if (prepared[1]) prefetched_uploads_.emplace(other, std::move(*prepared[1]));
+    }
+    if (pair[0]) prefetched_textures_.emplace(path, std::move(pair[0]));
+    if (pair[1] && small(*pair[1])) {
+        lookahead_ = other;
+        prefetched_textures_.emplace(other, std::move(pair[1]));
+    }
+}
+
 void MaterialSystem::end_prefetch() {
+    if (paired_reads_) std::cout << "textures: paired_reads=" << paired_reads_ << " lookahead_hits=" << paired_hits_ << "\n";
+    paired_reads_ = paired_hits_ = 0;
+    next_texture_.clear();
+    lookahead_.clear();
     prefetching_ = false;
     prefetched_materials_.clear();
     prefetched_textures_.clear();
@@ -354,6 +408,7 @@ const rhi::Texture* MaterialSystem::texture(const std::string& path) {
     }
     std::unique_ptr<rhi::Texture> tex;
     try {
+        if (prefetching_) prefetch_pair(path);
         if (auto vtf = read_vtf(path)) {
             if (auto prepared = prefetched_uploads_.extract(path)) {
                 tex = upload_prepared(device_, *vtf, prepared.mapped());
