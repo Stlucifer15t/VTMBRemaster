@@ -2135,6 +2135,34 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
             return;
         }
     }
+    // Find the first drawable range before binding materials or streaming
+    // constants. Continue from there so each run is tested just once.
+    const auto* vis = settings.visibility;
+    const auto visible = [vis](const Batch::Run& run) {
+        return vis->box(run.mins, run.maxs) &&
+               (vis->sees_all_clusters() || run.clusters.empty() ||
+                std::any_of(run.clusters.begin(), run.clusters.end(),
+                            [vis](std::int32_t c) { return vis->cluster(c); }));
+    };
+    auto next = batch.runs.end();
+    std::uint32_t first = batch.first_index, count = batch.index_count;
+    if (vis && !batch.runs.empty()) {
+        // A moved brush (e.g. an open door) no longer occupies its original
+        // clusters. Test its transformed box and draw the whole brush.
+        if (const auto moved = moved_box(batch)) {
+            if (!vis->box(moved->first, moved->second)) {
+                return;
+            }
+        } else {
+            next = std::find_if(batch.runs.begin(), batch.runs.end(), visible);
+            if (next == batch.runs.end()) {
+                return;
+            }
+            first = next->first_index;
+            count = next->index_count;
+            ++next;
+        }
+    }
     const GlassView* view = settings.glass && settings.glass->scene && pane(batch) ? settings.glass : nullptr;
     const rhi::Pipeline& pipeline = view                         ? *pane_pipelines_[m.no_cull ? 1 : 0]
                                     : batch.decal                ? *decal_pipelines_[m.modulate ? 1 : 0]
@@ -2192,30 +2220,10 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         cmd.set_bind_group(batch.current_bind_group());
     }
     cmd.push_constants(&pc, sizeof(pc));
-    const formats::ViewVisibility* vis = settings.visibility;
-    if (!vis || batch.runs.empty()) {
-        cmd.draw_indexed(batch.index_count, batch.first_index);
-        return;
-    }
-    // A brush entity the simulation has moved (a door swung open) is not
-    // where its runs' boxes and clusters were found: it is culled by its
-    // box moved with it, against the frustum alone. (Culled as in the map,
-    // an open door vanished whenever its doorway was out of view.)
-    if (const auto moved = moved_box(batch)) {
-        if (vis->box(moved->first, moved->second)) {
-            cmd.draw_indexed(batch.index_count, batch.first_index);
-        }
-        return;
-    }
-    // The visible runs, adjacent ones merged into one draw.
-    std::uint32_t first = 0, count = 0;
-    for (const Batch::Run& run : batch.runs) {
-        bool visible = vis->box(run.mins, run.maxs);
-        if (visible && !vis->sees_all_clusters()) {
-            visible = run.clusters.empty() || std::any_of(run.clusters.begin(), run.clusters.end(),
-                                                         [&](std::int32_t c) { return vis->cluster(c); });
-        }
-        if (!visible) {
+    // Merge adjacent visible runs in their original order.
+    for (; next != batch.runs.end(); ++next) {
+        const Batch::Run& run = *next;
+        if (!visible(run)) {
             continue;
         }
         if (count > 0 && first + count == run.first_index) {
