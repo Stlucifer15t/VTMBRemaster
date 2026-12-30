@@ -10,6 +10,7 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/game/script_walk_progress.hpp"
 #include "openbl/sim/scripted.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -60,6 +61,7 @@ private:
         bool shielded = false;
         bool planted = false; // On the mark, turning as it faces.
         NpcWalk walk;
+        ScriptWalkProgress walk_progress;
         float retry_at = 0;
         int tries = 0;     // At a way to the mark.
         float fall_speed = 0; // Falling to the mark (0: not).

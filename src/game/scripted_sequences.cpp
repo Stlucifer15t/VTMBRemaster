@@ -378,6 +378,21 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
                 }
             } else {
                 arrived = npc_walk_to(world, actions, graph_, npc, p.walk, mark, activity, kReach, time, dt);
+                // A forced cinematic walk can make sideways steps forever:
+                // npc_walk_to's per-step blocked timer then never expires.
+                // The theatre's exit cancels its walker after 29 seconds;
+                // without OnEndSequence the next camera never starts.
+                // Use the existing retry/plant-on-mark recovery, not a scene
+                // skip. Leave ordinary AI, custom falls and interruptible
+                // walks alone; only a cinematic holding the player needs it.
+                if (!custom && !script.interruptible() && world.player_controller() != sim::kNoEntity &&
+                    arrived && !*arrived) {
+                    const auto now = npc.position();
+                    if (p.walk_progress.stalled(std::hypot(mark[0] - now[0], mark[1] - now[1]), dt)) {
+                        log_.push_back(name_of(script) + ": " + name_of(npc) + " made no progress; retrying the mark");
+                        arrived = std::nullopt;
+                    }
+                }
             }
             p.number = Shown::of(actions, id);
             if (!arrived) {
@@ -385,6 +400,8 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
                 // tries it is put on the mark all the same (OpenBL's, so
                 // that what waits for the script goes on).
                 idle();
+                p.walk = {};
+                p.walk_progress = {};
                 if (++p.tries < kTriesBeforePlanting) {
                     p.retry_at = time + 1.5f;
                     return;

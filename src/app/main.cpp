@@ -17329,6 +17329,10 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             return true;
         };
+        std::string performance_map;
+        double performance_seconds = 0;
+        float performance_worst = 0;
+        unsigned performance_frames = 0;
         while (next_frame()) {
             if (gfs && (changes_asked || (change_line && std::chrono::steady_clock::now() - changes_looked > std::chrono::milliseconds(300)))) {
                 changes_looked = std::chrono::steady_clock::now();
@@ -17358,6 +17362,33 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             const auto now = std::chrono::steady_clock::now();
             const float raw_dt = std::chrono::duration<float>(now - last).count();
+            // Whole-frame wall time, including the limiter and presentation,
+            // not just GLES submission. Keep a bounded summary past the first
+            // forty profiling frames, so long cutscenes can be compared.
+            if (interactive && session && !menu_open && !creating && !window_pauses()) {
+                if (performance_map != session->map()) {
+                    performance_map = session->map(); // Exclude this map's load.
+                    performance_seconds = 0;
+                    performance_worst = 0;
+                    performance_frames = 0;
+                } else if (raw_dt > 0) {
+                    performance_seconds += raw_dt;
+                    performance_worst = std::max(performance_worst, raw_dt);
+                    ++performance_frames;
+                    if (performance_seconds >= 10) {
+                        std::cout << "performance: map=" << performance_map << " frames=" << performance_frames
+                                  << " fps=" << performance_frames / performance_seconds
+                                  << " mean_ms=" << 1000 * performance_seconds / performance_frames
+                                  << " worst_ms=" << 1000 * performance_worst
+                                  << " render=" << device->frame_width() << "x" << device->frame_height() << "\n";
+                        performance_seconds = 0;
+                        performance_worst = 0;
+                        performance_frames = 0;
+                    }
+                }
+            } else {
+                performance_map.clear(); // Don't mix menu/pause time into play.
+            }
             const float dt = fixed_step ? 1.0f / options.sequence_fps : frame_pacer.step(raw_dt);
             last = now;
             if (dt > 0.5f) {

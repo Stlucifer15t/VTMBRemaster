@@ -307,6 +307,7 @@ jobs:
           set -o pipefail
           cmake --build build/desktop --target openbl_bridge_tests 2>&1 | tee -a ci.log
           build/desktop/tests/openbl_bridge_tests --test-case='BLSE:*' 2>&1 | tee -a ci.log
+          build/desktop/tests/openbl_bridge_tests --test-case='Cutscene progress:*,Scripted sequences:*,Camera tracks:*' 2>&1 | tee -a ci.log
 
       # The backends are chosen by which sources go into openbl_rhi
       # (src/rhi/CMakeLists.txt), so the objects are the evidence.
