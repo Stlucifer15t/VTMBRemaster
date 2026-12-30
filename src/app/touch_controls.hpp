@@ -1,6 +1,7 @@
 #pragma once
 #include "openbl/platform/window.hpp"
 #include "openbl/render/ui_renderer.hpp"
+#include "openbl/game/touch_layout.hpp"
 #include "touch_art.hpp"
 #include <SDL3/SDL.h>
 #include <map>
@@ -17,6 +18,7 @@ struct Controls {
     struct Button {
         Icon icon;
         float x, y, r;
+        float opacity = 1;
     };
     struct Finger {
         Button button;
@@ -30,6 +32,8 @@ struct Controls {
     std::vector<Option> choices;
     std::unique_ptr<rhi::Texture> atlas;
     float width = 2;
+    float swipe_gain = 1;
+    game::TouchLayout custom_layout{};
     bool crouch = false, hack = false;
     Icon picker = Count;
     int page = 0, selected = -1;
@@ -85,15 +89,13 @@ struct Controls {
             if (mode == Computer)
                 buttons.push_back({Terminal, width - 0.24f, 0.09f, 0.068f});
         } else if (mode == Play) {
-            buttons = {
-                {Claw, width - .224f, .701f, .113f},    {Fangs, width - .403f, .635f, .081f},
-                {Blood, width - .288f, .501f, .089f},   {hack ? Terminal : Use, width - .105f, .511f, .073f},
-                {Leap, width - .092f, .865f, .073f},    {Sneak, width - .39f, .843f, .072f},
-                {Arsenal, width - .493f, .423f, .077f}, {Reload, width - .112f, .347f, .064f},
-                {Pause, width - .102f, .088f, .058f},   {Pack, width - .239f, .088f, .058f},
-                {Sheet, width - .376f, .088f, .058f},   {Console, .112f, .165f, .058f},
-                {View, width - .514f, .088f, .06f},
-                {Cast, width - .577f, .661f, .079f}};
+            const Icon icons[] = {Claw, Fangs, Blood, hack ? Terminal : Use, Leap, Sneak, Arsenal, Reload,
+                                  Pause, Pack, Sheet, Console, View, Cast};
+            static_assert(std::size(icons) == game::kTouchButtons.size());
+            for (std::size_t i = 0; i < game::kTouchButtons.size(); ++i) {
+                const auto b = game::place_touch_button(i, custom_layout[i], width);
+                buttons.push_back({icons[i], b.x, b.y, b.radius, b.opacity});
+            }
         }
     }
     static const char* action(Icon icon) {
@@ -240,7 +242,7 @@ struct Controls {
             auto icon = f.button.icon;
             if (e.type != SDL_EVENT_FINGER_CANCELED) {
                 if (icon == Count)
-                    input.touch_look((x - f.x) * 1350, (y - f.y) * 1350);
+                    input.touch_look((x - f.x) * 1350 * swipe_gain, (y - f.y) * 1350 * swipe_gain);
                 f.x = x;
                 f.y = y;
             }
@@ -359,14 +361,20 @@ struct Controls {
             bool lit = (b.icon == Cast && active) || (b.icon == Sneak && crouch) ||
                        std::any_of(fingers.begin(), fingers.end(),
                                    [&](auto& p) { return p.second.button.icon == b.icon; });
+            ui.set_opacity(b.opacity);
             stamp(b.icon, b.x, b.y, b.r, lit);
         }
+        ui.set_opacity(1);
         if (mode == Play && !quick_label.empty()) {
             auto name = quick_label;
             if (auto font = ui.font("Dlg_Base")) {
                 while (!name.empty() && ui.text_width(*font, name) > .39f*h) name.pop_back();
             }
-            label(width - .67f, .768f, name);
+            const auto cast = std::find_if(buttons.begin(), buttons.end(), [](const auto& b) { return b.icon == Cast; });
+            if (cast != buttons.end()) {
+                ui.set_opacity(cast->opacity);
+                label(cast->x, cast->y > .78f ? cast->y - cast->r - .03f : cast->y + cast->r + .025f, name);
+            }
         }
         ui.set_opacity(old);
     }

@@ -11,6 +11,22 @@ muted silver and a small oxblood accent keep it consistent with the game without
 adding decorative gothic frames. The SDL/game surface is not replaced or resized
 by a second activity.
 
+**Touch controls** adds a touch-only swipe sensitivity multiplier (0.25–4x,
+default 1x) independent of the physical mouse setting. **Edit button layout**
+opens a native, non-gameplay preview for the fourteen action/utility buttons.
+Drag to reposition, select obscured buttons by name, resize to 60–180% and set
+opacity to 15–100%. Reset one/all restores the edge-anchored defaults. Buttons
+are clamped on-screen, and drawing and hit testing use the same geometry.
+Movement remains a floating stick; dialogue, picker and cinematic controls keep
+their contextual layouts.
+
+Use layout retains only a settings draft. Cancel/Back in the editor restores its
+entry state; Cancel in Settings drops the whole draft. Apply persists the values
+through the existing config/save path, scoped to the current mod set just like
+other settings. No game or mod asset files are changed. Layout positions are
+screen fractions; untouched defaults retain their edge anchors across aspect
+ratios. Graphics presets never alter touch customization.
+
 `OptionsDialog::mobile_controls()` exports the **same** controls, choices, ranges
 and draft state used by the desktop options UI. `mobile_set()` validates incoming
 values and preserves inverted checks, custom FPS limits and graphics presets.

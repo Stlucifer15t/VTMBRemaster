@@ -104,10 +104,20 @@ void Bindings::run(std::string_view text, Settings* settings) {
             const float v = static_cast<float>(std::atof(w[1].c_str()));
             const bool on = v != 0.0f;
             Settings& s = *settings;
+            if (w[0].starts_with("mobile_button_")) {
+                static constexpr const char* suffix[] = {"_x", "_y", "_size", "_opacity"};
+                for (std::size_t i = 0; i < kTouchButtons.size(); ++i)
+                    for (int p = 0; p < 4; ++p)
+                        if (w[0] == std::string("mobile_button_") + kTouchButtons[i].key + suffix[p])
+                            touch_property(s.touch_layout[i], p) = touch_layout_value(p, v);
+                continue;
+            }
             if (w[0] == "name") {
                 s.player_name = w[1];
             } else if (w[0] == "sensitivity") {
                 s.sensitivity = std::clamp(v, 1.0f, 20.0f);
+            } else if (w[0] == "mobile_swipe_sensitivity") {
+                s.swipe_sensitivity = std::isfinite(v) ? std::clamp(v, .25f, 4.f) : 1.f;
             } else if (w[0] == "m_pitch") {
                 s.reverse_mouse = v < 0.0f;
             } else if (w[0] == "m_filter") {
@@ -258,13 +268,20 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     for (const auto& [k, c] : bindings.all()) {
         out += "bind \"" + k + "\" \"" + c + "\"\n";
     }
-    const auto cvar = [&](const char* name, const std::string& v) { out += std::string(name) + " \"" + v + "\"\n"; };
+    const auto cvar = [&](std::string_view name, const std::string& v) { out += std::string(name) + " \"" + v + "\"\n"; };
     {
         std::string name = s.player_name; // (A quote would end the line's value.)
         std::replace(name.begin(), name.end(), '"', '\'');
         cvar("name", name);
     }
     cvar("sensitivity", number(s.sensitivity));
+    cvar("mobile_swipe_sensitivity", number(s.swipe_sensitivity));
+    static constexpr const char* suffix[] = {"_x", "_y", "_size", "_opacity"};
+    for (std::size_t i = 0; i < kTouchButtons.size(); ++i) {
+        auto button = s.touch_layout[i];
+        for (int p = 0; p < 4; ++p)
+            cvar(std::string("mobile_button_") + kTouchButtons[i].key + suffix[p], number(touch_property(button, p)));
+    }
     cvar("m_pitch", s.reverse_mouse ? "-0.022" : "0.022");
     cvar("m_filter", s.mouse_filter ? "1" : "0");
     cvar("in_mlook", s.mouse_look ? "1" : "0");

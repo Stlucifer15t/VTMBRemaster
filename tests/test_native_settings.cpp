@@ -102,3 +102,42 @@ TEST_CASE("Mobile UI: exported presets match engine presets without changing unr
     CHECK(dialog.tab() == ui::OptionsDialog::Tab::Keyboard);
     CHECK_FALSE(dialog.settings().bloom);
 }
+
+TEST_CASE("Mobile UI: touch customization validates, persists and cancels") {
+    formats::Localization strings;
+    ui::OptionsDialog dialog(strings, {}, {}, {"1200 x 540"});
+    game::Settings original;
+    dialog.open(original, {});
+    const auto fields = dialog.mobile_controls();
+    const auto swipe = std::find_if(fields.begin(), fields.end(), [](const auto& f) { return f.label == "Swipe sensitivity"; });
+    REQUIRE(swipe != fields.end());
+    CHECK(dialog.mobile_set(swipe->id, 2));
+    CHECK(dialog.settings().swipe_sensitivity == 2);
+    CHECK(dialog.settings().sensitivity == original.sensitivity);
+    CHECK(dialog.mobile_set(1000, .5f));
+    CHECK(dialog.mobile_set(1001, .75f));
+    CHECK(dialog.mobile_set(1002, 5));
+    CHECK(dialog.mobile_set(1003, 0));
+    const auto draft = dialog.settings();
+    CHECK(draft.touch_layout[0].size == doctest::Approx(1.8f));
+    CHECK(draft.touch_layout[0].opacity == doctest::Approx(.15f));
+    game::Settings read;
+    game::Bindings bindings;
+    bindings.run(game::config_text({}, draft), &read);
+    CHECK(read == draft);
+    dialog.open(original, {});
+    CHECK(dialog.settings().touch_layout == original.touch_layout);
+    CHECK(dialog.settings().swipe_sensitivity == 1);
+    bindings.run("mobile_swipe_sensitivity nan\nmobile_button_attack_x nan\nmobile_button_attack_size inf\n", &read);
+    CHECK(read.swipe_sensitivity == 1);
+    CHECK(read.touch_layout[0].x == -1);
+    CHECK(read.touch_layout[0].size == 1);
+    for (const float aspect : {1.33f, 1.78f, 2.22f, 2.6f}) {
+        const auto b = game::place_touch_button(0, {0, 1, 1.8f, .15f}, aspect);
+        CHECK(b.x >= b.radius);
+        CHECK(b.x + b.radius <= aspect + .00001f);
+        CHECK(b.y >= b.radius);
+        CHECK(b.y + b.radius <= 1.00001f);
+    }
+    CHECK(game::swipe_input_gain(2, 3) * 3 == doctest::Approx(game::swipe_input_gain(2, 12) * 12));
+}

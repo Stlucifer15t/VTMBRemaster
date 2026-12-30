@@ -15,14 +15,22 @@ namespace openbl::app {
 class AndroidSettings {
 public:
     bool active() const { return active_; }
-    bool open(ui::OptionsDialog& dialog) {
+    bool open(ui::OptionsDialog& dialog, float aspect = 2.f) {
         auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
         auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
         if (!env || !activity) return false;
         const auto cls = env->GetObjectClass(activity);
         const auto method = env->GetMethodID(cls, "showGameSettings", "(Ljava/lang/String;)V");
         std::ostringstream json;
-        json << "{\"fields\":[";
+        json << "{\"aspect\":" << aspect << ",\"buttons\":[";
+        for (std::size_t i = 0; i < game::kTouchButtons.size(); ++i) {
+            if (i) json << ',';
+            const auto& d = game::kTouchButtons[i];
+            const auto b = game::place_touch_button(i, {}, aspect);
+            json << "{\"id\":" << 1000 + i * 4 << ",\"label\":" << quote(d.label)
+                 << ",\"x\":" << b.x / aspect << ",\"y\":" << b.y << ",\"radius\":" << b.radius << '}';
+        }
+        json << "],\"fields\":[";
         bool first = true;
         for (const auto& c : dialog.mobile_controls()) {
             if (!first) json << ',';
@@ -30,7 +38,8 @@ public:
             json << "{\"id\":" << c.id << ",\"tab\":" << static_cast<int>(c.tab)
                  << ",\"kind\":" << static_cast<int>(c.kind) << ",\"label\":" << quote(c.label)
                  << ",\"value\":" << c.value << ",\"lo\":" << c.lo << ",\"hi\":" << c.hi
-                 << ",\"preset\":" << (c.preset ? "true" : "false") << ",\"choices\":[";
+                 << ",\"preset\":" << (c.preset ? "true" : "false")
+                 << ",\"layout\":" << (c.layout ? "true" : "false") << ",\"choices\":[";
             for (std::size_t i = 0; i < c.choices.size(); ++i) {
                 if (i) json << ',';
                 json << quote(c.choices[i]);

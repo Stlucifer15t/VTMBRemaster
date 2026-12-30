@@ -27,7 +27,7 @@ public:
     OptionsDialog(const formats::Localization& strings, game::KeyTable keys,
                   game::Bindings defaults, std::vector<std::string> resolutions);
 
-    enum class Tab { Keyboard, Mouse, Audio, Video, Visual, Gameplay };
+    enum class Tab { Keyboard, Mouse, Audio, Video, Visual, Gameplay, Touch };
     void open(const game::Settings& settings, const game::Bindings& bindings, Tab tab = Tab::Keyboard);
     const game::Settings& settings() const { return edited_; }
     const game::Bindings& bindings() const { return bindings_; }
@@ -47,12 +47,13 @@ public:
 
     struct MobileControl {
         enum class Kind { Check, Slider, Combo, Note } kind;
-        int id; // Stable for this dialog: tab * 100 + control index.
+        int id; // tab * 100 + control index; layout properties start at 1000.
         Tab tab;
         std::string label;
         float value = 0, lo = 0, hi = 1;
         std::vector<std::string> choices;
         bool preset = false;
+        bool layout = false; // Edited on the native visual layout canvas, not a normal row.
     };
     std::vector<MobileControl> mobile_controls();
     // Same authoritative ranges, inversion, FPS choices and preset behavior as click().

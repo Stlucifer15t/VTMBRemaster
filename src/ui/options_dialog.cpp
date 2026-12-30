@@ -347,6 +347,8 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
         return {check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),
                 check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters),
                 check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim)}; // OpenBL's.
+    case Tab::Touch:
+        return {slider(40, 32, 272, "", "Swipe sensitivity", s.swipe_sensitivity, .25f, 4.f, "0.25x", "4.00x")};
     }
     return {};
 }
@@ -354,7 +356,7 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
 std::vector<OptionsDialog::MobileControl> OptionsDialog::mobile_controls() {
     const Tab previous = tab_;
     std::vector<MobileControl> out;
-    for (int t = 1; t < 6; ++t) {
+    for (int t = 1; t < 7; ++t) {
         tab_ = static_cast<Tab>(t);
         const auto list = controls();
         for (std::size_t i = 0; i < list.size(); ++i) {
@@ -370,12 +372,29 @@ std::vector<OptionsDialog::MobileControl> OptionsDialog::mobile_controls() {
             out.push_back(std::move(field));
         }
     }
+    for (std::size_t i = 0; i < game::kTouchButtons.size(); ++i) {
+        for (int p = 0; p < 4; ++p) {
+            MobileControl field{MobileControl::Kind::Slider, 1000 + static_cast<int>(i) * 4 + p, Tab::Touch,
+                                game::kTouchButtons[i].label};
+            field.value = game::touch_property(edited_.touch_layout[i], p);
+            field.lo = p < 2 ? -1.f : p == 2 ? .6f : .15f;
+            field.hi = p == 2 ? 1.8f : 1.f;
+            field.layout = true;
+            out.push_back(std::move(field));
+        }
+    }
     tab_ = previous;
     return out;
 }
 
 bool OptionsDialog::mobile_set(int id, float value) {
-    if (id < 100 || id >= 600 || !std::isfinite(value)) return false;
+    if (!std::isfinite(value)) return false;
+    if (id >= 1000 && id < 1000 + static_cast<int>(game::kTouchButtons.size()) * 4) {
+        const int p = (id - 1000) % 4;
+        game::touch_property(edited_.touch_layout[static_cast<std::size_t>((id - 1000) / 4)], p) = game::touch_layout_value(p, value);
+        return true;
+    }
+    if (id < 100 || id >= 700) return false;
     const Tab previous = tab_;
     tab_ = static_cast<Tab>(id / 100);
     auto list = controls();

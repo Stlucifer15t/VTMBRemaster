@@ -131,5 +131,27 @@ int main() {
     assert(pad.change_view);
     step(15.1);
     assert(!pad.change_view);
+    pad.clear();
+    pad.custom_layout[0] = {.5f, .5f, 1.5f, .3f};
+    pad.layout(Controls::Play, 2, 0);
+    assert(pad.buttons[0].x == 1.f && pad.buttons[0].y == .5f);
+    assert(std::abs(pad.buttons[0].r - .1695f) < .0001f);
+    assert(pad.buttons[0].opacity == .3f);
+    event(21, SDL_EVENT_FINGER_DOWN, 1.12f, .5f);
+    step(16);
+    assert(input.down("console:+attack")); // Drawn size and hitbox change together.
+    pad.clear();
+    pad.swipe_gain = 1;
+    event(22, SDL_EVENT_FINGER_DOWN, .95f, .20f);
+    event(22, SDL_EVENT_FINGER_MOTION, 1.05f, .20f);
+    step(17);
+    const float normal = input.mouse_dx();
+    assert(normal > 100);
+    pad.clear();
+    pad.swipe_gain = 2;
+    event(23, SDL_EVENT_FINGER_DOWN, .95f, .20f);
+    event(23, SDL_EVENT_FINGER_MOTION, 1.05f, .20f);
+    step(18);
+    assert(std::abs(input.mouse_dx() - normal * 2) < .01f);
     puts("touch regression passed");
 }

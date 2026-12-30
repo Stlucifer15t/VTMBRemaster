@@ -17056,7 +17056,7 @@ int run(const Options& given, Display& kept, Run& state) {
             options_dialog->open(settings, bindings,
                                  static_cast<ui::OptionsDialog::Tab>(at == std::end(names) ? 0 : at - names));
 #ifdef __ANDROID__
-            native_settings.open(*options_dialog);
+            native_settings.open(*options_dialog, static_cast<float>(window.size().first) / std::max(1, window.size().second));
 #endif
         }
         if (gfs && options.load_menu) {
@@ -17483,6 +17483,10 @@ int run(const Options& given, Display& kept, Run& state) {
                     hint_opened = sign_window->opened_at();
                 }
                 pad.reply_rows.clear();
+                // Camera keeps mouse sensitivity (and scope zoom). Compensate
+                // its base factor so the new swipe multiplier is touch-only.
+                pad.swipe_gain = game::swipe_input_gain(settings.swipe_sensitivity, settings.sensitivity);
+                pad.custom_layout = settings.touch_layout;
                 if (mode == app::touch::Controls::Dialogue && dialogue_box)
                     pad.reply_rows = dialogue_box->reply_rows(*session->dialogue());
                 pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
@@ -18208,7 +18212,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         options_dialog->open(settings, bindings);
                         options_open = true;
 #ifdef __ANDROID__
-                        native_settings.open(*options_dialog);
+                        native_settings.open(*options_dialog, static_cast<float>(window.size().first) / std::max(1, window.size().second));
 #endif
                         break;
                     case B::LoadGame:

@@ -31,7 +31,9 @@ final class GameSettingsDialog extends Dialog {
     private static final int BASE = 0xff17191c, SURFACE = 0xff202328, TEXT = 0xffe4e1dc;
     private static final int MUTED = 0xffaaa8a6, ACCENT = 0xff983f50, LINE = 0xff393c42;
     private final Result result;
-    private final JSONArray fields, presets;
+    private final JSONArray fields, presets, layoutButtons;
+    private final float aspect;
+    private TouchLayoutEditor layoutEditor;
     private final ArrayList<Button> categories = new ArrayList<>();
     private LinearLayout content;
     private ScrollView scroller;
@@ -43,6 +45,8 @@ final class GameSettingsDialog extends Dialog {
         JSONObject root = new JSONObject(schema);
         fields = root.getJSONArray("fields");
         presets = root.getJSONArray("presets");
+        layoutButtons = root.optJSONArray("buttons");
+        aspect = (float)root.optDouble("aspect", 2);
         this.result = result;
     }
 
@@ -70,8 +74,8 @@ final class GameSettingsDialog extends Dialog {
         LinearLayout rail = column();
         navigation.addView(rail);
         body.addView(navigation, new LinearLayout.LayoutParams(dp(156), -1));
-        String[] names = {"", "Input", "Audio", "Video", "Visual effects", "Gameplay"};
-        for (int tab : new int[]{3, 4, 2, 5, 1}) {
+        String[] names = {"", "Input", "Audio", "Video", "Visual effects", "Gameplay", "Touch controls"};
+        for (int tab : new int[]{6, 3, 4, 2, 5, 1}) {
             Button item = button(names[tab], false);
             item.setTag(tab);
             item.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
@@ -105,7 +109,10 @@ final class GameSettingsDialog extends Dialog {
         setContentView(root);
         window.setLayout(-1, -1);
         setOnCancelListener(dialog -> complete(2));
-        setOnDismissListener(dialog -> { if (!finished) complete(2); });
+        setOnDismissListener(dialog -> {
+            if (layoutEditor != null) layoutEditor.cancel();
+            if (!finished) complete(2);
+        });
         render();
     }
 
@@ -120,9 +127,10 @@ final class GameSettingsDialog extends Dialog {
         scroller.scrollTo(0, 0);
         if (selected == 3) note("Resolution and renderer changes may need a restart. Texture cache changes apply when you press Apply.");
         if (selected == 1) note("These settings affect mouse input. Touch controls stay available.");
+        if (selected == 6) note("Swipe sensitivity changes camera turning only. 1.00 is the original speed; a higher value turns faster.");
         for (int i = 0; i < fields.length(); ++i) {
             JSONObject field = fields.optJSONObject(i);
-            if (field == null || field.optInt("tab") != selected) continue;
+            if (field == null || field.optInt("tab") != selected || field.optBoolean("layout")) continue;
             int kind = field.optInt("kind");
             String label = field.optString("label");
             if (kind == 3) continue; // Native, concise guidance replaces desktop-only notices.
@@ -208,6 +216,16 @@ final class GameSettingsDialog extends Dialog {
             View divider = new View(getContext());
             divider.setBackgroundColor(LINE);
             content.addView(divider, new LinearLayout.LayoutParams(-1, 1));
+        }
+        if (selected == 6 && layoutButtons != null) {
+            Button edit = button("Edit button layout", false);
+            edit.setBackground(shape(SURFACE, 6));
+            edit.setOnClickListener(v -> {
+                layoutEditor = new TouchLayoutEditor(getContext(), fields, layoutButtons, aspect);
+                layoutEditor.show();
+            });
+            content.addView(edit, new LinearLayout.LayoutParams(-1, dp(56)));
+            note("Drag action buttons to move them. Adjust each button's size and opacity. Changes are saved only with Apply.");
         }
         if (selected == 1) {
             Button keyboard = button("Physical keyboard bindings", false);

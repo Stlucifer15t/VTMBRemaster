@@ -4,6 +4,7 @@
 // original's defaults (cfg/default.cfg), and the key bindings it lists.
 
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/game/touch_layout.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -25,6 +26,8 @@ struct Settings {
     bool mouse_look = true;
     bool mouse_filter = false; // m_filter.
     float sensitivity = 3.0f;  // 1..20; the view turns m_yaw (0.022) degrees times this per pixel.
+    float swipe_sensitivity = 1.0f; // Touch-only multiplier, independent of mouse sensitivity.
+    TouchLayout touch_layout{};
     // Audio.
     float volume = 1.0f;       // 0..1.
     bool subtitles = false;    // cl_captions: the NPC's line stays on screen while it is said.

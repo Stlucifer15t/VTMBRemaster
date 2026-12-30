@@ -9,6 +9,8 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.SeekBar;
+import android.view.KeyEvent;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -30,7 +32,8 @@ public class GameSettingsDialogTest {
         + "{\"id\":301,\"tab\":3,\"kind\":2,\"label\":\"Renderer\",\"value\":0,\"choices\":[\"OpenGL ES\",\"Vulkan\"]},"
         + "{\"id\":302,\"tab\":3,\"kind\":2,\"label\":\"Preset\",\"value\":0,\"preset\":true,\"choices\":[\"Low\",\"High\"]},"
         + "{\"id\":400,\"tab\":4,\"kind\":0,\"label\":\"Bloom\",\"value\":0},"
-        + "{\"id\":200,\"tab\":2,\"kind\":1,\"label\":\"Volume\",\"value\":0.5,\"lo\":0,\"hi\":1}"
+        + "{\"id\":200,\"tab\":2,\"kind\":1,\"label\":\"Volume\",\"value\":0.5,\"lo\":0,\"hi\":1},"
+        + "{\"id\":600,\"tab\":6,\"kind\":1,\"label\":\"Swipe sensitivity\",\"value\":1,\"lo\":0.25,\"hi\":4}"
         + "],\"presets\":[[[400,0]],[[400,1]]]}";
 
     private GameSettingsDialog open(AtomicReference<float[]> result) throws Exception {
@@ -130,5 +133,24 @@ public class GameSettingsDialogTest {
         assertTrue(get(dialog, "Apply") instanceof Button);
         assertTrue(get(dialog, "Show FPS") instanceof Switch);
         dialog.dismiss();
+    }
+
+    private SeekBar seekBar(View root) {
+        if (root instanceof SeekBar) return (SeekBar)root;
+        if (root instanceof ViewGroup) for (int i = 0; i < ((ViewGroup)root).getChildCount(); ++i) {
+            SeekBar child = seekBar(((ViewGroup)root).getChildAt(i));
+            if (child != null) return child;
+        }
+        return null;
+    }
+    @Test public void swipeSensitivityCanBeIncreased() throws Exception {
+        AtomicReference<float[]> result = new AtomicReference<>();
+        GameSettingsDialog dialog = open(result);
+        get(dialog, "Touch controls").performClick();
+        SeekBar slider = seekBar(dialog.getWindow().getDecorView());
+        assertNotNull(slider);
+        slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+        get(dialog, "Apply").performClick();
+        assertTrue(value(result.get(), 600) > 1);
     }
 }
