@@ -84,6 +84,10 @@ public:
     void image_turned(std::string_view material, const UiRect& rect, int quarter_turns, UiColor tint = {});
     // A texture drawn as it is (a render target's: a model panel), alpha-blended.
     void texture(const rhi::Texture& texture, const UiRect& rect);
+    // Persistent application-owned atlas, alive as long as this UI.
+    void atlas(const rhi::Texture& tex, UiRect rect, UiRect uv, UiColor tint = {}) {
+        push(&tex, Blend::Alpha, rect, uv, tint);
+    }
     void fill(const UiRect& rect, UiColor color);
     // The colour times its alpha added to what is under it.
     void fill_additive(const UiRect& rect, UiColor color);

@@ -523,30 +523,38 @@ void UiRenderer::draw(rhi::CommandList& cmd) {
     const float screen[4] = {2.0f / width_, 2.0f / height_, 0, 0};
     std::vector<float> data;
     const rhi::Pipeline* bound = nullptr;
-    // Runs of quads with the same texture and blending, in order.
-    for (std::size_t start = 0; start < quads_.size();) {
-        std::size_t end = start + 1;
-        while (end < quads_.size() && end - start < kMaxQuads && quads_[end].texture == quads_[start].texture &&
-               quads_[end].blend == quads_[start].blend) {
-            ++end;
-        }
-        const rhi::Pipeline& pipeline = this->pipeline(quads_[start].blend);
-        if (bound != &pipeline) {
-            cmd.set_pipeline(pipeline);
-            cmd.set_vertex_buffer(*corners_);
-            cmd.set_index_buffer(*indices_);
-            cmd.push_constants(screen, sizeof(screen));
-            bound = &pipeline;
-        }
-        cmd.set_bind_group(bind_group(quads_[start].texture, quads_[start].blend));
+    // Upload all quads in a page together. The static index buffer already
+    // points at corners carrying the page-local quad index. Texture changes
+    // only need a new draw range, preserving painter order across blends.
+    data.reserve(std::min(quads_.size(), kMaxQuads) * 12);
+    for (std::size_t page = 0; page < quads_.size(); page += kMaxQuads) {
+        const auto limit = std::min(page + kMaxQuads, quads_.size());
         data.clear();
-        for (std::size_t q = start; q < end; ++q) {
+        for (auto q = page; q < limit; ++q) {
             data.insert(data.end(), std::begin(quads_[q].data), std::end(quads_[q].data));
         }
-        cmd.set_shader_data(data.data(), data.size() * sizeof(float));
-        cmd.draw_indexed(static_cast<std::uint32_t>((end - start) * 6), 0);
-        ++stats_.draws;
-        start = end;
+        rhi::ShaderDataRef ref{};
+        for (auto start = page; start < limit;) {
+            const auto& quad = quads_[start];
+            auto end = start + 1;
+            while (end < limit && quads_[end].texture == quad.texture && quads_[end].blend == quad.blend) ++end;
+            const auto& next = pipeline(quad.blend);
+            const bool changed = bound != &next;
+            if (changed) {
+                cmd.set_pipeline(next);
+                cmd.set_vertex_buffer(*corners_);
+                cmd.set_index_buffer(*indices_);
+                cmd.push_constants(screen, sizeof(screen));
+                bound = &next;
+            }
+            cmd.set_bind_group(bind_group(quad.texture, quad.blend));
+            if (start == page) ref = cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+            else if (changed) cmd.bind_shader_data(ref);
+            cmd.draw_indexed(static_cast<std::uint32_t>((end - start) * 6),
+                             static_cast<std::uint32_t>((start - page) * 6));
+            ++stats_.draws;
+            start = end;
+        }
     }
 }
 

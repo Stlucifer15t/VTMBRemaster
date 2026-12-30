@@ -38,6 +38,7 @@ public:
     // Went down since the previous poll.
     bool pressed(MouseButton b) const { return buttons_pressed_[static_cast<std::size_t>(b)]; }
     // Mouse movement since the previous poll, in pixels.
+    void touch_look(float dx, float dy) { mouse_dx_ += dx; mouse_dy_ += dy; }
     float mouse_dx() const { return mouse_dx_; }
     float mouse_dy() const { return mouse_dy_; }
     float wheel() const { return wheel_; }
@@ -163,6 +164,8 @@ public:
     // take the program for hung.
     void pump_events();
 
+    // Leave SDL's touch-to-mouse emulation enabled for ordinary menus.
+    bool capture_fingers = false;
     const Input& input() const { return input_; }
     std::pair<std::uint32_t, std::uint32_t> framebuffer_size() const;
     // In window points, as the mouse position is (the framebuffer may be larger).

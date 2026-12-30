@@ -1851,7 +1851,7 @@ void GlesCommandList::reset_frame() {
 void GlesCommandList::report_frame() {
     const double elapsed = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - frame_start_).count();
-    if (!measure_calls_ || elapsed < 100.0) return;
+    if (!measure_calls_ || elapsed < 48.0 || (slow_reports_ >= 12 && diagnostic_frame_ % 60 != 0)) return;
     ++slow_reports_;
     std::cout << "gles: slow frame " << diagnostic_frame_ << " " << window_width_ << "x" << window_height_
               << " samples=" << window_samples_ << " elapsed_ms=" << elapsed

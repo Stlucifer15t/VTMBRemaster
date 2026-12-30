@@ -25,6 +25,9 @@
 #include "camera.hpp"
 #include "drive.hpp"
 #include "fps_overlay.hpp"
+#ifdef __ANDROID__
+#include "touch_controls.hpp"
+#endif
 #include "frame_pacer.hpp"
 #include "render_thread.hpp"
 
@@ -1151,6 +1154,7 @@ public:
     // it has none so named), the cloth started over (cloth_reset).
     virtual void use_discipline(const app::Camera&) {}
     virtual void use_item(const std::string&) {}
+    virtual std::vector<std::string> touch_weapons(const sim::Character&) const { return {}; }
     virtual bool play_sequence(const std::string&) { return false; }
     virtual void reset_cloth() {}
     // The console's cvars that change what is drawn, as they stand before each frame.
@@ -11158,6 +11162,12 @@ public:
         }
     }
     // CBasePlayer::SelectItem, of what the player carries.
+    std::vector<std::string> touch_weapons(const sim::Character& c) const override {
+        auto items = menu_items(1, c);
+        auto guns = menu_items(2, c);
+        items.insert(items.end(), guns.begin(), guns.end());
+        return items;
+    }
     void use_item(const std::string& name) override {
         const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
         const sim::Character* c = player ? player->character() : nullptr;
@@ -17140,10 +17150,37 @@ int run(const Options& given, Display& kept, Run& state) {
         bool trim_models = false;
         // Each frame waits out the frame rate limit before it reads the
         // input; capture runs go as fast as they can.
+#ifdef __ANDROID__
+        app::touch::Controls pad;
+        struct TouchGuard {
+            platform::Window& window;
+            ~TouchGuard() { window.set_event_hook({}); window.capture_fingers = false; }
+        } touch_guard{window};
+        if (interactive && ui_renderer) {
+            pad.atlas = app::touch::make_atlas(*device);
+            window.set_event_hook([&](const void* event) { pad.event(*static_cast<const SDL_Event*>(event)); });
+        }
+        auto touch_mode = [&]() {
+            using Pad = app::touch::Controls;
+            if (!pad.atlas || !session || !scene || creating || menu_open || player_dead() ||
+                (console_dialog && console_dialog->is_open()) || (loading_screen && loading_screen->is_open())) return Pad::Hidden;
+            if (terminal) return Pad::Computer;
+            if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) ||
+                (hotkeys_window && hotkeys_window->is_open())) return Pad::Panel;
+            if (session->dialogue()) return Pad::Dialogue;
+            if (track_fov || shot_camera || cinebars > .01f || !scene->walking() ||
+                session->world().player_controller() != sim::kNoEntity) return Pad::Hidden;
+            return Pad::Play;
+        };
+#endif
         FrameLimiter frame_limiter;
         auto next_frame = [&] {
             const auto began = std::chrono::steady_clock::now();
             frame_limiter.wait(interactive ? game::frame_interval(settings) : 0.0);
+#ifdef __ANDROID__
+            const auto mode = touch_mode();
+            window.capture_fingers = mode == app::touch::Controls::Play || mode == app::touch::Controls::Dialogue;
+#endif
             const bool keep = window.poll_events();
             const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
             if (took > 0.2) {
@@ -17350,6 +17387,46 @@ int run(const Options& given, Display& kept, Run& state) {
             // --menu-clicks): keys typed into the window while it records
             // would change what it records.
             platform::Input held_input = interactive ? window.input() : platform::Input{};
+#ifdef __ANDROID__
+            if (pad.atlas) {
+                const auto [pw, ph] = window.size();
+                const auto mode = touch_mode();
+                pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
+                           mode == app::touch::Controls::Dialogue ? static_cast<int>(session->dialogue()->replies().size()) : 0);
+                auto character = [&]() -> sim::Character* {
+                    auto* player = session ? session->world().player() : nullptr;
+                    return player ? player->character() : nullptr;
+                };
+                pad.update(held_input, wall_clock, [&](app::touch::Icon icon) {
+                    std::vector<app::touch::Option> items;
+                    if (auto* c = character()) {
+                        if (icon == app::touch::Blood) {
+                            for (const auto& key : sim::usable_disciplines(*c)) {
+                                const int levels = c->power_count(key);
+                                if (!levels) items.push_back({key, key, 0});
+                                for (int level = 1; level <= levels; ++level)
+                                    items.push_back({key, c->power_name(key, level) + " " + std::to_string(level), level});
+                            }
+                        } else {
+                            for (const auto& key : scene->touch_weapons(*c))
+                                items.push_back({key, key.starts_with("item_w_") ? key.substr(7) : key});
+                        }
+                    }
+                    return items;
+                }, [&](app::touch::Icon icon, const app::touch::Option& pick) {
+                    if (auto* c = character()) {
+                        if (icon == app::touch::Blood) {
+                            c->selected_discipline = pick.key;
+                            c->selected_level = pick.level;
+                        } else scene->use_item(pick.key);
+                    }
+                });
+                if (console_dialog && !console_dialog->is_open() && held_input.pressed("console:toggleconsole")) {
+                    console_dialog->open(true);
+                    held_input = {};
+                }
+            }
+#endif
             // Alt+Enter: the whole screen or a window, kept as the options' Fullscreen.
             if (window.fullscreen_toggled() && !fixed_screen) {
                 settings.windowed = !settings.windowed;
@@ -18625,7 +18702,11 @@ int run(const Options& given, Display& kept, Run& state) {
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
                 looking = hide_pointer;
+#ifdef __ANDROID__
+                window.set_relative_mouse(looking && !pad.atlas);
+#else
                 window.set_relative_mouse(looking);
+#endif
             }
             // Text being typed (a computer's terminal, a save's name, the new
             // character's name) is not the program's keys: a "p" or "v" in a
@@ -19879,6 +19960,10 @@ int run(const Options& given, Display& kept, Run& state) {
                                            {f.x, f.y, f.z})
                         : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
+#ifdef __ANDROID__
+                const auto* aimed = target != sim::kNoEntity ? world.entity(target) : nullptr;
+                pad.hack = aimed && (aimed->classname() == "prop_hacking" || aimed->classname() == "prop_keypad");
+#endif
                 // The cinematic bars (docs/scripting/camera_tracks.md#the-cinematic-bars):
                 // black above and below, cutting the picture to 16:9 at most,
                 // each solid for (1 - cl_cinebar_fuzz) x half x a^3 and fading
@@ -20239,6 +20324,15 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             {
                 // The rest of the frame, on the render thread.
+#ifdef __ANDROID__
+                if (pad.mode != app::touch::Controls::Hidden && pad.mode == touch_mode()) {
+                    if (!ui_later) {
+                        ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
+                        ui_later = true;
+                    }
+                    pad.draw(*ui_renderer, wall_clock);
+                }
+#endif
                 // A cinematic may have no HUD at all. The diagnostic overlay
                 // is independent, and comes after the cutscene's UI/fades.
                 if (settings.show_fps && !(menu_open && menu_scene)) {

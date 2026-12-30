@@ -232,6 +232,16 @@ bool Window::poll_events() {
         if (event_hook_) {
             event_hook_(&event);
         }
+        if (capture_fingers &&
+            ((event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which == SDL_TOUCH_MOUSEID) ||
+             ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+              event.button.which == SDL_TOUCH_MOUSEID))) {
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                input_.buttons_[0] = false;
+                input_.name_up("MOUSE1");
+            }
+            continue;
+        }
         switch (event.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
