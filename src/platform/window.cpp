@@ -226,6 +226,7 @@ bool Window::poll_events() {
     input_.pressed_names_.clear();
     input_.typed_names_.clear();
     fullscreen_toggled_ = false;
+    screen_keyboard_dismissed_ = false;
     bool keep_running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -302,6 +303,13 @@ bool Window::poll_events() {
             break;
         case SDL_EVENT_TEXT_INPUT:
             input_.text_ += event.text.text;
+            break;
+        case SDL_EVENT_SCREEN_KEYBOARD_HIDDEN:
+            screen_keyboard_dismissed_ = true;
+            break;
+        case SDL_EVENT_SCREEN_KEYBOARD_SHOWN:
+            // A hide and a show in one poll batch (a restart): the show wins.
+            screen_keyboard_dismissed_ = false;
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             input_.keys_.fill(false);
@@ -413,9 +421,22 @@ void Window::set_relative_mouse(bool enabled) {
     SDL_SetWindowRelativeMouseMode(window_, enabled);
 }
 
+bool Window::text_input_active() const {
+    return window_ && SDL_TextInputActive(window_);
+}
+
+bool Window::screen_keyboard_shown() const {
+    return window_ && SDL_ScreenKeyboardShown(window_);
+}
+
 void Window::set_text_input(bool enabled) {
     enabled = enabled || text_input_held_;
-    if (enabled == text_input_ && enabled == SDL_TextInputActive(window_)) {
+    // Already on, but the on-screen keyboard was dismissed under SDL (Android
+    // reports text input still active): fall through and start again, which
+    // is what brings it back. Without a screen keyboard there is nothing to
+    // bring back, so the plain early-out stands.
+    if (enabled == text_input_ && enabled == SDL_TextInputActive(window_) &&
+        (!enabled || !SDL_HasScreenKeyboardSupport(window_) || SDL_ScreenKeyboardShown(window_))) {
         return;
     }
     text_input_ = enabled;
@@ -424,6 +445,17 @@ void Window::set_text_input(bool enabled) {
     } else {
         SDL_StopTextInput(window_);
     }
+}
+
+void Window::restart_text_input() {
+    if (!window_) {
+        return;
+    }
+    SDL_StopTextInput(window_);
+    SDL_ClearComposition(window_);
+    text_input_ = false;
+    SDL_StartTextInput(window_);
+    text_input_ = text_input_held_ || SDL_TextInputActive(window_);
 }
 
 void Window::hold_text_input(bool held) {

@@ -20,6 +20,14 @@ are clamped on-screen, and drawing and hit testing use the same geometry.
 Movement remains a floating stick; dialogue, picker and cinematic controls keep
 their contextual layouts.
 
+At a computer or keypad (and only there) a labelled toolbar sits at the top of
+the screen, above the on-screen keyboard: **Keyboard** brings the keyboard
+back after it was dismissed to read the screen (the terminal stays open),
+**Enter** submits the typed line, **Hack** runs the Hacking feat at a password
+prompt (it reads "Hacking..." and cannot be retriggered while a hack runs),
+and **Exit** leaves the computer. Dismissing the keyboard stops SDL text
+input, so the Keyboard button can always restart it cleanly.
+
 Use layout retains only a settings draft. Cancel/Back in the editor restores its
 entry state; Cancel in Settings drops the whole draft. Apply persists the values
 through the existing config/save path, scoped to the current mod set just like

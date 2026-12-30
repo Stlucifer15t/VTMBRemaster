@@ -35,6 +35,8 @@ struct Controls {
     float swipe_gain = 1;
     game::TouchLayout custom_layout{};
     bool crouch = false, hack = false;
+    bool terminal_can_hack = false, terminal_hacking = false;
+    bool show_keyboard = false, submit_terminal = false, hack_terminal = false, exit_terminal = false;
     Icon picker = Count;
     int page = 0, selected = -1;
     static constexpr int per_page = 6;
@@ -75,6 +77,7 @@ struct Controls {
         fingers.clear();
         close_picker();
         activate = false;
+        show_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
         crouch = false;
         directions = 0;
     }
@@ -84,10 +87,14 @@ struct Controls {
         mode = next;
         width = aspect;
         buttons.clear();
-        if (mode == Computer || mode == Panel) {
+        if (mode == Computer) {
+            buttons.push_back({Keyboard, .20f, .085f, .072f});
+            buttons.push_back({Submit, .49f, .085f, .072f});
+            if (terminal_can_hack || terminal_hacking)
+                buttons.push_back({Terminal, .78f, .085f, .072f});
+            buttons.push_back({Back, width - .15f, .085f, .072f});
+        } else if (mode == Panel) {
             buttons.push_back({Back, width - 0.09f, 0.09f, 0.068f});
-            if (mode == Computer)
-                buttons.push_back({Terminal, width - 0.24f, 0.09f, 0.068f});
         } else if (mode == Play) {
             const Icon icons[] = {Claw, Fangs, Blood, hack ? Terminal : Use, Leap, Sneak, Arsenal, Reload,
                                   Pause, Pack, Sheet, Console, View, Cast};
@@ -133,6 +140,7 @@ struct Controls {
         using platform::Key;
         activate = change_view = false;
         dismiss = skip = false;
+        show_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
         for (const auto& e : events) {
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
                 clear();
@@ -212,6 +220,15 @@ struct Controls {
                 if (std::any_of(fingers.begin(), fingers.end(),
                                 [&](auto& p) { return p.second.button.icon == b.icon; }))
                     continue;
+                if (mode == Computer) {
+                    // Discrete terminal actions, never held keys. In particular
+                    // Hack must not leak Ctrl-C into typing or another screen.
+                    if (b.icon == Keyboard) show_keyboard = true;
+                    if (b.icon == Submit) submit_terminal = true;
+                    if (b.icon == Terminal && terminal_can_hack && !terminal_hacking) hack_terminal = true;
+                    if (b.icon == Back) exit_terminal = true;
+                    continue;
+                }
                 if (b.icon == Blood || b.icon == Arsenal) {
                     fingers.clear();
                     directions = 0;
@@ -226,10 +243,7 @@ struct Controls {
                     change_view = true;
                 else if (b.icon == Pause || b.icon == Back)
                     input.press(Key::Escape);
-                else if (mode == Computer && b.icon == Terminal) {
-                    input.hold(Key::Ctrl);
-                    input.press(Key::C);
-                } else if (b.icon == Sneak)
+                else if (b.icon == Sneak)
                     crouch = !crouch;
                 else if (auto cmd = action(b.icon))
                     send(input, cmd, true);
@@ -333,6 +347,19 @@ struct Controls {
             if (pages() > 1) label(cx,.71f,std::to_string(page+1)+" / "+std::to_string(pages()));
             bar(-half*.55f,.79f,half*1.1f,.135f,selected >= 0 ? red : render::UiColor{.14f,.12f,.135f,1});
             label(cx,.855f,selected >= 0 ? "Equip" : "Select an item");
+            ui.set_opacity(old);
+            return;
+        }
+        if (mode == Computer) {
+            // Keep the actions above the IME and away from the terminal's
+            // command line. Labelled backgrounds also enlarge the hit targets.
+            for (const auto& b : buttons) {
+                const char* name = b.icon == Keyboard ? "Keyboard" : b.icon == Submit ? "Enter" :
+                                   b.icon == Terminal ? (terminal_hacking ? "Hacking..." : "Hack") : "Exit";
+                ui.fill({(b.x - .135f) * h, .02f*h, .27f*h, .17f*h}, {.065f,.07f,.085f,.96f});
+                stamp(b.icon, b.x, .072f, .049f, b.icon == Terminal && terminal_hacking);
+                label(b.x, .151f, name);
+            }
             ui.set_opacity(old);
             return;
         }

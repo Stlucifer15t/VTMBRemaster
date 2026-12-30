@@ -26,6 +26,8 @@ enum Icon {
     Back,
     View,
     Cast,
+    Keyboard,
+    Submit,
     Count
 };
 
@@ -184,6 +186,20 @@ inline auto make_atlas(rhi::Device& device) {
             break;
         case Back:
             path(silver, {14, 32, 32, 16, 32, 26, 49, 26, 49, 37, 32, 37, 32, 48});
+            break;
+        case Keyboard:
+            path(silver, {10, 19, 54, 19, 54, 46, 10, 46});
+            path(shadow, {13, 22, 51, 22, 51, 43, 13, 43});
+            for (int row = 0; row < 2; ++row)
+                for (int col = 0; col < 5; ++col) {
+                    const float x = 16.f + 7.f * col, y = 25.f + 6.f * row;
+                    path(silver, {x,y, x+4,y, x+4,y+3, x,y+3});
+                }
+            path(silver, {22, 38, 43, 38, 43, 40, 22, 40});
+            break;
+        case Submit:
+            path(silver, {43, 17, 49, 17, 49, 36, 27, 36, 27, 44, 13, 32, 27, 20,
+                          27, 29, 43, 29});
             break;
         default:
             break;

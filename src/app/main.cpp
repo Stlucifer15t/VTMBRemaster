@@ -15456,6 +15456,10 @@ int run(const Options& given, Display& kept, Run& state) {
         std::unique_ptr<ui::TerminalScreen> terminal_screen;
         std::unique_ptr<game::Terminal> terminal;
         sim::EntityId terminal_entity = sim::kNoEntity;
+        // Whether the on-screen keyboard is wanted at this terminal (Android):
+        // on when sat down, off when the player dismisses it to read, and the
+        // touch toolbar's Keyboard button turns it back on.
+        bool terminal_keyboard_wanted = false;
         bool computer_used = false; // --computer done.
         bool terminal_keypad = false;
         // The computers' screens, painted in the game's own terminal font
@@ -17235,7 +17239,8 @@ int run(const Options& given, Display& kept, Run& state) {
 #ifdef __ANDROID__
             const auto mode = touch_mode();
             window.capture_fingers = mode == app::touch::Controls::Play || mode == app::touch::Controls::Dialogue ||
-                                     mode == app::touch::Controls::Hint || mode == app::touch::Controls::Cinema;
+                                     mode == app::touch::Controls::Hint || mode == app::touch::Controls::Cinema ||
+                                     mode == app::touch::Controls::Computer;
 #endif
             const bool keep = window.poll_events();
             const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
@@ -17487,6 +17492,10 @@ int run(const Options& given, Display& kept, Run& state) {
                 // its base factor so the new swipe multiplier is touch-only.
                 pad.swipe_gain = game::swipe_input_gain(settings.swipe_sensitivity, settings.sensitivity);
                 pad.custom_layout = settings.touch_layout;
+                // The computer toolbar's Hack button needs the terminal as it
+                // stands now, before its buttons are laid out from it.
+                pad.terminal_can_hack = terminal && terminal->asks_password();
+                pad.terminal_hacking = terminal && terminal->hacking();
                 if (mode == app::touch::Controls::Dialogue && dialogue_box)
                     pad.reply_rows = dialogue_box->reply_rows(*session->dialogue());
                 pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
@@ -18231,8 +18240,24 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             if (!menu_open && !creating) {
                 // A save's name is typed only in the save menu; a computer's
-                // commands into its terminal.
-                window.set_text_input(terminal != nullptr);
+                // commands into its terminal. At a terminal the player may
+                // dismiss the on-screen keyboard to read the screen: that
+                // turns it off (SDL still calls text input active afterwards,
+                // so stopping here is what lets it restart cleanly), and the
+                // touch toolbar's Keyboard button turns it back on.
+                if (terminal && window.screen_keyboard_dismissed() && !window.screen_keyboard_shown())
+                    terminal_keyboard_wanted = false;
+#ifdef __ANDROID__
+                if (terminal && pad.atlas && pad.show_keyboard) {
+                    terminal_keyboard_wanted = true;
+                    window.restart_text_input();
+                }
+#endif
+                bool want_text = terminal != nullptr;
+#ifdef __ANDROID__
+                want_text = want_text && terminal_keyboard_wanted;
+#endif
+                window.set_text_input(want_text);
             }
             // Character creation: the wizard's pop-ups take the mouse and the
             // number keys; then the sheet, its name typed in.
@@ -18503,6 +18528,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     terminal_keypad = keypad;
                     terminal_entity = id;
+                    terminal_keyboard_wanted = true;
                     // What it was told before (docs/scripting/computers.md#kept-between-uses).
                     terminal->restore(game::kept_terminal_state(world, id));
                     std::cout << "computer: " << file << std::endl;
@@ -18531,6 +18557,17 @@ int run(const Options& given, Display& kept, Run& state) {
                     if (input.down(platform::Key::Ctrl) && input.pressed(platform::Key::C)) {
                         terminal->ctrl_c();
                     }
+#ifdef __ANDROID__
+                    // The computer toolbar (Keyboard/Enter/Hack/Exit above the
+                    // IME). Discrete actions only: Hack is ctrl_c() itself,
+                    // never held Ctrl/C keys leaking into the game.
+                    if (pad.atlas && pad.submit_terminal)
+                        terminal->enter();
+                    if (pad.atlas && pad.hack_terminal && terminal->asks_password() && !terminal->hacking())
+                        terminal->ctrl_c();
+                    if (pad.atlas && pad.exit_terminal)
+                        terminal->escape();
+#endif
                     terminal->advance(std::min(dt, 0.1f));
                     // Its sounds (sound/usable/computers/<soundgroup>/), one
                     // at a time: the frame's last has the channel.
@@ -18558,6 +18595,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         }
                         terminal.reset();
                         terminal_entity = sim::kNoEntity;
+                        terminal_keyboard_wanted = false;
                     }
                 }
                 if (scene) {

@@ -153,5 +153,54 @@ int main() {
     event(23, SDL_EVENT_FINGER_MOTION, 1.05f, .20f);
     step(18);
     assert(std::abs(input.mouse_dx() - normal * 2) < .01f);
+    // The computer toolbar: Keyboard, Enter and Exit always; Hack only while
+    // a password is asked and no hack is already under way. Taps set their
+    // own flags and never leak Ctrl-C (or movement) into the input.
+    auto tap_at = [&](float x, float y, double at) {
+        event(31, SDL_EVENT_FINGER_DOWN, x, y);
+        step(at);
+    };
+    pad.terminal_can_hack = false;
+    pad.terminal_hacking = false;
+    pad.layout(Controls::Computer, 2, 0);
+    assert(pad.buttons.size() == 3);
+    tap_at(.20f, .085f, 19);
+    assert(pad.show_keyboard && !pad.submit_terminal && !pad.hack_terminal && !pad.exit_terminal);
+    assert(!input.pressed(platform::Key::Ctrl) && !input.pressed(platform::Key::C) &&
+           !input.down("console:+forward") && input.mouse_dx() == 0);
+    step(19.1);
+    assert(!pad.show_keyboard);
+    tap_at(.49f, .085f, 19.2);
+    assert(pad.submit_terminal && !pad.show_keyboard && !pad.hack_terminal && !pad.exit_terminal);
+    tap_at(.78f, .085f, 19.3); // No Hack button to tap yet.
+    assert(!pad.hack_terminal && !input.pressed(platform::Key::Ctrl) && !input.pressed(platform::Key::C));
+    pad.terminal_can_hack = true;
+    pad.layout(Controls::Computer, 2, 0);
+    assert(pad.buttons.size() == 4);
+    bool has_hack = false;
+    for (const auto& b : pad.buttons) has_hack = has_hack || b.icon == Terminal;
+    assert(has_hack);
+    tap_at(.78f, .085f, 19.4);
+    assert(pad.hack_terminal && !input.pressed(platform::Key::Ctrl) && !input.pressed(platform::Key::C) &&
+           !input.pressed("CTRL") && !input.down("console:+forward"));
+    pad.terminal_hacking = true;
+    pad.layout(Controls::Computer, 2, 0);
+    tap_at(.78f, .085f, 19.5); // Already hacking: shown, but inert.
+    assert(!pad.hack_terminal);
+    pad.terminal_can_hack = false;
+    pad.terminal_hacking = false;
+    pad.layout(Controls::Computer, 2, 0);
+    tap_at(1.85f, .085f, 19.6);
+    assert(pad.exit_terminal && !pad.hack_terminal && !input.pressed(platform::Key::Escape));
+    // Outside Computer mode the toolbar is not there at all.
+    pad.terminal_can_hack = true;
+    pad.layout(Controls::Play, 2, 0);
+    for (const auto& b : pad.buttons) assert(b.icon != Keyboard && b.icon != Submit);
+    tap_at(.20f, .30f, 19.7);
+    assert(!pad.show_keyboard && !pad.submit_terminal && !pad.hack_terminal && !pad.exit_terminal);
+    pad.terminal_can_hack = false;
+    pad.layout(Controls::Hidden, 2, 0);
+    step(19.8);
+    assert(!pad.hack_terminal && !pad.show_keyboard);
     puts("touch regression passed");
 }

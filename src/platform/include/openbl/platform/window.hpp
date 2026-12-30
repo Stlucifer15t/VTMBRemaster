@@ -190,6 +190,16 @@ public:
     void set_relative_mouse(bool enabled);
     // Typing into a field: Input::text() gets what is typed.
     void set_text_input(bool enabled);
+    bool text_input_active() const;
+    // The on-screen keyboard's state where the platform has one (Android/iOS);
+    // screen_keyboard_dismissed() is whether it was hidden since the last poll
+    // (the user swiped it away or pressed Back), which SDL still reports as
+    // text input active: a caller that wants it back stops, then starts again.
+    bool screen_keyboard_shown() const;
+    bool screen_keyboard_dismissed() const { return screen_keyboard_dismissed_; }
+    // Stops and restarts text input, so a dismissed on-screen keyboard shows
+    // again even where SDL never saw it hide. For the caller's own button.
+    void restart_text_input();
     // While held, text input stays on whatever set_text_input asks (the
     // console, over screens that turn it off each frame).
     void hold_text_input(bool held);
@@ -214,6 +224,7 @@ private:
     std::function<void(const void*)> event_hook_;
     bool fullscreen_toggled_ = false;
     bool text_input_ = false, text_input_held_ = false;
+    bool screen_keyboard_dismissed_ = false;
 };
 
 // An OpenGL ES context for a window, which is what the GLES backend runs on
