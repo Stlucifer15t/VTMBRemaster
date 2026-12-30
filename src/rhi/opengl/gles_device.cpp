@@ -567,6 +567,10 @@ public:
     void set_output_gamma(float exponent) override { output_gamma_ = exponent; }
     void set_msaa(std::uint32_t samples) override;
     std::uint32_t msaa() const override { return window_samples_; }
+    void set_frame_size(std::uint32_t w, std::uint32_t h) override {
+        frame_w_ = w;
+        frame_h_ = h;
+    }
     void prepare_float_targets(bool wanted) override { float_targets_ = wanted; }
     void set_vsync(bool on) override;
     void request_capture() override { capture_requested_ = true; }
@@ -617,6 +621,10 @@ private:
     GlesCommandList list_;
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
+    std::uint32_t frame_w_ = 0;   // The Resolution choice's frame width (0: the surface's own).
+    std::uint32_t frame_h_ = 0;   // Its height (the device corrects it to the surface's aspect).
+    std::uint32_t surface_w_ = 0; // The EGL surface's own size (the present stretches over it).
+    std::uint32_t surface_h_ = 0;
     std::uint32_t wanted_samples_ = 1;
     std::uint32_t window_samples_ = 1;
     bool float_targets_ = false;
@@ -1403,7 +1411,10 @@ void GlesDevice::ensure_present_resources() {
     }
     if (!present_sampler_) {
         SamplerDesc sd;
-        sd.filter = Filter::Nearest;
+        // Linear: the frame may be smaller than the surface (the Resolution
+        // choice), and the stretch smooths it. At 1:1 a fullscreen triangle's
+        // texel centres land on the pixel centres, where linear is nearest.
+        sd.filter = Filter::Linear;
         sd.address = AddressMode::Clamp;
         sd.max_anisotropy = 1.0f;
         present_sampler_ = create_sampler(sd);
@@ -1429,6 +1440,16 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
         }
         last_egl = egl;
         size = egl;
+    }
+    surface_w_ = size.first;
+    surface_h_ = size.second;
+    if (frame_w_ && frame_h_ && size.first && size.second) {
+        // The Resolution choice: the frame is drawn at its width, at the
+        // surface's aspect (the phone's panel is far from the desktop list's
+        // 4:3 and 16:9), and stretched over the surface at the present.
+        const std::uint32_t w = std::min(frame_w_, size.first);
+        size = {w, std::max(1u, static_cast<std::uint32_t>(
+                                     std::lround(static_cast<double>(w) * size.second / size.first)))};
     }
     width_ = size.first;
     height_ = size.second;
@@ -1494,9 +1515,14 @@ void GlesDevice::draw_gamma_pass() {
 }
 
 void GlesDevice::present(GLuint texture, std::uint32_t w, std::uint32_t h) {
+    // The frame may be drawn at the Resolution choice's size (smaller than
+    // the surface): it stretches over the whole surface either way.
+    (void)w;
+    (void)h;
     ensure_present_resources();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h));
+    glViewport(0, 0, static_cast<GLsizei>(surface_w_ ? surface_w_ : width_),
+               static_cast<GLsizei>(surface_h_ ? surface_h_ : height_));
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);

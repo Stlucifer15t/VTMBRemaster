@@ -328,6 +328,14 @@ public:
     // window (rhi::CommandList::begin_render_target).
     virtual void set_msaa(std::uint32_t samples) { (void)samples; }
     virtual std::uint32_t msaa() const { return 1; }
+
+    // Draws the frame at this size instead of the surface's (the options'
+    // Resolution on a phone, whose surface the system keeps at the panel's):
+    // everything the run draws, interface included, then stretched over the
+    // surface at the present. The device keeps the surface's aspect (a
+    // choice from the desktop's list is not in it), so only the width is
+    // taken literally. 0, 0: the surface's own size.
+    virtual void set_frame_size(std::uint32_t w, std::uint32_t h) { (void)w; (void)h; }
     // Views drawn into float targets (OpenBL's tone mapping): pipelines made
     // from now on build their float variant for the window's samples as they
     // are made, not when first drawn, so the first frames do not stall.

@@ -15676,6 +15676,21 @@ int run(const Options& given, Display& kept, Run& state) {
         if (sizes.empty()) {
             sizes = {{1920, 1080}, {1600, 1200}, {1280, 1024}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}};
         }
+#if defined(__ANDROID__)
+        // A phone's surface is the panel's, whatever the choice: the list is
+        // steps of it instead (the frame is drawn at the step's width, the
+        // panel's aspect, and stretched over the panel at the present).
+        {
+            const auto [pw, ph] = window.framebuffer_size();
+            if (pw && ph) {
+                sizes.clear();
+                for (const float part : {1.0f, 0.75f, 0.5f, 0.35f, 0.25f}) {
+                    sizes.emplace_back(static_cast<std::uint32_t>(pw * part + 0.5f),
+                                       static_cast<std::uint32_t>(ph * part + 0.5f));
+                }
+            }
+        }
+#endif
         {
             const auto window_size = window.framebuffer_size();
             const auto wanted = !fixed_screen && settings.screen_width && settings.screen_height
@@ -15708,6 +15723,13 @@ int run(const Options& given, Display& kept, Run& state) {
             } else {
                 window.set_fullscreen(true, w, h);
             }
+#if defined(__ANDROID__)
+            // The phone's window is the system's fullscreen surface whatever
+            // the choice: the frame is drawn at the choice's size instead
+            // (the device keeps the surface's aspect and stretches it at the
+            // present), which is what the Resolution's lower steps are for.
+            device->set_frame_size(w, h);
+#endif
         };
         if (!fixed_screen && (!settings.windowed || settings.screen_width)) {
             apply_screen();
