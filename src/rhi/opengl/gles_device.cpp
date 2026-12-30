@@ -1429,13 +1429,17 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
     // cutout); the drawable is the EGL surface's, which is smaller. Draw at
     // the surface's size: that is what the driver composites.
     if (const auto egl = egl_surface_size(); egl.first && egl.second && egl != size) {
-        static bool size_logged = false;
-        if (!size_logged) {
-            size_logged = true;
+        // The surface's size can change under SDL (the phone's sixth run:
+        // 2264x1026 on the first frame, 2400x1080 after the first swap), so
+        // each change is logged, not just the first.
+        static std::pair<std::uint32_t, std::uint32_t> last_egl{0, 0};
+        static int changes_logged = 0;
+        if (egl != last_egl && changes_logged++ < 6) {
             std::cout << "gles: drawing at the egl surface's " << egl.first << "x" << egl.second
                       << " (SDL said " << size.first << "x" << size.second << ")\n";
             std::cout.flush();
         }
+        last_egl = egl;
         size = egl;
     }
     width_ = size.first;
@@ -1689,9 +1693,11 @@ void GlesDevice::end_frame() {
     }
     resolve_window();
     GLuint final_fbo = window_resolve_fbo_;
+    GLuint final_texture = window_color_tex_;
     if (gamma_frame_) {
         draw_gamma_pass();
         final_fbo = gamma_fbo_;
+        final_texture = gamma_color_tex_;
     }
     if (capture_requested_) {
         capture_requested_ = false;
@@ -1719,7 +1725,12 @@ void GlesDevice::end_frame() {
             std::cout.flush();
         }
     } else {
-        present(final_fbo, width_, height_);
+        // The color texture of the final pass, not its FBO: a framebuffer
+        // object is not a texture name, and binding one was silently refused
+        // (the phone's sixth run: the present sampled whatever unit 1 still
+        // held and the screen was white while the readback proved the
+        // offscreen frame had the menu in it).
+        present(final_texture, width_, height_);
     }
     if (frames_ == 0) {
         log_window_surface();
@@ -1753,12 +1764,6 @@ void GlesDevice::end_frame() {
     }
     frame_ms_ = std::chrono::duration<double, std::milli>(after - before).count();
     total_ms_ += frame_ms_;
-    if (frames_ <= 20) {
-        // Where the ~2 s a frame goes: in the swap (a surface the compositor
-        // is not consuming stalls eglSwapBuffers) or in the frame's own work.
-        std::cout << "gles: frame " << frames_ << " swap took " << frame_ms_ << " ms\n";
-        std::cout.flush();
-    }
     if (frames_ <= 20) {
         // Where the ~2 s a frame goes: in the swap (a surface the compositor
         // is not consuming stalls eglSwapBuffers) or in the frame's own work.
