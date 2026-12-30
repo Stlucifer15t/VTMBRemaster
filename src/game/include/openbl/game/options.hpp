@@ -163,6 +163,11 @@ struct Settings {
     bool sky_flashes = true;
     float gamma = 1.5f;            // 1..3.
     float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
+    // OpenBL's: the graphics preset the options' Visual page applied last
+    // (0 very low, 1 low, 2 medium, 3 high; the dialog watches it and sets
+    // the fields above when it changes; not saved — the fields themselves
+    // are, and the preset starts at the defaults', which are High).
+    int graphics_preset = 3;
     // Gameplay.
     bool auto_renew_disciplines = false;
     bool damage_floaters = true; // The original's damage_floaters, "1" by default.

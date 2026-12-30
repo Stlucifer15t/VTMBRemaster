@@ -68,6 +68,7 @@ void OptionsDialog::open(const game::Settings& settings, const game::Bindings& b
                            edited_.fps_max);
     }
     fps_choice_ = static_cast<int>(std::find(fps_values_.begin(), fps_values_.end(), edited_.fps_max) - fps_values_.begin());
+    applied_preset_ = edited_.graphics_preset; // Only a choice made here applies one.
     bindings_ = bindings;
     keys_ = game::key_bindings(table_, bindings_);
     capturing_ = false;
@@ -78,8 +79,130 @@ void OptionsDialog::open(const game::Settings& settings, const game::Bindings& b
     key_first_ = 0;
 }
 
-std::string OptionsDialog::text(const char* token, const char* fallback) const {
-    const auto it = strings_.tokens.find(token);
+// The graphics presets (the Video page's combo): each sets the Visual
+// page's fields together. High is the defaults'; the lower ones trade the
+// costly extras for speed, the kind of GPU the phone has in mind.
+void OptionsDialog::apply_preset(int preset) {
+    game::Settings& s = edited_;
+    switch (preset) {
+    case 0: // Very low: the lights and the reflections off, the shadows none.
+        s.shadows = 0;
+        s.geometric_detail = 0.0f;
+        s.antialias = 0;
+        s.particles = 0.2f;
+        s.bloom = false;
+        s.ambient_occlusion = false;
+        s.light_shafts = false;
+        s.enhanced_water = false;
+        s.enhanced_rain = false;
+        s.tone_mapping = false;
+        s.wet_reflections = false;
+        s.puddles = false;
+        s.lamp_shadows = false;
+        s.skin_shading = false;
+        s.wet_characters = false;
+        s.smooth_lighting = false;
+        s.soft_particles = false;
+        s.wind = false;
+        s.wet_footsteps = false;
+        s.realistic_glass = false;
+        s.sky_flashes = false;
+        s.combat_effects = false;
+        s.lasting_blood = false;
+        s.dust_in_light = false;
+        s.sharp_reflections = false;
+        s.floor_reflections = false;
+        break;
+    case 1: // Low: simple shadows, the water and the rain plain.
+        s.shadows = 1;
+        s.geometric_detail = 1.0f;
+        s.antialias = 0;
+        s.particles = 0.5f;
+        s.bloom = true;
+        s.ambient_occlusion = false;
+        s.light_shafts = false;
+        s.enhanced_water = false;
+        s.enhanced_rain = false;
+        s.tone_mapping = true;
+        s.wet_reflections = false;
+        s.puddles = false;
+        s.lamp_shadows = false;
+        s.skin_shading = false;
+        s.wet_characters = false;
+        s.smooth_lighting = true;
+        s.soft_particles = false;
+        s.wind = true;
+        s.wet_footsteps = false;
+        s.realistic_glass = false;
+        s.sky_flashes = false;
+        s.combat_effects = false;
+        s.lasting_blood = false;
+        s.dust_in_light = false;
+        s.sharp_reflections = false;
+        s.floor_reflections = false;
+        break;
+    case 2: // Medium: complex shadows, the water and the rain enhanced, 2x.
+        s.shadows = 2;
+        s.geometric_detail = 3.0f;
+        s.antialias = 1;
+        s.particles = 0.8f;
+        s.bloom = true;
+        s.ambient_occlusion = true;
+        s.light_shafts = false;
+        s.enhanced_water = true;
+        s.enhanced_rain = true;
+        s.tone_mapping = true;
+        s.wet_reflections = false;
+        s.puddles = false;
+        s.lamp_shadows = true;
+        s.skin_shading = true;
+        s.wet_characters = true;
+        s.smooth_lighting = true;
+        s.soft_particles = false;
+        s.wind = true;
+        s.wet_footsteps = true;
+        s.realistic_glass = true;
+        s.sky_flashes = true;
+        s.combat_effects = true;
+        s.lasting_blood = true;
+        s.dust_in_light = true;
+        s.sharp_reflections = true;
+        s.floor_reflections = false;
+        break;
+    case 3: // High: everything, soft shadows, 4x.
+        s.shadows = 3;
+        s.geometric_detail = 5.0f;
+        s.antialias = 2;
+        s.particles = 1.0f;
+        s.bloom = true;
+        s.ambient_occlusion = true;
+        s.light_shafts = true;
+        s.enhanced_water = true;
+        s.enhanced_rain = true;
+        s.tone_mapping = true;
+        s.wet_reflections = true;
+        s.puddles = true;
+        s.lamp_shadows = true;
+        s.skin_shading = true;
+        s.wet_characters = true;
+        s.smooth_lighting = true;
+        s.soft_particles = true;
+        s.wind = true;
+        s.wet_footsteps = true;
+        s.realistic_glass = true;
+        s.sky_flashes = true;
+        s.combat_effects = true;
+        s.lasting_blood = true;
+        s.dust_in_light = true;
+        s.sharp_reflections = true;
+        s.floor_reflections = true;
+        break;
+    default:
+        break;
+    }
+}
+
+std::string OptionsDialog::text(const char* token, const char* fallback) const {    const auto it = strings_.tokens.find(token);
     std::string s = it != strings_.tokens.end() ? it->second : fallback;
     std::erase(s, '\r');
     return s;
@@ -97,6 +220,13 @@ UiRect OptionsDialog::page(float x, float y, float w, float h) const {
 std::vector<OptionsDialog::Control> OptionsDialog::controls() {
     using K = Control::Kind;
     game::Settings& s = edited_;
+    // A preset chosen on the Video page sets the Visual page's fields at
+    // once (open() starts the watch at the settings as they came, so only a
+    // choice made here applies one).
+    if (edited_.graphics_preset != applied_preset_) {
+        applied_preset_ = edited_.graphics_preset;
+        apply_preset(applied_preset_);
+    }
     auto check = [&](float x, float y, const char* token, const char* fallback, bool& value) {
         Control c{K::Check, x, y, 360, 28, text(token, fallback)};
         c.check = &value;
@@ -168,7 +298,9 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(340, 228, "", "Sharp reflections", s.sharp_reflections),
                 check(340, 252, "", "Floor reflections", s.floor_reflections), // OpenBL's.
                 check(600, 76, "", "Lasting blood", s.lasting_blood),           // OpenBL's, a third column.
-                check(600, 100, "", "Dust in the light", s.dust_in_light)};    // OpenBL's.
+                check(600, 100, "", "Dust in the light", s.dust_in_light),      // OpenBL's.
+                combo(600, 148, "", "Preset", s.graphics_preset,
+                      {"Very low", "Low", "Medium", "High"})};                  // OpenBL's: sets the Visual page at once.
     }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),

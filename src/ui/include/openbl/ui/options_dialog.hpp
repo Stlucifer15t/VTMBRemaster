@@ -57,6 +57,7 @@ private:
         std::vector<std::string> choices;
     };
     std::vector<Control> controls();
+    void apply_preset(int preset);
     std::string text(const char* token, const char* fallback) const;
     // 1280x720 coordinates (measured on footage) and page units to the screen.
     render::UiRect px(float x, float y, float w, float h) const;
@@ -76,6 +77,7 @@ private:
     // settings' own fps_max if it is not one of them) and the one chosen.
     std::vector<float> fps_values_;
     int fps_choice_ = 0;
+    int applied_preset_ = -1; // The preset the Visual page's fields last came from.
     bool capturing_ = false;
     Tab tab_ = Tab::Keyboard;
     std::optional<std::size_t> dragging_; // A slider, by its index in controls().

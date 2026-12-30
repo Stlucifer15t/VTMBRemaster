@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window never lays itself out under the camera cutout (API 27+).
+     Without this the surface starts at the cutout-avoiding 2264x1026 and
+     the system then relayouts it full-bleed 2400x1080, so the camera hole
+     sits over the picture (the phone's ninth run). -->
+<resources>
+    <style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowLayoutInDisplayCutoutMode">never</item>
+    </style>
+</resources>
