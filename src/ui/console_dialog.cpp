@@ -129,6 +129,9 @@ ConsoleDialog::Layout ConsoleDialog::layout() const {
     const float b = std::round(kButtonSize * s);
     l.close = {x_ + w_ - std::round(kCloseFromRight * s), y_ + std::round(kButtonTop * s), b, b};
     l.minimize = {x_ + w_ - std::round(kMinimizeFromRight * s), y_ + std::round(kButtonTop * s), b, b};
+#ifdef __ANDROID__
+    l.keyboard = {l.minimize.x - 134 * s, y_ + 3 * s, 120 * s, l.history.y - y_ - 6 * s};
+#endif
     l.icon = {x_ + std::round(kIconX * s), y_ + std::round(kIconY * s), std::round(kIconW * s), std::round(kIconH * s)};
     // The list under the entry (0x10013030): 32 units below the entry's top.
     l.menu = {x_ + inset, y_ + entry_y + std::trunc(H / 768.0f * 32.0f), 0, 0};
@@ -355,6 +358,11 @@ ConsoleDialog::Result ConsoleDialog::update(const Input& input, double now) {
             close();
             result.closed = true;
             return result;
+#ifdef __ANDROID__
+        } else if (l.keyboard.contains(x, y)) {
+            result.show_keyboard = true;
+            return result;
+#endif
         } else if (l.submit.contains(x, y)) {
             result.submitted.push_back(entry_);
             entry_.clear();
@@ -557,6 +565,14 @@ void ConsoleDialog::draw(double now) {
                  kBright);
     }
     raised(ui_, to_ui(l.close), kControlBg);
+#ifdef __ANDROID__
+    raised(ui_, to_ui(l.keyboard), kControlBg);
+    if (const auto* font = big ? big : small) {
+        const auto& r = l.keyboard;
+        ui_.text(*font, r.x + (r.w - ui_.text_width(*font, "Keyboard")) / 2,
+                 r.y + (r.h + font->ascent() - font->descent()) / 2, "Keyboard", kBright);
+    }
+#endif
     symbol(l.close, "r", kBorderBright);
     if (!in_game_) {
         raised(ui_, to_ui(l.minimize), kControlBg);

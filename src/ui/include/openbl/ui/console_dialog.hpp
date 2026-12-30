@@ -43,6 +43,7 @@ public:
     };
     struct Result {
         bool closed = false;
+        bool show_keyboard = false;
         std::vector<std::string> submitted;     // Lines to run (game::Console::submit).
         std::vector<std::string> function_keys; // F1...F12 pressed: their bindings run, as the original's (0x10012d00).
     };
@@ -62,7 +63,7 @@ private:
         bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
     };
     struct Layout {
-        Rect frame, history, entry, submit, close, minimize, icon, menu;
+        Rect frame, history, entry, submit, close, minimize, icon, menu, keyboard;
         Rect scroll, up, down, track, thumb;
         float s = 1; // The screen's height over 720.
     };

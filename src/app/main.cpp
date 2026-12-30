@@ -17765,6 +17765,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 ci.clipboard = [&window] { return window.clipboard_text(); };
                 const bool over = console_dialog->contains(ci.x, ci.y) || console_dialog->dragging();
                 const ui::ConsoleDialog::Result result = console_dialog->update(ci, wall_clock);
+#ifdef __ANDROID__
+                if (result.show_keyboard) window.restart_text_input();
+#endif
                 console_entry_typed = console_entry_typed || !console_dialog->entry().empty();
                 for (const std::string& line : result.submitted) {
                     console.submit(line);
