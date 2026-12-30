@@ -2007,6 +2007,13 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
         }
     }
     shader_data_blocks_.emplace(block, slot);
+    // Bound for the draw that follows (the UI and the particles place a
+    // block and draw at once, without bind_shader_data), exactly as
+    // bind_shader_data binds it: the constant block-start UBO and the
+    // block's slot texture on the shader data unit.
+    glBindBufferRange(GL_UNIFORM_BUFFER, 1, device_.shader_data_ubo(), 0, 16);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(slot));
     return {block};
 }
 
