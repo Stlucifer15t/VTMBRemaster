@@ -1,6 +1,7 @@
 package org.openbl.game;
 
 import android.app.Activity;
+import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +13,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {26, 35}, qualifiers = "w800dp-h360dp-land")
@@ -58,6 +60,8 @@ public class TouchLayoutEditorTest {
         drag(dialog);
         assertTrue(fields.getJSONObject(0).getDouble("value") > .5);
         get(dialog, "Cancel").performClick();
+        // onDismiss restores the snapshot after Android delivers the queued callback.
+        shadowOf(Looper.getMainLooper()).idle();
         assertEquals(-1, fields.getJSONObject(0).getDouble("value"), 0);
     }
     @Test public void useLayoutKeepsDraftAndResetRestoresDefaults() throws Exception {

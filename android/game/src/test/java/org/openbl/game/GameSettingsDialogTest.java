@@ -11,6 +11,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.SeekBar;
 import android.view.KeyEvent;
+import android.os.Looper;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.io.File;
 import java.io.FileOutputStream;
 import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
 
 /** Host-side Android widget tests; no SDL, native libraries or game files run. */
 @RunWith(RobolectricTestRunner.class)
@@ -111,6 +113,8 @@ public class GameSettingsDialogTest {
         assertEquals(1, value(result.get(), 300), 0);
         dialog = open(result);
         dialog.cancel();
+        // Android posts cancel/dismiss listeners to the UI message queue.
+        shadowOf(Looper.getMainLooper()).idle();
         assertArrayEquals(new float[]{2}, result.get(), 0);
     }
 
