@@ -17392,7 +17392,7 @@ int run(const Options& given, Display& kept, Run& state) {
             // not just GLES submission. Keep a bounded summary past the first
             // forty profiling frames, so long cutscenes can be compared.
             if (interactive && session && !menu_open && !paused() && !creating) {
-                if (performance_map != session->map()) {
+                if (performance_map != session->map() || (scene && scene->map_changed())) {
                     performance_map = session->map(); // Exclude this map's load.
                     performance_seconds = 0;
                     performance_worst = 0;
@@ -17452,6 +17452,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     pad.clear();
                     hint_opened = sign_window->opened_at();
                 }
+                pad.reply_rows.clear();
+                if (mode == app::touch::Controls::Dialogue && dialogue_box)
+                    pad.reply_rows = dialogue_box->reply_rows(*session->dialogue());
                 pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
                            mode == app::touch::Controls::Dialogue ? static_cast<int>(session->dialogue()->replies().size()) : 0);
                 auto character = [&]() -> sim::Character* {
@@ -17482,6 +17485,8 @@ int run(const Options& given, Display& kept, Run& state) {
                         } else scene->use_item(pick.key);
                     }
                 });
+                if (pad.change_view && mode == app::touch::Controls::Play)
+                    scene->set_third_person(!scene->third_person());
                 if (skipping && (mode != app::touch::Controls::Cinema || skipping != theatre_part())) {
                     skipping = 0;
                     mixer.set_volume(settings.volume);

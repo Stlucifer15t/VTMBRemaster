@@ -28,7 +28,8 @@ TEST_CASE("FPS overlay: readable red digits stay on screen even when HUD opacity
         CHECK(canvas.opacity() == 0.0f); // Preserve the caller's HUD fade.
         CHECK(canvas.rects[0].color.a == doctest::Approx(0.85f));
         const auto& panel = canvas.rects[0].bounds;
-        CHECK(panel.h >= canvas.h * 0.035f);
+        CHECK(panel.h >= 18.0f);
+        CHECK(panel.h <= std::max(18.0f, canvas.h * .04f));
         for (std::size_t i = 1; i < canvas.rects.size(); ++i) {
             const auto& r = canvas.rects[i];
             CHECK(r.color.r == 1.0f);

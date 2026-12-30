@@ -24,6 +24,7 @@ enum Icon {
     Stick,
     Knob,
     Back,
+    View,
     Count
 };
 
@@ -34,7 +35,7 @@ inline auto make_atlas(rhi::Device& device) {
     using Ink = std::array<unsigned char, 4>;
     constexpr Ink silver{248, 238, 219, 255}, shadow{23, 14, 22, 255}, garnet{209, 25, 53, 255},
         glint{255, 173, 161, 255}, steel{149, 145, 155, 255};
-    std::vector<Ink> pixels(side * side);
+    std::vector<Ink> pixels(side * tile * 5);
     for (int id = 0; id < Count; ++id) {
         constexpr int n = tile * 2;
         std::vector<Ink> art(n * n);
@@ -52,14 +53,22 @@ inline auto make_atlas(rhi::Device& device) {
                     continue;
                 }
                 const bool major = id == Claw || id == Fangs || id == Blood;
-                auto metal = static_cast<unsigned char>(165 - 2 * v + 39 * std::sin(0.14f * u));
-                c = {static_cast<unsigned char>(major ? 38 : 14), 10, 21, 184};
-                if (r > 26.7f && r < 27.4f)
-                    c = major ? garnet : steel;
-                if (r > 28.4f)
-                    c = {metal, metal, static_cast<unsigned char>(metal * 0.94f), 220};
-                if (r > 24 && std::abs(u) < (r - 24) * 0.6f)
-                    c = major ? garnet : silver;
+                // Faceted dark enamel, warm bevel and four inset ruby studs.
+                const float a = std::abs(u), b = std::abs(v);
+                const float edge = major ? r : std::max({a, b, (a+b)*.707107f}) * 1.06f;
+                if (edge > 29.7f) continue;
+                const float shine = std::clamp(.47f - (u + v) / 83 + .19f*std::cos(.22f*u), 0.f, 1.f);
+                const auto gold = static_cast<unsigned char>(90 + 159*shine);
+                const Ink bevel{gold, static_cast<unsigned char>(gold*.83f), static_cast<unsigned char>(gold*.63f), 244};
+                const auto wine = static_cast<unsigned char>((major ? 76 : 32) * (1.f - r/36) + 12);
+                c = {wine, 9, 18, 196};
+                if (edge > 28.8f) c = shadow;
+                else if (edge > 27.f) c = bevel;
+                else if (edge > 25.5f) c = shadow;
+                else if (edge > 24.6f) c = major ? garnet : steel;
+                const float stud = std::min(a,b) + std::abs(std::max(a,b) - 26);
+                if (stud < 3.6f) c = bevel;
+                if (stud < 2.3f) c = v < -26 ? glint : garnet;
             }
         // Scan convert concave paths with the even-odd fill rule.
         auto path = [&](Ink ink, std::initializer_list<int> points) {
@@ -162,6 +171,13 @@ inline auto make_atlas(rhi::Device& device) {
             path(garnet, {32, 15, 44, 32, 32, 49, 20, 32});
             path(silver, {32, 22, 35, 32, 32, 42, 29, 32});
             break;
+        case View: // Eye, split iris and reflected light.
+            path(silver, {10,32, 19,23, 32,18, 45,23, 54,32, 44,40, 32,46, 20,41});
+            path(shadow, {15,32, 24,26, 32,23, 41,26, 49,32, 40,38, 32,41, 23,37});
+            path(garnet, {24,32, 27,25, 33,23, 40,30, 39,36, 32,41, 26,37});
+            path(silver, {31,25, 35,31, 32,39, 30,33});
+            path(glint, {35,26, 39,29, 36,31});
+            break;
         case Back:
             path(silver, {14, 32, 32, 16, 32, 26, 49, 26, 49, 37, 32, 37, 32, 48});
             break;
@@ -181,6 +197,6 @@ inline auto make_atlas(rhi::Device& device) {
             }
     }
     const auto mip = std::as_bytes(std::span(pixels));
-    return device.create_texture({side, side, 1, rhi::Format::RGBA8_UNorm, false}, std::span(&mip, 1));
+    return device.create_texture({side, tile * 5, 1, rhi::Format::RGBA8_UNorm, false}, std::span(&mip, 1));
 }
 } // namespace openbl::app::touch

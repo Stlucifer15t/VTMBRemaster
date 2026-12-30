@@ -183,7 +183,11 @@ void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool sp
             picked_only = !show_npc_line;
         }
     } else if (dialogue.waits()) {
+#ifdef __ANDROID__
+        entries.push_back({{"Tap to continue"}, base, kReplyColor, false, {}, true});
+#else
         entries.push_back({{"(press 1 to continue)"}, base, kReplyColor, false, {}, true});
+#endif
     }
     for (std::size_t i = 0; i < (speaking ? 0 : dialogue.replies().size()); ++i) {
         const auto& r = dialogue.replies()[i];
@@ -216,6 +220,7 @@ void DialogueBox::fade(float dt) {
 }
 
 void DialogueBox::draw(float opacity) {
+    rows_.clear();
     const float s = ui_.height() / 720.0f;
     const std::vector<Entry>& entries = entries_;
     if (entries.empty() || opacity <= 0.0f) {
@@ -230,7 +235,14 @@ void DialogueBox::draw(float opacity) {
     for (std::size_t e = 0; e < entries.size(); ++e) {
         for (std::size_t l = 0; l < entries[e].lines.size(); ++l) {
             if (!baselines.empty()) {
-                y += (l == 0 && entries[e - 1].npc ? kAfterNpc : kLineStep) * s;
+#ifdef __ANDROID__
+                if (l == 0 && entries[e].reply) {
+                    y += 48 * s;
+                } else
+#endif
+                {
+                    y += (l == 0 && entries[e - 1].npc ? kAfterNpc : kLineStep) * s;
+                }
             }
             baselines.push_back(y);
         }
@@ -244,6 +256,15 @@ void DialogueBox::draw(float opacity) {
 
     std::size_t b = 0;
     for (const Entry& e : entries) {
+#ifdef __ANDROID__
+        if (e.reply && replies_up_ && !e.lines.empty()) {
+            const float top = panel.y + baselines[b] - 31 * s;
+            const float height = baselines[b + e.lines.size() - 1] - baselines[b] + 48 * s;
+            rows_.push_back({panel.x / ui_.width(), top / ui_.height(), panel.w / ui_.width(), height / ui_.height()});
+            ui_.fill({panel.x + 22*s, top + s, panel.w - 44*s, height - 2*s}, {0.32f, .05f, .07f, .32f * reply_alpha_});
+            ui_.fill({panel.x + 22*s, top + 5*s, 3*s, height - 10*s}, {.85f, .55f, .32f, reply_alpha_});
+        }
+#endif
         for (std::size_t l = 0; l < e.lines.size(); ++l) {
             UiColor colour = l < e.colors.size() ? e.colors[l] : e.color;
             colour.a *= e.reply ? reply_alpha_ : 1.0f;

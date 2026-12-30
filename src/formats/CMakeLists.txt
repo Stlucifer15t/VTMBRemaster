@@ -53,4 +53,4 @@ add_library(openbl_formats
 add_library(openbl::formats ALIAS openbl_formats)
 
 target_include_directories(openbl_formats PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(openbl_formats PRIVATE openbl_options ZLIB::ZLIB openbl_minimp3 ${OPENBL_ASTCENC_TARGET})
+target_link_libraries(openbl_formats PRIVATE openbl_options openbl::core ZLIB::ZLIB openbl_minimp3 ${OPENBL_ASTCENC_TARGET})

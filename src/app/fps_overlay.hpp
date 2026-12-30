@@ -22,7 +22,7 @@ inline void draw_fps_overlay(Ui& ui, float fps) {
     }};
     char text[32];
     std::snprintf(text, sizeof text, "FPS %.1f", static_cast<double>(std::clamp(fps, 0.0f, 9999.0f)));
-    const float cell = std::max(1.0f, std::round(ui.height() / 180.0f));
+    const float cell = std::max(2.0f, std::round(ui.height() / 270.0f));
     const float inset = std::max(6.0f, std::round(ui.height() * 0.025f));
     const float saved_opacity = ui.opacity();
     ui.set_opacity(1.0f);

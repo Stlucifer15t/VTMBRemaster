@@ -89,5 +89,19 @@ int main() {
     assert(pad.dismiss);
     step(12);
     assert(!pad.dismiss);
+    pad.layout(Controls::Dialogue, 2, 3);
+    pad.reply_rows = {{.2f, .60f, .6f, .08f}, {.2f, .68f, .6f, .14f}};
+    event(11, SDL_EVENT_FINGER_DOWN, 1.1, .78);
+    step(13);
+    assert(input.pressed(platform::Key::Num2) && !input.down("console:+attack"));
+    event(12, SDL_EVENT_FINGER_DOWN, .1, .78);
+    step(14);
+    assert(!input.pressed(platform::Key::Num2));
+    pad.layout(Controls::Play, 2, 0);
+    event(13, SDL_EVENT_FINGER_DOWN, 1.486, .088);
+    step(15);
+    assert(pad.change_view);
+    step(15.1);
+    assert(!pad.change_view);
     puts("touch regression passed");
 }

@@ -54,7 +54,14 @@ public:
     // Draws the last content that had any, at this opacity.
     void draw(float opacity = 1.0f);
 
+    // Coordinates normalized to the rendered frame, independent of Android display density.
+    const std::vector<render::UiRect>& reply_rows(const game::Dialogue& d) const {
+        static const std::vector<render::UiRect> none;
+        return d.serial() == history_serial_ && d.said() == history_said_ && replies_up_ ? rows_ : none;
+    }
+
 private:
+    std::vector<render::UiRect> rows_;
     struct Entry {
         std::vector<std::string> lines;
         const render::UiFont* font;

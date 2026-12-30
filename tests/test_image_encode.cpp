@@ -56,3 +56,18 @@ TEST_CASE("ASTC 4x4 rejects malformed input") {
     CHECK_THROWS_AS(encode_astc4x4(std::vector<std::uint8_t>(4), 4, 4), FormatError);
     CHECK_THROWS_AS(decode_astc4x4(std::vector<std::uint8_t>(15), 4, 4), FormatError);
 }
+
+TEST_CASE("ASTC 4x4 parallel strips cover odd image edges") {
+    constexpr unsigned w = 263, h = 257;
+    std::vector<std::uint8_t> pixels(w * h * 4, 255);
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x)
+            pixels[(y*w+x)*4] = static_cast<std::uint8_t>(y / 2);
+    const auto blocks = openbl::formats::encode_astc4x4(pixels, w, h);
+    const auto rgba = openbl::formats::decode_astc4x4(blocks, w, h);
+    REQUIRE(rgba.size() == pixels.size());
+    for (unsigned y = 0; y < h; ++y) {
+        const auto index = ((y+1)*w-1)*4;
+        CHECK(std::abs(int(rgba[index])-int(pixels[index])) <= 5);
+    }
+}

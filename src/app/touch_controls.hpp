@@ -45,6 +45,8 @@ struct Controls {
             break;
         }
     }
+    std::vector<render::UiRect> reply_rows;
+    bool change_view = false;
     bool dismiss = false, skip = false;
     double last_tap = -1;
     float tap_x = 0, tap_y = 0;
@@ -81,7 +83,8 @@ struct Controls {
                 {Leap, width - .092f, .865f, .073f},    {Sneak, width - .39f, .843f, .072f},
                 {Arsenal, width - .493f, .423f, .077f}, {Reload, width - .112f, .347f, .064f},
                 {Pause, width - .102f, .088f, .058f},   {Pack, width - .239f, .088f, .058f},
-                {Sheet, width - .376f, .088f, .058f},   {Console, .112f, .088f, .058f}};
+                {Sheet, width - .376f, .088f, .058f},   {Console, .112f, .165f, .058f},
+                {View, width - .514f, .088f, .06f}};
         }
     }
     static const char* action(Icon icon) {
@@ -126,6 +129,7 @@ struct Controls {
     template <class List, class Select>
     void update(platform::Input& input, double now, List list, Select select) {
         using platform::Key;
+        change_view = false;
         dismiss = skip = false;
         for (const auto& e : events) {
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
@@ -137,6 +141,18 @@ struct Controls {
             auto& t = e.tfinger;
             Id id{t.touchID, t.fingerID};
             float x = t.x * width, y = t.y;
+            if (mode == Dialogue && e.type == SDL_EVENT_FINGER_DOWN) {
+                bool hit = false;
+                for (std::size_t i = 0; i < reply_rows.size() && i < 9; ++i) {
+                    const auto& row = reply_rows[i];
+                    if (t.x >= row.x && t.x < row.x + row.w && y >= row.y && y < row.y + row.h) {
+                        input.press(static_cast<Key>(static_cast<int>(Key::Num1) + static_cast<int>(i)));
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) continue;
+            }
             if (mode == Cinema || mode == Hint) {
                 if (e.type == SDL_EVENT_FINGER_DOWN) {
                     if (!fingers.empty()) {
@@ -182,6 +198,8 @@ struct Controls {
                 fingers[id] = {b, x, y, now};
                 if (b.reply)
                     input.press(static_cast<Key>(static_cast<int>(Key::Num1) + b.reply - 1));
+                else if (b.icon == View)
+                    change_view = true;
                 else if (b.icon == Pause || b.icon == Back)
                     input.press(Key::Escape);
                 else if (mode == Computer && b.icon == Terminal) {
@@ -264,7 +282,7 @@ struct Controls {
             if (lit)
                 r *= .93f;
             ui.atlas(*atlas, {(x - r) * h, (y - r) * h, 2 * r * h, 2 * r * h},
-                     {(icon % 4) * .25f, (icon / 4) * .25f, .25f, .25f},
+                     {(icon % 4) * .25f, (icon / 4) * .2f, .25f, .2f},
                      lit ? render::UiColor{1, .27f, .32f, 1} : render::UiColor{1, 1, 1, .87f});
         };
         auto label = [&](float x, float y, std::string text) {
