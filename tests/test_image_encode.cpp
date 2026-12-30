@@ -35,7 +35,7 @@ TEST_CASE("ASTC 4x4 encodes and decodes a gradient") {
 }
 
 TEST_CASE("ASTC 4x4 keeps a solid colour") {
-    const std::vector<std::uint8_t> rgba(4 * 4 * 4);
+    std::vector<std::uint8_t> rgba(4 * 4 * 4);
     for (std::size_t i = 0; i < rgba.size(); i += 4) {
         rgba[i + 0] = 200;
         rgba[i + 1] = 100;
