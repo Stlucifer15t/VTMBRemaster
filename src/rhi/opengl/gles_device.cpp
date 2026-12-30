@@ -485,6 +485,10 @@ public:
     bool target_active_ = false;
     bool window_used_ = false;
     bool in_frame_ = false;
+    bool pipeline_state_dirty_ = true;
+    GLuint bound_vao_ = 0;
+    GLuint bound_index_buffer_ = 0;
+    int shader_data_slot_ = -1;
 
     // Window target (restored after render targets).
     GLuint window_fbo_ = 0;
@@ -506,6 +510,12 @@ public:
     // Per-frame push-constant UBO ring.
     std::vector<std::uint8_t> push_scratch_, data_scratch_;
     std::uint64_t upload_calls_ = 0;
+    std::uint64_t skipped_pipeline_ = 0;
+    std::uint64_t skipped_textures_ = 0;
+    std::uint64_t skipped_vertex_ = 0;
+    std::uint64_t skipped_index_ = 0;
+    std::uint64_t skipped_shader_bind_ = 0;
+    std::uint64_t skipped_vao_ = 0;
     std::size_t push_cursor_ = 0;
     bool map_push_ = true; // Fall back permanently if the driver refuses mapping.
     bool fresh_push_store_ = true;
@@ -1838,6 +1848,7 @@ void GlesCommandList::reset_frame() {
     measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 15 == 0;
     call_stats_ = {};
     upload_calls_ = data_bytes_ = data_upload_rows_ = triangles_ = push_wraps_ = 0;
+    skipped_pipeline_ = skipped_textures_ = skipped_vertex_ = skipped_index_ = skipped_shader_bind_ = skipped_vao_ = 0;
     largest_target_w_ = largest_target_h_ = 0;
     frame_start_ = std::chrono::steady_clock::now();
     pipeline_ = nullptr;
@@ -1850,6 +1861,10 @@ void GlesCommandList::reset_frame() {
     target_active_ = false;
     window_used_ = false;
     shader_data_blocks_.clear();
+    pipeline_state_dirty_ = true;
+    bound_vao_ = 0;
+    bound_index_buffer_ = 0;
+    shader_data_slot_ = -1;
     cached_blocks_.clear();
     cached_bytes_.clear();
     reused_bytes_ = reused_blocks_ = 0;
@@ -1872,6 +1887,9 @@ void GlesCommandList::report_frame() {
     }
     std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_ << " upload_calls=" << upload_calls_
               << " reused_blocks=" << reused_blocks_ << " reused_bytes=" << reused_bytes_
+              << " state_skips=pipeline/" << skipped_pipeline_ << ",textures/" << skipped_textures_
+              << ",vertex/" << skipped_vertex_ << ",index/" << skipped_index_ << ",shader/" << skipped_shader_bind_
+              << ",vao/" << skipped_vao_
               << " push_path=" << (map_push_ ? "mapped" : "subdata") << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
 }
 
@@ -1895,6 +1913,7 @@ void GlesCommandList::restore_window_target() {
     current_height_ = window_height_;
     current_samples_ = window_samples_;
     current_format_ = Format::RGBA8_UNorm;
+    pipeline_state_dirty_ = true;
     glViewport(0, 0, static_cast<GLsizei>(current_width_), static_cast<GLsizei>(current_height_));
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, 0, static_cast<GLsizei>(current_width_), static_cast<GLsizei>(current_height_));
@@ -1905,6 +1924,7 @@ void GlesCommandList::bind_shader_data_texture() {
     // its own block's slot (bind_shader_data).
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(0));
+    shader_data_slot_ = 0;
     glBindSampler(0, device_.shader_data_sampler());
     glBindBufferRange(GL_UNIFORM_BUFFER, 1, device_.shader_data_ubo(), 0, 16);
 }
@@ -1919,7 +1939,11 @@ void GlesCommandList::apply_vertex_layout() {
     if (!pipeline_) {
         return;
     }
-    glBindVertexArray(pipeline_->vao());
+    if (bound_vao_ != pipeline_->vao()) {
+        glBindVertexArray(pipeline_->vao());
+        bound_vao_ = pipeline_->vao();
+        bound_index_buffer_ = 0; // GL_ELEMENT_ARRAY_BUFFER is VAO state.
+    }
     if (!vertex_buffer_) {
         return;
     }
@@ -2000,16 +2024,27 @@ void GlesCommandList::apply_pipeline_state() {
 
 void GlesCommandList::set_pipeline(const Pipeline& pipeline) {
     const CallTimer timer(measured(PipelineCall));
-    pipeline_ = &static_cast<const GlesPipeline&>(pipeline);
+    const auto* next = &static_cast<const GlesPipeline&>(pipeline);
+    if (pipeline_ == next && !pipeline_state_dirty_) {
+        ++skipped_pipeline_;
+        return;
+    }
+    pipeline_ = next;
     if (!target_active_) {
         window_used_ = true;
     }
     apply_pipeline_state();
+    pipeline_state_dirty_ = false;
 }
 
 void GlesCommandList::set_bind_group(const BindGroup& group) {
     const CallTimer timer(measured(TexturesCall));
-    bind_group_ = &static_cast<const GlesBindGroup&>(group);
+    const auto* next = &static_cast<const GlesBindGroup&>(group);
+    if (bind_group_ == next) {
+        ++skipped_textures_;
+        return;
+    }
+    bind_group_ = next;
     const auto& textures = bind_group_->textures();
     for (std::size_t i = 0; i < textures.size(); ++i) {
         bind_texture_unit(static_cast<std::uint32_t>(i + 1), *textures[i], bind_group_->sampler());
@@ -2018,7 +2053,12 @@ void GlesCommandList::set_bind_group(const BindGroup& group) {
 
 void GlesCommandList::set_vertex_buffer(const Buffer& buffer, std::size_t offset) {
     const CallTimer timer(measured(VertexCall));
-    vertex_buffer_ = &static_cast<const GlesBuffer&>(buffer);
+    const auto* next = &static_cast<const GlesBuffer&>(buffer);
+    if (vertex_buffer_ == next && vertex_offset_ == offset) {
+        ++skipped_vertex_;
+        return;
+    }
+    vertex_buffer_ = next;
     vertex_offset_ = offset;
     if (pipeline_) {
         apply_vertex_layout();
@@ -2026,7 +2066,12 @@ void GlesCommandList::set_vertex_buffer(const Buffer& buffer, std::size_t offset
 }
 
 void GlesCommandList::set_index_buffer(const Buffer& buffer, std::size_t offset) {
-    index_buffer_ = &static_cast<const GlesBuffer&>(buffer);
+    const auto* next = &static_cast<const GlesBuffer&>(buffer);
+    if (index_buffer_ == next && index_offset_ == offset) {
+        ++skipped_index_;
+        return;
+    }
+    index_buffer_ = next;
     index_offset_ = offset;
 }
 
@@ -2139,6 +2184,7 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
             if (it->size != size || std::memcmp(cached_bytes_.data() + it->offset, data, size) != 0) continue;
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(static_cast<int>(it->block % device_.shader_data_slots())));
+            shader_data_slot_ = static_cast<int>(it->block % device_.shader_data_slots());
             ++reused_blocks_;
             reused_bytes_ += size;
             return {it->block};
@@ -2214,8 +2260,13 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
     }
     // The block start is texel 0 (the constant UBO), so only the slot's
     // texture changes per draw.
+    if (shader_data_slot_ == it->second) {
+        ++skipped_shader_bind_;
+        return;
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(it->second));
+    shader_data_slot_ = it->second;
 }
 
 void GlesCommandList::set_scissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) {
@@ -2240,8 +2291,17 @@ void GlesCommandList::draw_indexed(std::uint32_t index_count, std::uint32_t firs
     if (vertex_offset != 0) {
         fail("draw_indexed vertex_offset is not supported on GLES 3.0");
     }
-    glBindVertexArray(pipeline_->vao());
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_buffer_->id());
+    if (bound_vao_ != pipeline_->vao()) {
+        glBindVertexArray(pipeline_->vao());
+        bound_vao_ = pipeline_->vao();
+        bound_index_buffer_ = 0; // GL_ELEMENT_ARRAY_BUFFER is VAO state.
+    } else {
+        ++skipped_vao_;
+    }
+    if (bound_index_buffer_ != index_buffer_->id()) {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_buffer_->id());
+        bound_index_buffer_ = index_buffer_->id();
+    }
     const std::size_t offset = index_offset_ + static_cast<std::size_t>(first_index) * 4;
     glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(index_count), GL_UNSIGNED_INT,
                    reinterpret_cast<const void*>(offset));
@@ -2267,6 +2327,7 @@ void GlesCommandList::begin_render_target(const RenderTarget& target, const floa
     current_height_ = t.height();
     current_samples_ = t.samples();
     current_format_ = t.format();
+    pipeline_state_dirty_ = true;
     glBindFramebuffer(GL_FRAMEBUFFER, current_fbo_);
     glViewport(0, 0, static_cast<GLsizei>(current_width_), static_cast<GLsizei>(current_height_));
     glEnable(GL_SCISSOR_TEST);
@@ -2316,6 +2377,7 @@ void GlesCommandList::resume_render_target(const RenderTarget& target) {
     current_height_ = t.height();
     current_samples_ = t.samples();
     current_format_ = t.format();
+    pipeline_state_dirty_ = true;
     glBindFramebuffer(GL_FRAMEBUFFER, current_fbo_);
     glViewport(0, 0, static_cast<GLsizei>(current_width_), static_cast<GLsizei>(current_height_));
     glEnable(GL_SCISSOR_TEST);
