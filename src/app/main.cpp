@@ -4843,6 +4843,7 @@ public:
             if (r.bloom && !r.tone_mapping) {
                 bloom().add_glow(cmd, kBloomStrength);
             }
+            lap("draw: main view");
             return;
         }
         if (feedback_) {
@@ -15062,6 +15063,7 @@ struct Run {
     bool menu_shown = false;                      // It got as far as its main menu.
     std::optional<std::vector<std::string>> next; // Play: the arguments of the run to come.
     bool fresh_display = false; // The run to come remakes the window and device (the renderer changed).
+    bool starting_vulkan = false;
 };
 
 int run(const Options& given, Display& kept, Run& state) {
@@ -15100,6 +15102,7 @@ int run(const Options& given, Display& kept, Run& state) {
 #endif
     }
     const bool use_gles = options.backend == "gles";
+    state.starting_vulkan = !use_gles;
 #if !defined(OPENBL_HAVE_GLES_BACKEND)
     if (use_gles) {
         throw std::runtime_error("--backend gles: this build has no OpenGL ES backend (OPENBL_RHI_OPENGL is off)");
@@ -15156,6 +15159,7 @@ int run(const Options& given, Display& kept, Run& state) {
         kept.device = rhi::create_vulkan_device(window, {options.validation, options.vsync, options.vulkan_driver});
     }
 #endif
+    state.starting_vulkan = false;
     const std::unique_ptr<rhi::Device>& device = kept.device;
     // What is kept by the files it came from is the last run's.
     g_vfe_cache.clear();
@@ -15617,7 +15621,7 @@ int run(const Options& given, Display& kept, Run& state) {
         // map's frame and submits it while the next frame's simulation runs
         // here. Joined before anything it draws with is changed or let go;
         // made after all of that, so it is gone (joined) first.
-        app::RenderThread render_thread;
+        app::RenderThread render_thread(!use_gles);
         // The options menu and the settings it edits (the original's
         // defaults; kept for this run only).
         std::unique_ptr<ui::OptionsDialog> options_dialog;
@@ -20892,12 +20896,14 @@ int main(int argc, char** argv) {
         crash_phase("args and loop");
         const std::vector<std::string> lasting = lasting_arguments(arguments);
         Display display;
+        bool retry_gles = false;
         std::optional<std::vector<std::string>> before; // The arguments of the run the mods were chosen in.
         while (true) {
             Run state;
             std::string failed;
             try {
                 Options options = parse_args(arguments);
+                if (std::exchange(retry_gles, false)) options.backend = "gles";
                 if (options.take_changes && !display.changes_seen) {
                     display.changes_seen = vfs::ChangeLine(*options.take_changes).asked(); // From before this game.
                 }
@@ -20916,6 +20922,17 @@ int main(int argc, char** argv) {
                     state.fresh_display = false;
                 }
             } catch (const std::exception& e) {
+#if defined(__ANDROID__) && defined(OPENBL_HAVE_GLES_BACKEND)
+                if (state.starting_vulkan) {
+                    display.device.reset();
+                    display.window.reset();
+                    display.window_api.reset();
+                    std::cout << "vulkan: startup failed: " << e.what() << "; reverting to GLES" << std::endl;
+                    std::ofstream(platform::user_data_dir() / "backend.txt") << "gles\n";
+                    retry_gles = true;
+                    continue;
+                }
+#endif
                 if (!before || state.menu_shown) {
                     throw;
                 }

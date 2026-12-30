@@ -15,7 +15,7 @@ extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTra
 
 namespace openbl::app {
 
-RenderThread::RenderThread() {
+RenderThread::RenderThread([[maybe_unused]] bool vulkan) {
     on_main_ = true;
     instance_ = this;
     const char* threaded = std::getenv("OPENBL_RENDER_THREAD");
@@ -23,7 +23,7 @@ RenderThread::RenderThread() {
     // GLES draws on whichever thread has the context current; SDL's Android
     // context belongs to the main thread, so frames stay on it unless asked
     // otherwise (docs/ANDROID_GLES.md §8).
-    const bool use_thread = threaded && std::strcmp(threaded, "1") == 0;
+    const bool use_thread = threaded ? std::strcmp(threaded, "1") == 0 : vulkan;
 #else
     const bool use_thread = !threaded || std::strcmp(threaded, "0") != 0;
 #endif

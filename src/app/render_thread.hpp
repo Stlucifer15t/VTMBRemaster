@@ -27,7 +27,7 @@ public:
     // Made on the main thread, which is then the one Drawn<> waits on.
     // OPENBL_RENDER_THREAD=0: each job runs at once on the main thread, as
     // before the thread (for comparing).
-    RenderThread();
+    explicit RenderThread(bool vulkan = false);
     ~RenderThread();
     RenderThread(const RenderThread&) = delete;
     RenderThread& operator=(const RenderThread&) = delete;

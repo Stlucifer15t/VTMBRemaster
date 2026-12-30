@@ -78,6 +78,12 @@ function(openbl_add_shader target source stage entry symbol)
             COMMAND ${spirv_cross_tool} ${spv} --reflect --output ${reflect})
     endif()
 
+    # Dual builds keep native Vulkan storage buffers. Only the module
+    # translated to GLES needs the texture compatibility definitions.
+    set(header_def ${shader_data_def})
+    if(OPENBL_RHI_OPENGL AND OPENBL_RHI_VULKAN)
+        set(header_def)
+    endif()
     add_custom_command(
         OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${out_dir}
@@ -86,7 +92,7 @@ function(openbl_add_shader target source stage entry symbol)
         # synchronization2 (src/rhi/vulkan/vulkan_device.cpp) and on 1.3.
         COMMAND ${glslang_tool} -V -D ${shader_data_def} -S ${stage} -e ${entry} --target-env vulkan1.1
                 -I${PROJECT_SOURCE_DIR}/shaders -o ${spv} ${source_abs}
-        COMMAND ${glslang_tool} -V -D ${shader_data_def} -S ${stage} -e ${entry} --target-env vulkan1.1
+        COMMAND ${glslang_tool} -V -D ${header_def} -S ${stage} -e ${entry} --target-env vulkan1.1
                 -I${PROJECT_SOURCE_DIR}/shaders --vn ${symbol} -o ${spv_header} ${source_abs}
         ${essl_commands}
         COMMAND ${CMAKE_COMMAND}

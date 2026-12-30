@@ -21,6 +21,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -332,21 +333,17 @@ struct ShaderDataRing {
 // cost does not matter.
 inline void range_barrier(VkCommandBuffer cmd, VkImage image, std::uint32_t mip, std::uint32_t mips,
                           std::uint32_t layer, std::uint32_t layers, VkImageLayout from, VkImageLayout to) {
-    VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     barrier.oldLayout = from;
     barrier.newLayout = to;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, mips, layer, layers};
-    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dep.imageMemoryBarrierCount = 1;
-    dep.pImageMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(cmd, &dep);
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 class VulkanCommandList final : public CommandList {
@@ -485,8 +482,8 @@ public:
                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT);
         }
         image_barrier_fn(primary, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
-                         clear_color ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                         VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                         clear_color ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -497,7 +494,7 @@ public:
         if (depth_resolving) {
             // Resolved into whole as the pass ends.
             image_barrier_fn(primary, target->depth_copy()->image(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
-                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                              VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                              VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
@@ -518,14 +515,14 @@ public:
         }
         VkRenderingAttachmentInfo depth_info{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         depth_info.imageView = target->depth_view();
-        depth_info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth_info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth_info.loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         depth_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // Kept for resume_render_target.
         depth_info.clearValue.depthStencil = {kFarDepth, 0};
         if (depth_resolving) {
             depth_info.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; // Every device takes it (Vulkan 1.2).
             depth_info.resolveImageView = target->depth_copy()->view();
-            depth_info.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            depth_info.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         }
         VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
         rendering.renderArea = {{0, 0}, extent};
@@ -552,7 +549,7 @@ public:
             const VkImage image = copy->image();
             if (target->samples() != VK_SAMPLE_COUNT_1_BIT) {
                 if (depth_resolving) {
-                image_barrier_fn(primary, image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                image_barrier_fn(primary, image, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                  VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
                                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -562,7 +559,7 @@ public:
             } else {
                 // Copied; the depth goes back to an attachment for resume_render_target.
                 image_barrier_fn(primary, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
-                                 VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                  VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                                  VK_ACCESS_2_TRANSFER_READ_BIT);
@@ -576,7 +573,7 @@ public:
                 vkCmdCopyImage(primary, target->depth(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
                 image_barrier_fn(primary, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
-                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                                  VK_PIPELINE_STAGE_2_COPY_BIT, 0,
                                  VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
                                      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -683,15 +680,12 @@ public:
 
     // Begins a pass in the primary, its commands in segments; `samples`
     // must already be the pass's.
-    void begin_rendering(VkRenderingInfo rendering) {
-        rendering.flags |= VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
-        vkCmdBeginRendering(primary, &rendering);
-        pass_extent = rendering.renderArea.extent;
-        open_segment();
-    }
+    VkRenderPass inherited_pass = VK_NULL_HANDLE;
+    void begin_rendering(VkRenderingInfo rendering);
     void end_rendering() {
         close_segment();
-        vkCmdEndRendering(primary);
+        if (inherited_pass) vkCmdEndRenderPass(primary);
+        else vkCmdEndRendering(primary);
     }
 
     std::function<void()> begin_main; // Begins rendering to the window (set by begin_frame).
@@ -723,7 +717,8 @@ private:
         rendering.depthAttachmentFormat = kDepthFormat;
         rendering.rasterizationSamples = samples;
         VkCommandBufferInheritanceInfo inheritance{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
-        inheritance.pNext = &rendering;
+        inheritance.renderPass = inherited_pass;
+        inheritance.pNext = inherited_pass ? nullptr : &rendering;
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
         begin.pInheritanceInfo = &inheritance;
@@ -829,6 +824,7 @@ public:
             for (VkDescriptorPool pool : descriptor_pools_) {
                 vkDestroyDescriptorPool(device_, pool, nullptr);
             }
+            for (const auto& entry : passes_) vkDestroyRenderPass(device_, entry.second, nullptr);
             vmaDestroyAllocator(allocator_);
             vkDestroyDevice(device_, nullptr);
         }
@@ -916,7 +912,7 @@ public:
         VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
         submit.commandBufferInfoCount = 1;
         submit.pCommandBufferInfos = &cmd_info;
-        check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (uploads)");
+        check(submit_one(submit, VK_NULL_HANDLE), "vkQueueSubmit2 (uploads)");
         batch_commands_.push_back(batch_cmd_);
         batch_cmd_ = VK_NULL_HANDLE;
         batch_unsubmitted_ = 0;
@@ -1189,6 +1185,91 @@ public:
         return pipeline;
     }
 
+    // Classic single-subpass equivalent of our dynamic color + depth pass.
+    // Pipelines only need compatible formats and sample counts. Actual passes
+    // also preserve clear/load/store and optional depth resolve on first use.
+    VkRenderPass compatible_pass(VkFormat format, VkSampleCountFlagBits samples, const VkRenderingInfo* info) {
+        const std::lock_guard lock(mutex_);
+        const auto* c = info ? info->pColorAttachments : nullptr;
+        const auto* d = info ? info->pDepthAttachment : nullptr;
+        const bool ms = samples != VK_SAMPLE_COUNT_1_BIT;
+        const bool resolve = d && d->resolveMode != VK_RESOLVE_MODE_NONE;
+        VkAttachmentDescription2 a[4]{};
+        for (unsigned i = 0; i < 4; ++i) {
+            const bool depth = (i & 1) != 0;
+            const auto* src = depth ? d : c;
+            a[i].sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
+            a[i].format = depth ? kDepthFormat : format;
+            a[i].samples = i < 2 ? samples : VK_SAMPLE_COUNT_1_BIT;
+            a[i].loadOp = i < 2 && src ? src->loadOp : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            a[i].storeOp = i < 2 && src ? src->storeOp : VK_ATTACHMENT_STORE_OP_STORE;
+            a[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            a[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            a[i].initialLayout = a[i].finalLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                                         : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+        const std::array<std::uint32_t, 7> key{static_cast<unsigned>(format), static_cast<unsigned>(samples),
+            static_cast<unsigned>(a[0].loadOp), static_cast<unsigned>(a[0].storeOp),
+            static_cast<unsigned>(a[1].loadOp), static_cast<unsigned>(a[1].storeOp), resolve};
+        auto& pass = passes_[key];
+        if (pass) return pass;
+        VkAttachmentReference2 refs[4]{};
+        for (unsigned i = 0; i < 4; ++i) {
+            refs[i].sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2;
+            refs[i].attachment = i;
+            refs[i].layout = a[i].initialLayout;
+            refs[i].aspectMask = i & 1 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        }
+        VkSubpassDescriptionDepthStencilResolve ds{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE};
+        ds.depthResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+        ds.pDepthStencilResolveAttachment = &refs[3];
+        VkSubpassDescription2 sub{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2};
+        sub.pNext = resolve ? &ds : nullptr;
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.colorAttachmentCount = 1;
+        sub.pColorAttachments = refs;
+        sub.pDepthStencilAttachment = &refs[1];
+        sub.pResolveAttachments = ms ? &refs[2] : nullptr;
+        VkRenderPassCreateInfo2 create{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+        create.attachmentCount = resolve ? 4 : ms ? 3 : 2;
+        create.pAttachments = a;
+        create.subpassCount = 1;
+        create.pSubpasses = &sub;
+        check(vkCreateRenderPass2KHR(device_, &create, nullptr, &pass), "vkCreateRenderPass2KHR");
+        return pass;
+    }
+
+    VkRenderPass begin_pass(VkCommandBuffer cmd, const VkRenderingInfo& info, VkFormat format,
+                            VkSampleCountFlagBits samples) {
+        if (!legacy_) {
+            vkCmdBeginRendering(cmd, &info);
+            return VK_NULL_HANDLE;
+        }
+        const auto& c = *info.pColorAttachments;
+        const auto& d = *info.pDepthAttachment;
+        const VkImageView views[] = {c.imageView, d.imageView, c.resolveImageView, d.resolveImageView};
+        VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fb.renderPass = compatible_pass(format, samples, &info);
+        fb.attachmentCount = d.resolveMode ? 4 : c.resolveMode ? 3 : 2;
+        fb.pAttachments = views;
+        fb.width = info.renderArea.extent.width;
+        fb.height = info.renderArea.extent.height;
+        fb.layers = 1;
+        VkFramebuffer frame{};
+        check(vkCreateFramebuffer(device_, &fb, nullptr, &frame), "vkCreateFramebuffer");
+        defer([dev = device_, frame] { vkDestroyFramebuffer(dev, frame, nullptr); });
+        const VkClearValue clear[] = {c.clearValue, d.clearValue};
+        VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        begin.renderPass = fb.renderPass;
+        begin.framebuffer = frame;
+        begin.renderArea = info.renderArea;
+        begin.clearValueCount = 2;
+        begin.pClearValues = clear;
+        vkCmdBeginRenderPass(cmd, &begin, info.flags & VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
+                                           ? VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS : VK_SUBPASS_CONTENTS_INLINE);
+        return fb.renderPass;
+    }
+
     // A pipeline's variant for passes of `samples` into the window's format or
     // a float target (VulkanPipeline::handle).
     VkPipeline build_pipeline(const VulkanPipeline::Build& b, VkSampleCountFlagBits samples, bool float_target) {
@@ -1285,7 +1366,8 @@ public:
         rendering.depthAttachmentFormat = kDepthFormat;
 
         VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-        info.pNext = &rendering;
+        if (legacy_) info.renderPass = compatible_pass(color_format, samples, nullptr);
+        else info.pNext = &rendering;
         info.stageCount = 2;
         info.pStages = stages;
         info.pVertexInputState = &vertex_input;
@@ -1339,6 +1421,15 @@ public:
 
     void set_output_gamma(float exponent) override { output_gamma_ = exponent; }
 
+#ifdef __ANDROID__
+    void set_frame_size(std::uint32_t width, std::uint32_t height) override {
+        const auto wanted = height ? width : 0u;
+        if (requested_width_ != wanted) {
+            requested_width_ = wanted;
+            swapchain_dirty_ = true;
+        }
+    }
+#endif
     void set_msaa(std::uint32_t samples) override {
         // Taken at the next frame's start, with the swapchain made again (and
         // its multisampled images), not in the middle of a frame.
@@ -1381,7 +1472,7 @@ public:
         if (w == 0 || h == 0) {
             return nullptr;
         }
-        if (swapchain_dirty_ || w != extent_.width || h != extent_.height) {
+        if (swapchain_dirty_ || w != surface_size_.width || h != surface_size_.height) {
             recreate_swapchain();
         }
         VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, frame.image_available,
@@ -1426,7 +1517,7 @@ public:
         command_list_.target = nullptr;
         command_list_.main_begun = false;
         command_list_.window_extent = extent_;
-        command_list_.image_barrier_fn = &VulkanDevice::image_barrier;
+        command_list_.image_barrier_fn = image_barrier;
         const FrameDesc frame_desc = desc;
         command_list_.begin_main = [this, frame_desc] { begin_window_pass(frame_desc); };
         in_frame_ = true;
@@ -1456,7 +1547,7 @@ public:
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT);
         }
         image_barrier(frame.cmd, msaa ? window_msaa_depth_.image : depth_image_, VK_IMAGE_ASPECT_DEPTH_BIT, 1,
-                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -1476,7 +1567,7 @@ public:
         std::memcpy(color.clearValue.color.float32, desc.clear_color, sizeof(desc.clear_color));
         VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         depth.imageView = msaa ? window_msaa_depth_.view : depth_view_;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth.clearValue.depthStencil = {kFarDepth, 0};
@@ -1586,7 +1677,7 @@ public:
         submit.signalSemaphoreInfoCount = 1;
         submit.pSignalSemaphoreInfos = &signal;
         const std::lock_guard lock(mutex_);
-        check(vkQueueSubmit2(queue_, 1, &submit, frame.fence), "vkQueueSubmit2");
+        check(submit_one(submit, frame.fence), "vkQueueSubmit2");
 
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         present.waitSemaphoreCount = 1;
@@ -1669,7 +1760,7 @@ private:
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
         image_barrier(cmd, depth_image_, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                       VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -1682,7 +1773,7 @@ private:
         // The pipelines are made for the window's depth format; unused here.
         VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         depth.imageView = depth_view_;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -1691,7 +1782,7 @@ private:
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color;
         rendering.pDepthAttachment = &depth;
-        vkCmdBeginRendering(cmd, &rendering);
+        begin_pass(cmd, rendering, swapchain_format_, VK_SAMPLE_COUNT_1_BIT);
         const VkViewport viewport{0, 0, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0, 1};
         const VkRect2D scissor{{0, 0}, extent_};
         vkCmdSetViewport(cmd, 0, 1, &viewport);
@@ -1705,7 +1796,8 @@ private:
         vkCmdPushConstants(cmd, pipeline.layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(push), push);
         vkCmdDrawIndexed(cmd, 3, 1, 0, 0, 0);
-        vkCmdEndRendering(cmd);
+        if (legacy_) vkCmdEndRenderPass(cmd);
+        else vkCmdEndRendering(cmd);
     }
 
     // Copies the back buffer into a host-readable buffer and leaves it ready to present.
@@ -1859,10 +1951,8 @@ private:
             // Vulkan 1.3 core, or 1.1 with the two extensions that give the same
             // dynamic rendering and synchronization2 (docs/ANDROID_GLES.md §1.1).
             const bool core_13 = props.apiVersion >= VK_API_VERSION_1_3 && instance_version_ >= VK_API_VERSION_1_3;
-            if (!core_13 && (!has_extension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) ||
-                             !has_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME))) {
-                continue;
-            }
+            const bool modern = has_extension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) &&
+                                has_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
             VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
             VkPhysicalDeviceDynamicRenderingFeatures dynamic{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
             VkPhysicalDeviceSynchronization2Features sync{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
@@ -1872,14 +1962,21 @@ private:
                 vkGetPhysicalDeviceFeatures2(pd, &f2);
                 dynamic.dynamicRendering = f13.dynamicRendering;
                 sync.synchronization2 = f13.synchronization2;
-            } else {
+            } else if (modern) {
                 dynamic.pNext = &sync;
                 f2.pNext = &dynamic;
                 vkGetPhysicalDeviceFeatures2(pd, &f2);
+            } else {
+                vkGetPhysicalDeviceFeatures2(pd, &f2);
             }
-            if (!dynamic.dynamicRendering || !sync.synchronization2) {
+            const bool legacy = !dynamic.dynamicRendering || !sync.synchronization2;
+            if (legacy && (core_13 || !has_extension(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) ||
+                           !has_extension(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))) {
                 continue;
             }
+#if defined(OPENBL_SHADER_DATA_TEXTURE)
+            if (legacy) continue; // The desktop texture test uses synchronization2.
+#endif
             // BC and ASTC textures are optional: without the feature the
             // renderer's uploads transcode DXT to the other, or decode to
             // RGBA8 (render/texture_upload.cpp). When present, the formats the
@@ -1924,6 +2021,7 @@ private:
                     adapter_name_ = props.deviceName;
                     api_version_ = std::min(props.apiVersion, VK_API_VERSION_1_3);
                     has_13_ = core_13;
+                    legacy_ = legacy;
                     bc_supported_ = bc;
                     astc_ldr_supported_ = astc_ldr;
                     max_anisotropy_ = f2.features.samplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.0f;
@@ -1936,7 +2034,7 @@ private:
         }
         if (!physical_) {
             throw std::runtime_error(
-                "no GPU with Vulkan 1.1 (VK_KHR_dynamic_rendering and VK_KHR_synchronization2, or Vulkan 1.3) found");
+                "no compatible Vulkan GPU (requires dynamic rendering + synchronization2 or renderpass2 + depth resolve)");
         }
     }
 
@@ -1952,7 +2050,10 @@ private:
         VkPhysicalDeviceSynchronization2Features sync{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         std::vector<const char*> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-        if (has_13_) {
+        if (legacy_) {
+            extensions.push_back(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME);
+            extensions.push_back(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME);
+        } else if (has_13_) {
             f13.dynamicRendering = VK_TRUE;
             f13.synchronization2 = VK_TRUE;
             f2.pNext = &f13;
@@ -1976,6 +2077,9 @@ private:
         info.ppEnabledExtensionNames = extensions.data();
         check(vkCreateDevice(physical_, &info, nullptr, &device_), "vkCreateDevice");
         volkLoadDevice(device_);
+        if (legacy_) image_barrier = &dispatch_barrier<true>;
+        if (legacy_ && !vkCreateRenderPass2KHR) throw std::runtime_error("Vulkan renderpass2 unavailable");
+        std::cout << "vulkan: " << adapter_name_ << (legacy_ ? " renderpass2, legacy sync" : " dynamic rendering, sync2") << std::endl;
         // On a 1.1 device the core 1.3 names may not resolve; the KHR entry points
         // the extensions just enabled are the same functions.
         if (!vkCmdBeginRendering) vkCmdBeginRendering = vkCmdBeginRenderingKHR;
@@ -2234,7 +2338,15 @@ private:
         }
 
         const auto [w, h] = window_.framebuffer_size();
+        surface_size_ = {w, h};
         extent_ = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : VkExtent2D{w, h};
+#ifdef __ANDROID__
+        // Let Android compose the landscape surface at the chosen resolution.
+        if ((caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) && w && h) {
+            const auto width = requested_width_ ? std::min(requested_width_, w) : w;
+            extent_ = {width, static_cast<std::uint32_t>((std::uint64_t{width} * h + w / 2) / w)};
+        }
+#endif
         extent_.width = std::clamp(extent_.width, caps.minImageExtent.width, caps.maxImageExtent.width);
         extent_.height = std::clamp(extent_.height, caps.minImageExtent.height, caps.maxImageExtent.height);
         std::uint32_t image_count = caps.minImageCount + 1;
@@ -2253,6 +2365,10 @@ private:
                           (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT); // for captures
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = caps.currentTransform;
+#ifdef __ANDROID__
+        if (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+            info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+#endif
         info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         info.presentMode = mode;
         info.clipped = VK_TRUE;
@@ -2356,7 +2472,28 @@ private:
         return module;
     }
 
-    static void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, std::uint32_t mips,
+    // All submits here carry one command buffer and at most one binary
+    // acquire/present semaphore pair. Legacy submits signal at completion.
+    VkResult submit_one(const VkSubmitInfo2& src, VkFence fence) {
+        if (!legacy_) return vkQueueSubmit2(queue_, 1, &src, fence);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &src.pCommandBufferInfos->commandBuffer;
+        if (src.waitSemaphoreInfoCount) {
+            submit.waitSemaphoreCount = 1;
+            submit.pWaitSemaphores = &src.pWaitSemaphoreInfos->semaphore;
+            submit.pWaitDstStageMask = &stage;
+        }
+        if (src.signalSemaphoreInfoCount) {
+            submit.signalSemaphoreCount = 1;
+            submit.pSignalSemaphores = &src.pSignalSemaphoreInfos->semaphore;
+        }
+        return vkQueueSubmit(queue_, 1, &submit, fence);
+    }
+
+    template<bool Legacy = false>
+    static void dispatch_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, std::uint32_t mips,
                               VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src_stage,
                               VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access) {
         VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -2370,11 +2507,36 @@ private:
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = image;
         barrier.subresourceRange = {aspect, 0, mips, 0, VK_REMAINING_ARRAY_LAYERS};
+        if constexpr (Legacy) {
+            const auto stage = [](VkPipelineStageFlags2 bits, VkPipelineStageFlags empty) -> VkPipelineStageFlags {
+                if (!bits) return empty;
+                if (bits & (VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT))
+                    bits |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+                return static_cast<VkPipelineStageFlags>(bits);
+            };
+            const auto access = [](VkAccessFlags2 bits) {
+                if (bits & VK_ACCESS_2_SHADER_SAMPLED_READ_BIT) bits |= VK_ACCESS_SHADER_READ_BIT;
+                return static_cast<VkAccessFlags>(bits);
+            };
+            VkImageMemoryBarrier old{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            old.srcAccessMask = access(src_access);
+            old.dstAccessMask = access(dst_access);
+            old.oldLayout = from;
+            old.newLayout = to;
+            old.srcQueueFamilyIndex = old.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            old.image = image;
+            old.subresourceRange = barrier.subresourceRange;
+            vkCmdPipelineBarrier(cmd, stage(src_stage, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT),
+                                 stage(dst_stage, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT), 0, 0, nullptr, 0, nullptr, 1, &old);
+            return;
+        }
         VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         dep.imageMemoryBarrierCount = 1;
         dep.pImageMemoryBarriers = &barrier;
         vkCmdPipelineBarrier2(cmd, &dep);
     }
+
+    decltype(&dispatch_barrier<false>) image_barrier = &dispatch_barrier<false>;
 
     Staging create_staging(std::size_t size) {
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -2429,11 +2591,11 @@ private:
         submit.commandBufferInfoCount = 1;
         submit.pCommandBufferInfos = &cmd_info;
         if (in_frame_) {
-            check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
+            check(submit_one(submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
             defer([d = device_, pool = upload_pool_, cmd] { vkFreeCommandBuffers(d, pool, 1, &cmd); });
             return false;
         }
-        check(vkQueueSubmit2(queue_, 1, &submit, upload_fence_), "vkQueueSubmit2 (upload)");
+        check(submit_one(submit, upload_fence_), "vkQueueSubmit2 (upload)");
         check(vkWaitForFences(device_, 1, &upload_fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences (upload)");
         check(vkResetFences(device_, 1, &upload_fence_), "vkResetFences");
         vkFreeCommandBuffers(device_, upload_pool_, 1, &cmd);
@@ -2515,6 +2677,8 @@ private:
     std::uint32_t api_version_ = VK_API_VERSION_1_1;
     std::uint32_t instance_version_ = VK_API_VERSION_1_1;
     bool has_13_ = false;
+    bool legacy_ = false;
+    std::map<std::array<std::uint32_t, 7>, VkRenderPass> passes_;
     bool bc_supported_ = false;
     bool astc_ldr_supported_ = false;
     float max_anisotropy_ = 1.0f;
@@ -2527,6 +2691,8 @@ private:
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D extent_{};
+    VkExtent2D surface_size_{};
+    std::uint32_t requested_width_ = 0;
     std::vector<VkImage> swapchain_images_;
     std::vector<VkImageView> swapchain_views_;
     std::vector<VkSemaphore> render_finished_;
@@ -2584,6 +2750,13 @@ private:
     std::unique_ptr<Buffer> gamma_indices_;
 };
 
+void VulkanCommandList::begin_rendering(VkRenderingInfo rendering) {
+    rendering.flags |= VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+    inherited_pass = device->begin_pass(primary, rendering, color_format, samples);
+    pass_extent = rendering.renderArea.extent;
+    open_segment();
+}
+
 void VulkanCommandList::open_segment() {
     cmd = device->take_segment();
     begin_secondary(cmd);
@@ -2627,6 +2800,7 @@ void VulkanCommandList::record_parallel(std::size_t count,
             list.window_extent = window_extent;
             list.pass_extent = pass_extent;
             list.color_format = color_format;
+            list.inherited_pass = inherited_pass;
             list.window_format = window_format;
             list.ring = ring;
             list.device = device;

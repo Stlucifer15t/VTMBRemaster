@@ -84,11 +84,13 @@ case "$phase" in
       -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$api" -DANDROID_STL=c++_static \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DOPENBL_BUILD_GAME=ON -DOPENBL_BUILD_TESTS=OFF -DOPENBL_BUILD_TOOLS=OFF \
-      -DOPENBL_BUILD_PROBE=OFF -DOPENBL_RHI_VULKAN=OFF -DOPENBL_RHI_OPENGL=ON \
+      -DOPENBL_BUILD_PROBE=OFF -DOPENBL_RHI_VULKAN=ON -DOPENBL_RHI_OPENGL=ON \
       -DOPENBL_WITH_FFMPEG=OFF
     ;;
   game-native)
     ninja -C "$game_build" openbl_vtmb
+    test -s "$game_build/src/rhi/CMakeFiles/openbl_rhi.dir/vulkan/vulkan_device.cpp.o"
+    test -s "$game_build/src/rhi/CMakeFiles/openbl_rhi.dir/opengl/gles_device.cpp.o"
     ;;
   game-apk)
     so="$(find "$game_build" -name "libopenbl_vtmb.so" -print -quit)"
