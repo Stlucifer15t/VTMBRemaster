@@ -1598,8 +1598,14 @@ void PropRenderer::set_screen(std::int32_t entity, std::span<const std::uint8_t>
     if (entity < 0 || size == 0 || rgba.size() < static_cast<std::size_t>(size) * size * 4) {
         return;
     }
-    Screen screen;
     const std::span<const std::byte> mip = std::as_bytes(rgba.first(static_cast<std::size_t>(size) * size * 4));
+    auto found = screens_.find(entity);
+    if (found != screens_.end() && found->second.texture &&
+        found->second.texture->desc().width == size && found->second.texture->desc().height == size &&
+        device_.update_texture(*found->second.texture, mip)) {
+        return;
+    }
+    Screen screen;
     screen.texture = device_.create_texture({size, size, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
     const rhi::Texture* textures[] = {screen.texture.get(), screen.texture.get(), materials_.black_cube(),
                                       materials_.white(),   materials_.white(),   materials_.white()};

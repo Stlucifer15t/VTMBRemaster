@@ -165,9 +165,9 @@ int main() {
     event(23, SDL_EVENT_FINGER_MOTION, 1.05f, .20f);
     step(18);
     assert(std::abs(input.mouse_dx() - normal * 2) < .01f);
-    // The computer toolbar: Keyboard, Enter and Exit always; Hack only while
-    // a password is asked and no hack is already under way. Taps set their
-    // own flags and never leak Ctrl-C (or movement) into the input.
+    // The computer toolbar always shows Keyboard, Enter, Hack and Exit. Hack
+    // only acts while a password is asked and no hack is already under way.
+    // Taps set their own flags and never leak Ctrl-C (or movement) into input.
     auto tap_at = [&](float x, float y, double at) {
         event(31, SDL_EVENT_FINGER_DOWN, x, y);
         step(at);
@@ -175,7 +175,7 @@ int main() {
     pad.terminal_can_hack = false;
     pad.terminal_hacking = false;
     pad.layout(Controls::Computer, 2, 0);
-    assert(pad.buttons.size() == 3);
+    assert(pad.buttons.size() == 4);
     tap_at(.20f, .085f, 19);
     assert(pad.show_keyboard && !pad.submit_terminal && !pad.hack_terminal && !pad.exit_terminal);
     assert(!input.pressed(platform::Key::Ctrl) && !input.pressed(platform::Key::C) &&
@@ -195,7 +195,7 @@ int main() {
     assert(pad.show_keyboard && !pad.hide_keyboard);
     tap_at(.49f, .085f, 19.2);
     assert(pad.submit_terminal && !pad.show_keyboard && !pad.hack_terminal && !pad.exit_terminal);
-    tap_at(.78f, .085f, 19.3); // No Hack button to tap yet.
+    tap_at(.78f, .085f, 19.3); // Visible but inert until a password is asked.
     assert(!pad.hack_terminal && !input.pressed(platform::Key::Ctrl) && !input.pressed(platform::Key::C));
     pad.terminal_can_hack = true;
     pad.layout(Controls::Computer, 2, 0);

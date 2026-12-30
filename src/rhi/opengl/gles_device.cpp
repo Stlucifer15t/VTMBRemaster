@@ -592,6 +592,7 @@ public:
     std::unique_ptr<Buffer> create_buffer(const BufferDesc& desc, std::span<const std::byte> data) override;
     std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                             std::span<const std::span<const std::byte>> mips) override;
+    bool update_texture(const Texture& texture, std::span<const std::byte> pixels) override;
     void begin_uploads() override {}
     void end_uploads() override {}
     std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) override;
@@ -742,6 +743,7 @@ private:
     double total_ms_ = 0;
     std::uint64_t texture_creations_ = 0;
     std::uint64_t texture_estimated_bytes_ = 0;
+    std::uint64_t texture_updates_ = 0, texture_update_bytes_ = 0;
     bool first_begin_logged_ = false;
 };
 
@@ -1198,6 +1200,23 @@ std::unique_ptr<Texture> GlesDevice::create_texture(const TextureDesc& desc,
     }
     check_gl("create_texture");
     return std::make_unique<GlesTexture>(desc, id);
+}
+
+bool GlesDevice::update_texture(const Texture& texture, std::span<const std::byte> pixels) {
+    const auto& t = static_cast<const GlesTexture&>(texture);
+    const TextureDesc& desc = t.desc();
+    if (desc.cube || desc.mip_levels != 1 || desc.format != Format::RGBA8_UNorm ||
+        desc.width == 0 || desc.height == 0 || pixels.size() < format_image_size(desc.format, desc.width, desc.height)) {
+        return false;
+    }
+    TextureBindingGuard guard(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, t.id());
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(desc.width), static_cast<GLsizei>(desc.height),
+                    GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    check_gl("update_texture");
+    ++texture_updates_;
+    texture_update_bytes_ += pixels.size();
+    return true;
 }
 
 std::unique_ptr<Sampler> GlesDevice::create_sampler(const SamplerDesc& desc) {
@@ -1837,6 +1856,9 @@ void GlesDevice::end_frame() {
     if (frames_ % 60 == 0) {
         std::cout << "gles: presented " << frames_ << " frames, last " << frame_ms_ << " ms, mean "
                   << total_ms_ / static_cast<double>(frames_) << " ms\n";
+        std::cout << "gles: texture lifetime allocations=" << texture_creations_ << " updates=" << texture_updates_
+                  << " update_bytes=" << texture_update_bytes_ << " cumulative_estimated_bytes="
+                  << texture_estimated_bytes_ << "\n";
         std::cout.flush();
     }
     check_gl("end_frame");

@@ -282,6 +282,13 @@ public:
     // `mips` holds the data for each mip level, largest first; missing levels stay undefined.
     virtual std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                                     std::span<const std::span<const std::byte>> mips) = 0;
+    // Replaces a single-level 2D texture's RGBA8 pixels in place. Returns
+    // false when the backend cannot update this texture kind.
+    virtual bool update_texture(const Texture& texture, std::span<const std::byte> pixels) {
+        (void)texture;
+        (void)pixels;
+        return false;
+    }
     // Between begin_uploads and end_uploads (a map's load), buffers and
     // textures made outside a frame are not waited for one by one: what they
     // are made from is kept until a batch of them is in flight, or until

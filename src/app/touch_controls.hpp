@@ -114,8 +114,9 @@ struct Controls {
         if (mode == Computer) {
             buttons.push_back({Keyboard, .20f, .085f, .072f});
             buttons.push_back({Submit, .49f, .085f, .072f});
-            if (terminal_can_hack || terminal_hacking)
-                buttons.push_back({Terminal, .78f, .085f, .072f});
+            // Keep Hack visible while the computer is open. It is disabled by
+            // the input handler until a password prompt can actually be hacked.
+            buttons.push_back({Terminal, .78f, .085f, .072f});
             buttons.push_back({Back, width - .15f, .085f, .072f});
         } else if (mode == Panel) {
             buttons.push_back({Back, width - 0.09f, 0.09f, 0.068f});
