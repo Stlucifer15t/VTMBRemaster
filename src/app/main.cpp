@@ -14696,6 +14696,19 @@ public:
 
     const std::string& music() const { return music_; }
 
+    // The options' Particles (0.2..1, the in-game particle_scale's own
+    // range): the spawn rate in point()'s placements, and a live-particle
+    // cap per effect (64..256, by that share). Uncapped, the two menu
+    // effects' particles pile up for minutes until their simulation and
+    // drawing cost hundreds of milliseconds a frame on a weak phone
+    // (measured there; the menu's own effects keep the cap, the game's
+    // keep the default).
+    void set_particle_scale(float scale) {
+        particle_scale_ = std::clamp(scale, 0.2f, 1.0f);
+        particles_->set_max_particles(
+            static_cast<std::size_t>(std::max(64.0f, 256.0f * particle_scale_)));
+    }
+
     // The label under the mouse (none: the glow fades) and the mouse, in
     // pixels of a `width` x `height` screen.
     void point(std::optional<render::UiRect> label, float mouse_x, float mouse_y, float width, float height,
@@ -14719,6 +14732,7 @@ public:
         auto vec = [](const glm::vec3& v) { return particles::Vec3{v.x, v.y, v.z}; };
         if (glow_) {
             particles::SystemPlacement p;
+            p.rate_scale = particle_scale_;
             const glm::vec3 corner = at(label_.x, label_.y);
             const glm::vec3 right = at(label_.x + label_.w, label_.y) - corner;
             const glm::vec3 down = at(label_.x, label_.y + label_.h) - corner;
@@ -14728,6 +14742,7 @@ public:
         }
         if (cursor_) {
             particles::SystemPlacement p;
+            p.rate_scale = particle_scale_;
             p.color_scale = kEffectStrength;
             particles_->place(*cursor_, vec(at(mouse_x, mouse_y)), p);
         }
@@ -14795,6 +14810,7 @@ private:
     std::string music_ = "music/Vampire_Theme_Mono.wav";
     float fov_ = 45.0f, near_ = 2.0f, rotation_ = 0.0f;
     float glow_level_ = 0.0f;
+    float particle_scale_ = 1.0f; // set_particle_scale()'s, for point()'s placements.
     render::UiRect label_;
 };
 
@@ -19549,6 +19565,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                menu_scene->set_particle_scale(settings.particles);
                 menu_scene->point(load_open || options_open || mods_open ? std::nullopt : main_menu->hovered_label(), options.point ? options.point->x : mx,
                                   options.point ? options.point->y : my, static_cast<float>(device->frame_width()),
                                   static_cast<float>(device->frame_height()), std::min(dt, 0.1f));

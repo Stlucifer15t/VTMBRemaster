@@ -188,6 +188,9 @@ std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, 
     // a point and never placed again (an impact, a burst) had none, so its
     // drops went through the world, leaving no splash and no stain.
     em.system->set_placement(em.placement, &world_);
+    if (max_particles_) {
+        em.system->set_max_particles(*max_particles_);
+    }
     // A slot remove() freed first.
     for (std::size_t i = 0; i < emitters_.size(); ++i) {
         if (emitters_[i].removed) {
@@ -441,6 +444,9 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
         for (Emitter& em : emitters_) {
             em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
             em.system->set_placement(em.placement, &world_);
+            if (max_particles_) {
+                em.system->set_max_particles(*max_particles_);
+            }
             if (em.stopped) {
                 em.system->stop_emitting();
             }

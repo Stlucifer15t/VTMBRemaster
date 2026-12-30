@@ -7,6 +7,7 @@
 
 #include "openbl/formats/particle.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -209,6 +210,9 @@ struct SystemPlacement {
     bool children_follow = true;
 };
 
+// Upper bound on live particles per system, against runaway definitions.
+constexpr std::size_t kMaxParticlesPerSystem = 4096;
+
 // One running effect (e.g. an env_particle).
 class ParticleSystem {
 public:
@@ -301,9 +305,15 @@ private:
     const ParticleWorld* world_ = nullptr;
     Vec3 viewer_{};
     bool stopped_ = false;
-};
+    // This system's own live-particle cap (kMaxParticlesPerSystem unless
+    // lowered — a decorative effect on a weak GPU keeps its cost bounded).
+    std::size_t max_particles_ = kMaxParticlesPerSystem;
 
-// Upper bound on live particles per system, against runaway definitions.
-constexpr std::size_t kMaxParticlesPerSystem = 4096;
+public:
+    // Sets this system's live-particle cap (at most the default).
+    void set_max_particles(std::size_t cap) {
+        max_particles_ = std::min(cap, kMaxParticlesPerSystem);
+    }
+};
 
 } // namespace openbl::particles

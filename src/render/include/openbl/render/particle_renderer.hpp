@@ -52,6 +52,15 @@ public:
     // Sets how fast an effect's particles come (SystemPlacement::rate_scale:
     // the env_particle's ramp, sim::EnvParticle::rate_scale_at).
     void set_rate_scale(std::size_t index, float scale);
+    // Lowers the live-particle cap of every effect this renderer holds and
+    // of the ones added later (a decorative menu effect on a weak GPU keeps
+    // its cost bounded; the game's effects keep the default).
+    void set_max_particles(std::size_t cap) {
+        max_particles_ = cap;
+        for (Emitter& em : emitters_) {
+            em.system->set_max_particles(cap);
+        }
+    }
     // Moves an effect and sets where its particles start and how fast they come.
     void place(std::size_t index, const particles::Vec3& origin, const particles::SystemPlacement& placement);
     // Ends an effect added with add() at once (its particles gone); its index
@@ -168,6 +177,10 @@ private:
     std::vector<std::vector<PendingDecal>> pending_decals_; // update()'s, by emitter.
     ParticleStats stats_;
     std::vector<Emitter> emitters_;
+    // The live-particle cap set_max_particles() lowered every system to
+    // (empty: the default kMaxParticlesPerSystem); reapplied to the systems
+    // add() and a restart make.
+    std::optional<std::size_t> max_particles_;
     float time_ = 0;
     std::unique_ptr<rhi::Pipeline> pipeline_;
     std::unique_ptr<rhi::Pipeline> view_pipeline_; // For effects drawn in the view: no depth test.

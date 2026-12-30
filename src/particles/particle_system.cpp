@@ -221,7 +221,7 @@ float volume_rate(const std::array<Vec3, 2>& box) {
 
 ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Particle* parent,
                                                 const SpawnDefinition* spawn) {
-    if (particles_.size() >= kMaxParticlesPerSystem) {
+    if (particles_.size() >= max_particles_) {
         return nullptr;
     }
     // Where the root's children start: anywhere in a func_particle's volume,
