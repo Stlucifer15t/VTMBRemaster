@@ -17282,6 +17282,15 @@ int run(const Options& given, Display& kept, Run& state) {
                     std::cout.flush();
                 }
             }
+            if (dt > 0.3f && profiled >= profiled_frames) {
+                // A stall after the profile's window ran out (the phone's
+                // cutscenes stall at ~0.6 s a frame, well past the first 40):
+                // profile the next frames too, from now, so the log names
+                // what the slow period spends its time on.
+                profiled = 0;
+                frame_totals = Profile::snapshot();
+                frame_began = now;
+            }
             run_time += dt;
             // Capture runs take only the input their options give (--hold,
             // --menu-clicks): keys typed into the window while it records
