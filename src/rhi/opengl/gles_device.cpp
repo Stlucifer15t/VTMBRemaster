@@ -497,6 +497,11 @@ public:
     // never resets, so the ring keeps its depth across frames too).
     std::unordered_map<std::size_t, int> shader_data_blocks_;
     std::size_t shader_data_block_ = 0;
+    // Keep copies because renderers reuse their scratch buffers between passes.
+    struct CachedBlock { std::size_t block, offset, size; };
+    std::vector<CachedBlock> cached_blocks_;
+    std::vector<std::uint8_t> cached_bytes_;
+    std::size_t reused_bytes_ = 0, reused_blocks_ = 0;
 
     // Per-frame push-constant UBO ring.
     std::vector<std::uint8_t> push_scratch_, data_scratch_;
@@ -1845,6 +1850,9 @@ void GlesCommandList::reset_frame() {
     target_active_ = false;
     window_used_ = false;
     shader_data_blocks_.clear();
+    cached_blocks_.clear();
+    cached_bytes_.clear();
+    reused_bytes_ = reused_blocks_ = 0;
     push_cursor_ = 0;
     fresh_push_store_ = true;
 }
@@ -1863,6 +1871,7 @@ void GlesCommandList::report_frame() {
         std::cout << " " << names[i] << "=" << call_stats_[i].ms << "/" << call_stats_[i].calls;
     }
     std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_ << " upload_calls=" << upload_calls_
+              << " reused_blocks=" << reused_blocks_ << " reused_bytes=" << reused_bytes_
               << " push_path=" << (map_push_ ? "mapped" : "subdata") << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
 }
 
@@ -2120,6 +2129,21 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     if (size == 0 || size > kMaxShaderDataSize) {
         fail("bad shader data size");
     }
+    // Opaque and translucent passes may submit identical material tables.
+    // Compare every byte, including camera and light values. A slot is live
+    // until the next write to it, even if the ring wrapped this frame.
+    constexpr std::size_t cache_limit = 2 * 1024 * 1024;
+    if (size >= 1024) {
+        for (auto it = cached_blocks_.rbegin(); it != cached_blocks_.rend(); ++it) {
+            if (shader_data_block_ - it->block > static_cast<std::size_t>(device_.shader_data_slots())) break;
+            if (it->size != size || std::memcmp(cached_bytes_.data() + it->offset, data, size) != 0) continue;
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(static_cast<int>(it->block % device_.shader_data_slots())));
+            ++reused_blocks_;
+            reused_bytes_ += size;
+            return {it->block};
+        }
+    }
     // One ring slot per block, at texel 0 (the device's member note tells
     // why): the upload lands in a texture whose previous reader was
     // kShaderDataSlots draws ago, so recording runs ahead of the GPU instead
@@ -2154,6 +2178,12 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     }
     data_upload_rows_ += (padded + row - 1) / row;
     shader_data_blocks_.emplace(block, slot);
+    if (size >= 1024 && cached_blocks_.size() < 96 && size <= cache_limit - cached_bytes_.size()) {
+        const auto offset = cached_bytes_.size();
+        cached_blocks_.push_back({block, offset, size});
+        cached_bytes_.resize(offset + size);
+        std::memcpy(cached_bytes_.data() + offset, data, size);
+    }
     return {block};
 }
 
@@ -2168,6 +2198,19 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
     const auto it = shader_data_blocks_.find(ref.offset);
     if (it == shader_data_blocks_.end()) {
         fail("shader data not placed in this frame");
+    }
+    // A reused reference may survive a ring wrap. Restore its snapshot
+    // before drawing if another upload has overwritten the original slot.
+    if (shader_data_block_ - ref.offset > static_cast<std::size_t>(device_.shader_data_slots())) {
+        for (const auto& entry : cached_blocks_) {
+            if (entry.block != ref.offset) continue;
+            const auto bytes = entry.size;
+            const auto* src = cached_bytes_.data() + entry.offset;
+            // Copy out before set_shader_data can grow the snapshot storage.
+            const std::vector<std::uint8_t> copy(src, src + bytes);
+            set_shader_data(copy.data(), bytes);
+            return;
+        }
     }
     // The block start is texel 0 (the constant UBO), so only the slot's
     // texture changes per draw.
