@@ -499,7 +499,8 @@ public:
     std::size_t shader_data_block_ = 0;
 
     // Per-frame push-constant UBO ring.
-    std::vector<std::uint8_t> push_scratch_;
+    std::vector<std::uint8_t> push_scratch_, data_scratch_;
+    std::uint64_t upload_calls_ = 0;
     std::size_t push_cursor_ = 0;
     bool map_push_ = true; // Fall back permanently if the driver refuses mapping.
     bool fresh_push_store_ = true;
@@ -1831,7 +1832,7 @@ void GlesCommandList::reset_frame() {
     ++diagnostic_frame_;
     measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 15 == 0;
     call_stats_ = {};
-    data_bytes_ = data_upload_rows_ = triangles_ = push_wraps_ = 0;
+    upload_calls_ = data_bytes_ = data_upload_rows_ = triangles_ = push_wraps_ = 0;
     largest_target_w_ = largest_target_h_ = 0;
     frame_start_ = std::chrono::steady_clock::now();
     pipeline_ = nullptr;
@@ -1861,7 +1862,7 @@ void GlesCommandList::report_frame() {
     for (std::size_t i = 0; i < call_stats_.size(); ++i) {
         std::cout << " " << names[i] << "=" << call_stats_[i].ms << "/" << call_stats_[i].calls;
     }
-    std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_
+    std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_ << " upload_calls=" << upload_calls_
               << " push_path=" << (map_push_ ? "mapped" : "subdata") << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
 }
 
@@ -1896,6 +1897,7 @@ void GlesCommandList::bind_shader_data_texture() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(0));
     glBindSampler(0, device_.shader_data_sampler());
+    glBindBufferRange(GL_UNIFORM_BUFFER, 1, device_.shader_data_ubo(), 0, 16);
 }
 
 void GlesCommandList::bind_texture_unit(std::uint32_t unit, const GlesTexture& texture, const GlesSampler* sampler) {
@@ -2127,30 +2129,31 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     const std::size_t block = shader_data_block_++;
     const int slot = static_cast<int>(block % device_.shader_data_slots());
     const std::size_t padded = (size + 15) / 16 * 16;
-    {
-        TextureBindingGuard guard(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(slot));
-        std::size_t remaining = padded / 16;
-        const std::uint8_t* base = static_cast<const std::uint8_t*>(data);
-        std::size_t ty = 0;
-        while (remaining > 0) {
-            ++data_upload_rows_;
-            const std::size_t row_texels = std::min<std::size_t>(remaining, 1024);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(ty), static_cast<GLsizei>(row_texels), 1,
-                            GL_RGBA_INTEGER, GL_UNSIGNED_INT, base);
-            base += row_texels * 16;
-            remaining -= row_texels;
-            ++ty;
-        }
-    }
-    shader_data_blocks_.emplace(block, slot);
-    // Bound for the draw that follows (the UI and the particles place a
-    // block and draw at once, without bind_shader_data), exactly as
-    // bind_shader_data binds it: the constant block-start UBO and the
-    // block's slot texture on the shader data unit.
-    glBindBufferRange(GL_UNIFORM_BUFFER, 1, device_.shader_data_ubo(), 0, 16);
+    // Unit zero is reserved for shader data. Upload directly to the draw's
+    // binding; avoid querying and restoring the last material texture.
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(slot));
+    const auto* base = static_cast<const std::uint8_t*>(data);
+    if (size != padded) {
+        data_scratch_.resize(padded);
+        std::memcpy(data_scratch_.data(), data, size);
+        std::memset(data_scratch_.data() + size, 0, padded - size);
+        base = data_scratch_.data();
+    }
+    constexpr std::size_t row = 1024 * 16;
+    const auto full = static_cast<GLsizei>(padded / row);
+    const auto tail = static_cast<GLsizei>((padded % row) / 16);
+    if (full) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1024, full, GL_RGBA_INTEGER, GL_UNSIGNED_INT, base);
+        ++upload_calls_;
+    }
+    if (tail) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, full, tail, 1, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
+                        base + (padded / row) * row);
+        ++upload_calls_;
+    }
+    data_upload_rows_ += (padded + row - 1) / row;
+    shader_data_blocks_.emplace(block, slot);
     return {block};
 }
 
@@ -2168,7 +2171,6 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
     }
     // The block start is texel 0 (the constant UBO), so only the slot's
     // texture changes per draw.
-    glBindBufferRange(GL_UNIFORM_BUFFER, 1, device_.shader_data_ubo(), 0, 16);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(it->second));
 }

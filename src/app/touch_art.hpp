@@ -25,6 +25,7 @@ enum Icon {
     Knob,
     Back,
     View,
+    Cast,
     Count
 };
 
@@ -52,23 +53,20 @@ inline auto make_atlas(rhi::Device& device) {
                         c = silver;
                     continue;
                 }
-                const bool major = id == Claw || id == Fangs || id == Blood;
-                // Faceted dark enamel, warm bevel and four inset ruby studs.
-                const float a = std::abs(u), b = std::abs(v);
-                const float edge = major ? r : std::max({a, b, (a+b)*.707107f}) * 1.06f;
-                if (edge > 29.7f) continue;
-                const float shine = std::clamp(.47f - (u + v) / 83 + .19f*std::cos(.22f*u), 0.f, 1.f);
-                const auto gold = static_cast<unsigned char>(90 + 159*shine);
-                const Ink bevel{gold, static_cast<unsigned char>(gold*.83f), static_cast<unsigned char>(gold*.63f), 244};
-                const auto wine = static_cast<unsigned char>((major ? 76 : 32) * (1.f - r/36) + 12);
-                c = {wine, 9, 18, 196};
-                if (edge > 28.8f) c = shadow;
-                else if (edge > 27.f) c = bevel;
-                else if (edge > 25.5f) c = shadow;
-                else if (edge > 24.6f) c = major ? garnet : steel;
-                const float stud = std::min(a,b) + std::abs(std::max(a,b) - 26);
-                if (stud < 3.6f) c = bevel;
-                if (stud < 2.3f) c = v < -26 ? glint : garnet;
+                // Broken silver crescents with a tapered crimson edge on combat actions.
+                // Utility glyphs float against a smoke vignette to keep the top strip light.
+                const bool combat = id == Claw || id == Fangs || id == Cast;
+                const bool utility = id == Pause || id == Pack || id == Sheet || id == Console || id == View;
+                const float angle = std::atan2(v, u);
+                const float taper = std::sin(2 * angle + .6f);
+                const auto alpha = static_cast<unsigned char>(std::clamp((30-r)*24,0.f,utility ? 120.f : 166.f));
+                c = {8, 5, 12, alpha};
+                if (utility) continue;
+                if (combat && r < 25) c = {static_cast<unsigned char>(34 + (25-r)*2), 4, 14, 193};
+                if (r > 27 - 1.3f*taper && r < 28.3f + .45f*taper)
+                    c = combat ? garnet : Ink{210,204,198,172};
+                if (combat && r > 29 && taper > .18f) c = silver;
+                if (r > 23 && r < 26 && std::abs(u) < (r-23)*.75f) c = silver;
             }
         // Scan convert concave paths with the even-odd fill rule.
         auto path = [&](Ink ink, std::initializer_list<int> points) {
@@ -90,12 +88,18 @@ inline auto make_atlas(rhi::Device& device) {
             }
         };
         switch (id) {
-        case Claw: // Splayed talons, an open palm and a slashed cuff.
-            path(silver, {20, 47, 21, 39, 16, 30, 12, 28, 16, 25, 21, 28, 25, 33, 22, 21, 23, 15,
-                          27, 12, 26, 19, 30, 29, 30, 16, 34, 10, 37, 11, 34, 17, 35, 29, 40, 17,
-                          46, 14, 43, 20, 39, 32, 46, 25, 52, 25, 47, 29, 41, 39, 35, 44, 34, 51});
-            path(shadow, {24, 35, 31, 32, 37, 33, 30, 35, 27, 40});
-            path(garnet, {18, 47, 36, 43, 33, 48, 23, 51});
+        case Cast: // A pointed bat mantle around the quick-use bloodstone.
+            path(silver,{9,21, 20,24, 28,31, 27,21, 32,25, 37,21, 36,31, 44,24, 55,21,
+                         50,27, 49,35, 44,32, 41,40, 37,37, 32,50, 27,37, 23,40, 20,32, 15,35, 14,27});
+            path(shadow,{18,27, 28,32, 32,27, 36,32, 46,27, 38,35, 32,44, 26,35});
+            path(garnet,{32,29,36,34,32,42,28,34});
+            path(glint,{32,30,33,33,30,35});
+            break;
+        case Claw: // Three tapered rents.
+            path(silver,{10,36,18,24,30,15,40,12,28,21,19,30,14,42,16,31});
+            path(silver,{16,49,24,32,37,20,51,14,37,26,32,34,32,30,24,39});
+            path(silver,{26,53,34,38,44,29,53,25,41,38,39,44,38,41});
+            path(garnet,{18,49,28,36,24,45,23,43});
             break;
         case Fangs:
             path(garnet, {10, 27, 24, 19, 32, 22, 40, 19, 54, 27, 46, 39, 37, 46, 27, 46, 18, 39});

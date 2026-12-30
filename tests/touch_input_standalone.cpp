@@ -1,4 +1,7 @@
 // Standalone SDL3 event test. Link src/platform/window.cpp and SDL3. No window or game data required.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "../src/app/touch_controls.hpp"
 #include <cassert>
 #include <cstdio>
@@ -12,7 +15,11 @@ int main() {
         input = {};
         pad.update(
             input, now,
-            [](Icon) { return std::vector<Option>{{"first", "first", 1}, {"other", "second", 2}}; },
+            [](Icon) {
+                std::vector<Option> options;
+                for (int i = 1; i <= 9; ++i) options.push_back({"key", "Power", i, i == 9});
+                return options;
+            },
             [&](Icon, const Option& o) { selected = o.level; });
     };
     auto event = [&](int id, Uint32 type, float x, float y) {
@@ -39,17 +46,38 @@ int main() {
     event(4, SDL_EVENT_FINGER_DOWN, 1.712, .501);
     event(4, SDL_EVENT_FINGER_UP, 1.712, .501);
     step(1.3);
-    assert(input.pressed("console:vdiscipline_last"));
-    event(4, SDL_EVENT_FINGER_DOWN, 1.712, .501);
-    step(2);
-    event(4, SDL_EVENT_FINGER_MOTION, 1.712, .7);
-    event(4, SDL_EVENT_FINGER_UP, 1.712, .7);
-    step(2.5);
-    assert(selected == 2 && !input.pressed("console:vdiscipline_last"));
+    assert(pad.picker == Blood && !input.pressed("console:vdiscipline_last"));
+    auto pick = [&](float x, float y) {
+        event(4, SDL_EVENT_FINGER_DOWN, x, y);
+        event(4, SDL_EVENT_FINGER_UP, x, y);
+        step(2);
+        assert(!input.down("console:+attack") && !input.down("console:+forward"));
+    };
+    pick(1.5f,.71f);
+    assert(pad.page == 1);
+    pick(.7f,.42f);
+    assert(pad.selected == 8 && selected == 0);
+    pick(1,.85f);
+    assert(selected == 9 && pad.picker == Count);
+    pick(1.507f,.423f);
+    assert(pad.picker == Arsenal);
+    pick(1.27f,.25f);
+    pick(1,.85f);
+    assert(selected == 2 && pad.picker == Count);
+    pick(1.423f,.661f);
+    assert(pad.activate);
+    step(2.1);
+    assert(!pad.activate);
+    pad.active = true;
+    pick(1.423f,.661f);
+    assert(pad.activate);
+    pick(1.712f,.501f);
+    pick(.1f,.4f);
+    assert(pad.picker == Count && selected == 2);
     pad.layout(Controls::Dialogue, 2, 3);
     event(5, SDL_EVENT_FINGER_DOWN, 1, .16);
     step(3);
-    assert(input.pressed(platform::Key::Num2) && !input.down("console:+forward"));
+    assert(pad.buttons.empty() && !input.pressed(platform::Key::Num2) && !input.down("console:+forward"));
     pad.layout(Controls::Hidden, 2, 0);
     step(4);
     assert(pad.fingers.empty());

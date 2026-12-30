@@ -17487,24 +17487,69 @@ int run(const Options& given, Display& kept, Run& state) {
                         if (icon == app::touch::Blood) {
                             for (const auto& key : sim::usable_disciplines(*c)) {
                                 const int levels = c->power_count(key);
-                                if (!levels) items.push_back({key, key, 0});
+                                if (!levels) items.push_back({key, c->power_name(key, c->current(key)), 0});
                                 for (int level = 1; level <= levels; ++level)
                                     items.push_back({key, c->power_name(key, level) + " " + std::to_string(level), level});
                             }
+                            for (const auto& [key, count] : c->items) {
+                                const auto& defs = c->rules().item_defs;
+                                const auto it = defs.find(key);
+                                if (count > 0 && it != defs.end() && it->second.type.starts_with("bloodpack")) {
+                                    auto name = it->second.print_name;
+                                    if (name.empty() || name.front() == '#') name = key.substr(key.starts_with("item_g_") ? 7 : 0);
+                                    items.push_back({key, name + " x" + std::to_string(count), 0, true});
+                                }
+                            }
                         } else {
-                            for (const auto& key : scene->touch_weapons(*c))
-                                items.push_back({key, key.starts_with("item_w_") ? key.substr(7) : key});
+                            for (const auto& key : scene->touch_weapons(*c)) {
+                                const auto& defs = c->rules().item_defs;
+                                const auto it = defs.find(key);
+                                auto name = it == defs.end() ? std::string{} : it->second.print_name;
+                                if (name.empty() || name.front() == '#') name = key.starts_with("item_w_") ? key.substr(7) : key;
+                                std::replace(name.begin(), name.end(), '_', ' ');
+                                items.push_back({key, name});
+                            }
                         }
                     }
                     return items;
                 }, [&](app::touch::Icon icon, const app::touch::Option& pick) {
                     if (auto* c = character()) {
                         if (icon == app::touch::Blood) {
-                            c->selected_discipline = pick.key;
-                            c->selected_level = pick.level;
+                            pad.equipped_pack = pick.pack ? pick.key : std::string{};
+                            if (!pick.pack) {
+                                c->selected_discipline = pick.key;
+                                c->selected_level = pick.level;
+                            }
+                        } else if (formats::iequals(pick.key, "item_w_fists")) {
+                            scene->inventory_action(ui::Inventory::Request::Equip, pick.key);
                         } else scene->use_item(pick.key);
                     }
                 });
+                if (mode == app::touch::Controls::Play) {
+                    pad.active = false;
+                    pad.quick_label.clear();
+                    if (auto* c = character()) {
+                        const bool trigger = pad.activate && !session->world().frenzy().frenzying();
+                        if (!pad.equipped_pack.empty()) {
+                            const auto it = c->items.find(pad.equipped_pack);
+                            if (it == c->items.end() || it->second <= 0) pad.equipped_pack.clear();
+                            else {
+                                pad.quick_label = "Pack x" + std::to_string(it->second);
+                                if (trigger) scene->use_item(pad.equipped_pack);
+                            }
+                        } else if (const auto power = c->shown_discipline()) {
+                            const auto& key = power->discipline;
+                            pad.active = !c->has_powers(key) && c->own("Active_" + key) > 0;
+                            pad.quick_label = pad.active ? "End " + power->name : power->name;
+                            if (trigger && pad.active) {
+                                sim::end_discipline(*c, key);
+                                std::cout << "touch: ended " << key << "\n";
+                            } else if (trigger) {
+                                app::touch::Controls::send(held_input, "vdiscipline_last", true);
+                            }
+                        }
+                    }
+                }
                 if (pad.change_view && mode == app::touch::Controls::Play)
                     scene->set_third_person(!scene->third_person());
                 if (skipping && (mode != app::touch::Controls::Cinema || skipping != theatre_part())) {

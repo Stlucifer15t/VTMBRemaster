@@ -10,13 +10,13 @@ namespace openbl::app::touch {
 struct Option {
     std::string key, label;
     int level = 0;
+    bool pack = false;
 };
 struct Controls {
     enum Mode { Hidden, Play, Dialogue, Computer, Panel, Hint, Cinema } mode = Hidden;
     struct Button {
         Icon icon;
         float x, y, r;
-        int reply = 0;
     };
     struct Finger {
         Button button;
@@ -31,7 +31,19 @@ struct Controls {
     std::unique_ptr<rhi::Texture> atlas;
     float width = 2;
     bool crouch = false, hack = false;
-    int wheel = -1, hovered = -1;
+    Icon picker = Count;
+    int page = 0, selected = -1;
+    static constexpr int per_page = 6;
+    bool activate = false, active = false;
+    std::string equipped_pack, quick_label;
+    float half_panel() const { return std::min(.69f, width * .48f); }
+    int pages() const { return std::max(1, (int(choices.size()) + per_page - 1) / per_page); }
+    void close_picker() {
+        picker = Count;
+        page = 0;
+        selected = -1;
+        choices.clear();
+    }
     unsigned directions = 0;
     void event(const SDL_Event& e) {
         switch (e.type) {
@@ -57,22 +69,18 @@ struct Controls {
         last_tap = -1;
         dismiss = skip = false;
         fingers.clear();
-        choices.clear();
-        wheel = hovered = -1;
+        close_picker();
+        activate = false;
         crouch = false;
         directions = 0;
     }
-    void layout(Mode next, float aspect, int replies) {
+    void layout(Mode next, float aspect, int) {
         if (mode != next || std::abs(width - aspect) > 0.02f)
             clear();
         mode = next;
         width = aspect;
         buttons.clear();
-        if (mode == Dialogue) {
-            int n = std::clamp(replies, 1, 9);
-            for (int i = 0; i < n; ++i)
-                buttons.push_back({Knob, width / 2 + (i - (n - 1) * 0.5f) * 0.125f, 0.16f, 0.06f, i + 1});
-        } else if (mode == Computer || mode == Panel) {
+        if (mode == Computer || mode == Panel) {
             buttons.push_back({Back, width - 0.09f, 0.09f, 0.068f});
             if (mode == Computer)
                 buttons.push_back({Terminal, width - 0.24f, 0.09f, 0.068f});
@@ -84,7 +92,8 @@ struct Controls {
                 {Arsenal, width - .493f, .423f, .077f}, {Reload, width - .112f, .347f, .064f},
                 {Pause, width - .102f, .088f, .058f},   {Pack, width - .239f, .088f, .058f},
                 {Sheet, width - .376f, .088f, .058f},   {Console, .112f, .165f, .058f},
-                {View, width - .514f, .088f, .06f}};
+                {View, width - .514f, .088f, .06f},
+                {Cast, width - .577f, .661f, .079f}};
         }
     }
     static const char* action(Icon icon) {
@@ -117,19 +126,10 @@ struct Controls {
         else
             input.hold(name);
     }
-    void highlight(const Finger& f) {
-        hovered = -1;
-        const float x = f.x - f.button.x, y = f.y - f.button.y;
-        if (choices.empty() || std::hypot(x, y) < .077f)
-            return;
-        hovered =
-            static_cast<int>(std::round((std::atan2(y, x) + 1.57079633f) * choices.size() / 6.28318531f));
-        hovered = (hovered + static_cast<int>(choices.size())) % static_cast<int>(choices.size());
-    }
     template <class List, class Select>
     void update(platform::Input& input, double now, List list, Select select) {
         using platform::Key;
-        change_view = false;
+        activate = change_view = false;
         dismiss = skip = false;
         for (const auto& e : events) {
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
@@ -141,6 +141,23 @@ struct Controls {
             auto& t = e.tfinger;
             Id id{t.touchID, t.fingerID};
             float x = t.x * width, y = t.y;
+            if (picker != Count) {
+                if (e.type != SDL_EVENT_FINGER_DOWN) continue;
+                const float dx = x - width * .5f, half = half_panel();
+                if (std::abs(dx) >= half || y < .055f || y > .945f || (y < .18f && dx > half - .19f)) {
+                    close_picker();
+                } else if (y >= .19f && y < .64f) {
+                    const int index = page * per_page + 2 * int((y - .19f) / .15f) + (dx >= 0 ? 1 : 0);
+                    if (index < int(choices.size())) selected = index;
+                } else if (y >= .65f && y < .78f && std::abs(dx) > half * .48f) {
+                    const int to = std::clamp(page + (dx < 0 ? -1 : 1), 0, pages() - 1);
+                    if (page != to) { page = to; selected = -1; }
+                } else if (y >= .79f && y < .925f && std::abs(dx) < half * .55f && selected >= 0) {
+                    select(picker, choices[static_cast<std::size_t>(selected)]);
+                    close_picker();
+                }
+                continue;
+            }
             if (mode == Dialogue && e.type == SDL_EVENT_FINGER_DOWN) {
                 bool hit = false;
                 for (std::size_t i = 0; i < reply_rows.size() && i < 9; ++i) {
@@ -193,11 +210,16 @@ struct Controls {
                 if (std::any_of(fingers.begin(), fingers.end(),
                                 [&](auto& p) { return p.second.button.icon == b.icon; }))
                     continue;
-                if ((b.icon == Blood || b.icon == Arsenal) && wheel != -1)
+                if (b.icon == Blood || b.icon == Arsenal) {
+                    fingers.clear();
+                    directions = 0;
+                    picker = b.icon;
+                    choices = list(b.icon);
                     continue;
+                }
                 fingers[id] = {b, x, y, now};
-                if (b.reply)
-                    input.press(static_cast<Key>(static_cast<int>(Key::Num1) + b.reply - 1));
+                if (b.icon == Cast)
+                    activate = true;
                 else if (b.icon == View)
                     change_view = true;
                 else if (b.icon == Pause || b.icon == Back)
@@ -207,11 +229,7 @@ struct Controls {
                     input.press(Key::C);
                 } else if (b.icon == Sneak)
                     crouch = !crouch;
-                else if (b.icon == Blood || b.icon == Arsenal) {
-                    wheel = b.icon;
-                    choices = list(b.icon);
-                    hovered = -1;
-                } else if (auto cmd = action(b.icon))
+                else if (auto cmd = action(b.icon))
                     send(input, cmd, true);
                 continue;
             }
@@ -225,20 +243,8 @@ struct Controls {
                     input.touch_look((x - f.x) * 1350, (y - f.y) * 1350);
                 f.x = x;
                 f.y = y;
-                if (icon == Blood || icon == Arsenal)
-                    highlight(f);
             }
             if (e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
-                if (icon == Blood || icon == Arsenal) {
-                    if (e.type == SDL_EVENT_FINGER_UP) {
-                        if (hovered >= 0)
-                            select(icon, choices[hovered]);
-                        else if (now - f.began < .28)
-                            send(input, icon == Blood ? "vdiscipline_last" : "lastinv", true);
-                    }
-                    wheel = hovered = -1;
-                    choices.clear();
-                }
                 fingers.erase(it);
             }
         }
@@ -291,6 +297,43 @@ struct Controls {
                 ui.text(*font, x * h - w / 2, y * h + font->ascent() / 2, text, {1, .94f, .84f, 1});
             }
         };
+        if (picker != Count) {
+            const float cx = width * .5f, half = half_panel();
+            const auto bar = [&](float x, float y, float w, float height, render::UiColor color) {
+                ui.fill({(cx + x) * h, y * h, w * h, height * h}, color);
+            };
+            const render::UiColor silver{.73f,.65f,.61f,.85f}, red{.53f,.035f,.095f,1};
+            ui.fill({0,0,ui.width(),h}, {.01f,0,.01f,.58f});
+            bar(-half,.055f,half*2,.89f,{.045f,.026f,.04f,.98f});
+            bar(-half,.055f,half*2,.003f,silver);
+            bar(-half,.942f,half*2,.003f,silver);
+            stamp(picker, cx-half+.09f,.12f,.063f);
+            label(cx,.12f,picker == Blood ? "Disciplines & blood packs" : "Weapons");
+            label(cx+half-.095f,.12f,"Close");
+            if (choices.empty()) label(cx,.41f,"Nothing available");
+            for (int k = 0; k < per_page; ++k) {
+                const int index = page * per_page + k;
+                if (index >= int(choices.size())) break;
+                const float left = k % 2 ? 0.f : -half, top = .19f + .15f * float(k/2);
+                bar(left+.012f,top+.005f,half-.024f,.14f,index == selected ? red : render::UiColor{.13f,.09f,.115f,1});
+                bar(left+.012f,top+.005f,.005f,.14f,index == selected ? silver : red);
+                std::string name = choices[static_cast<std::size_t>(index)].label;
+                const float mid = cx + left + half*.5f;
+                if (auto font = ui.font("Dlg_Base"); font && ui.text_width(*font,name) > (half-.05f)*h) {
+                    auto cut = name.rfind(' ',name.size()/2+3);
+                    if (cut == std::string::npos) cut = name.size()/2;
+                    label(mid,top+.046f,name.substr(0,cut));
+                    label(mid,top+.103f,name.substr(cut));
+                } else label(mid,top+.075f,name);
+            }
+            if (page) label(cx-half*.74f,.71f,"< Prev");
+            if (page+1 < pages()) label(cx+half*.74f,.71f,"Next >");
+            if (pages() > 1) label(cx,.71f,std::to_string(page+1)+" / "+std::to_string(pages()));
+            bar(-half*.55f,.79f,half*1.1f,.135f,selected >= 0 ? red : render::UiColor{.14f,.12f,.135f,1});
+            label(cx,.855f,selected >= 0 ? "Equip" : "Select an item");
+            ui.set_opacity(old);
+            return;
+        }
         if (mode == Cinema) {
             const float left = (width - .36f) * h;
             ui.fill({left, .035f * h, .325f * h, .12f * h}, {.05f, .01f, .01f, .82f});
@@ -313,29 +356,18 @@ struct Controls {
             stamp(Knob, .265f, .735f, .065f);
         }
         for (auto b : buttons) {
-            bool lit = (b.icon == Sneak && crouch) ||
+            bool lit = (b.icon == Cast && active) || (b.icon == Sneak && crouch) ||
                        std::any_of(fingers.begin(), fingers.end(),
                                    [&](auto& p) { return p.second.button.icon == b.icon; });
             stamp(b.icon, b.x, b.y, b.r, lit);
         }
-        for (auto b : buttons)
-            if (b.reply)
-                label(b.x, b.y, std::to_string(b.reply));
-        for (auto& [id, f] : fingers)
-            if (f.button.icon == wheel && (now - f.began >= .28 || hovered >= 0)) {
-                auto b = f.button;
-                float radius = .195f;
-                for (std::size_t i = 0; i < choices.size(); ++i) {
-                    float angle = 6.28318531f * i / choices.size() - 1.57079633f;
-                    float x = b.x + std::cos(angle) * radius, y = b.y + std::sin(angle) * radius;
-                    stamp(Knob, x, y, .051f, int(i) == hovered);
-                    label(x, y, std::to_string(i + 1));
-                }
-                auto text =
-                    hovered >= 0 ? choices[hovered].label : (wheel == Blood ? "Disciplines" : "Weapons");
-                ui.fill({(width * .5f - .29f) * h, .245f * h, .58f * h, .075f * h}, {.04f, .02f, .04f, .9f});
-                label(width * .5f, .28f, text);
+        if (mode == Play && !quick_label.empty()) {
+            auto name = quick_label;
+            if (auto font = ui.font("Dlg_Base")) {
+                while (!name.empty() && ui.text_width(*font, name) > .39f*h) name.pop_back();
             }
+            label(width - .67f, .768f, name);
+        }
         ui.set_opacity(old);
     }
 };
