@@ -9,9 +9,7 @@ name: android
 #              this source", open it, wait ~15 s, then send
 #              Android/data/org.openbl.probe/files/VTMBProbe/log.txt.
 #   desktop    the guard for the rule that the desktop build must keep working
-#              (§9). Non-blocking: this repository had no continuous integration at
-#              all, so its first runs tell us what was already broken as much as
-#              what this change broke.
+#              (§9). Required before publishing the game APK.
 #
 # Each build phase is its own step, so a failure names the phase, and a failing job
 # publishes its log as annotations on its own check run: android/report-failure.py
@@ -263,23 +261,6 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Put the APK where a phone can get it
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag=android-game
-          notes=/tmp/game-notes.md
-          cat > "$notes" <<'NOTES'
-          The Milestone 3 build of docs/ANDROID_GLES.md: VTMBRemastered on Android with the
-          OpenGL ES backend. Install it, choose the game folder on first launch, then the
-          log is in `Android/data/org.openbl.game/files/log.txt`.
-          NOTES
-          sed -i 's/^ *//' "$notes"
-          gh release create "$tag" --title "VTMBRemastered for Android (Milestone 3)" --notes-file "$notes" --prerelease 2>/dev/null \
-            || echo "the ${tag} release already exists; its asset is replaced below"
-          gh release upload "$tag" android/game/build/outputs/apk/debug/game-debug.apk --clobber
-          echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/game-debug.apk"
-
       - name: Show what the failing command said
         if: failure()
         run: |
@@ -295,7 +276,6 @@ jobs:
   desktop:
     name: Desktop build (the no-regression guard)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -361,3 +341,28 @@ jobs:
       - name: Publish the log as annotations
         if: failure()
         run: python3 android/report-failure.py ci.log
+
+  publish-game:
+    needs: [desktop, probe-apk, game-apk]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: VTMBRemastered-arm64-debug
+      - name: Put the APK where a phone can get it
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=android-game
+          notes=/tmp/game-notes.md
+          cat > "$notes" <<'NOTES'
+          The Milestone 3 build of docs/ANDROID_GLES.md: VTMBRemastered on Android with the
+          OpenGL ES backend. Install it, choose the game folder on first launch, then the
+          log is in `Android/data/org.openbl.game/files/log.txt`.
+          NOTES
+          sed -i 's/^ *//' "$notes"
+          gh release create "$tag" --title "VTMBRemastered for Android (Milestone 3)" --notes-file "$notes" --prerelease 2>/dev/null \
+            || echo "the ${tag} release already exists; its asset is replaced below"
+          gh release upload "$tag" game-debug.apk --clobber
+          echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/game-debug.apk"
