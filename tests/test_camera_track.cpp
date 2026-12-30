@@ -1,4 +1,5 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/map_fixes.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -31,8 +32,11 @@ struct Stage {
     std::unique_ptr<sim::World> world;
     std::map<std::string, int, std::less<>> sent;
 
-    explicit Stage(std::string_view map) {
+    explicit Stage(std::string_view map, std::string_view name = {}) {
         bsp.entity_pairs = formats::parse_bsp_entity_pairs(map);
+        if (!name.empty()) {
+            game::apply_map_fixes(name, bsp);
+        }
         world = std::make_unique<sim::World>(bsp);
         world->set_trace([this](const sim::TraceEntry& t) {
             if (!t.script) {
@@ -815,4 +819,34 @@ TEST_CASE("Map cameras integration: a shot that is not there does not start") {
     session.advance(0.05);
     CHECK_FALSE(world.cinematic_shot());
     CHECK_FALSE(world.player()->immobile);
+}
+
+TEST_CASE("Camera tracks: theatre exit fades once on completion or timeout") {
+    for (bool completes : {false, true}) {
+        CAPTURE(completes);
+        Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "camera_track" "targetname" "back" "NextKey" "walk_back_cam_a" "Pause" "9" "TimeControl" "1" "HoldAtEnd" "1" }
+{ "classname" "camera_keyframe" "targetname" "walk_back_cam_a" "Pause" "20"
+  "OnReachedKeyframe" "walk_out_people_walk_2,Kill,,20,-1,," }
+{ "classname" "scripted_sequence" "targetname" "walk_out_people_walk_2" "m_iszEntity" "Nines"
+  "OnEndSequence" "walk_out_fade,Fade,,0,-1,," }
+{ "classname" "env_fade" "targetname" "walk_out_fade" "duration" "2" "holdtime" "6" "spawnflags" "8"
+  "OnBeginFade" "walk_out_fade_relay,Trigger,,2,-1,," }
+{ "classname" "logic_relay" "targetname" "walk_out_fade_relay" "OnTrigger" "male_or_female,Test,,3.5,1,," }
+)MAP", "sp_theatre");
+        CHECK(game::apply_map_fixes("sp_theatre", s.bsp) == 0);
+        s.send("back", "PlayAsCameraPosition");
+        s.to(12);
+        if (completes) {
+            s.world->entity(s.id("walk_out_people_walk_2"))->fire_output(*s.world, "OnEndSequence", sim::kNoEntity);
+        }
+        s.to(28);
+        CHECK(s.sent["walk_out_fade.Fade"] == (completes ? 1 : 0));
+        s.to(36);
+        CHECK(s.sent["walk_out_people_walk_2.Kill"] == 1);
+        CHECK(s.sent["walk_out_fade.Fade"] == 1);
+        CHECK(s.sent["walk_out_fade_relay.Trigger"] == 1);
+        CHECK(s.sent["male_or_female.Test"] == 1);
+    }
 }

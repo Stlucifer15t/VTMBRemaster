@@ -159,6 +159,31 @@ int observatory(std::vector<Pairs>& entities) {
 
 int theatre(std::vector<Pairs>& entities) {
     int made = 0;
+    // The Unofficial Patch keeps the timed Kill but drops the exit fade.
+    // Nines and the timeout share a single-use output on the fade itself:
+    // even two FireUser4 inputs on the same tick can only queue one Fade.
+    Pairs* key = find(entities, "camera_keyframe", "walk_back_cam_a", "Pause", "20");
+    Pairs* walk = find(entities, "scripted_sequence", "walk_out_people_walk_2", "m_iszEntity", "Nines");
+    Pairs* fade = find(entities, "env_fade", "walk_out_fade");
+    if (key && walk && fade && value_of(*fade, "OnBeginFade") == "walk_out_fade_relay,Trigger,,2,-1,," &&
+        value_of(*fade, "OnUser4").empty()) {
+        bool cleanup = false, other = false;
+        for (const auto& [k, v] : *key) {
+            if (formats::iequals(k, "OnReachedKeyframe")) {
+                if (v == "walk_out_people_walk_2,Kill,,20,-1,,") {
+                    cleanup = true;
+                } else {
+                    other = true; // Leave the original map and custom timings alone.
+                }
+            }
+        }
+        if (cleanup && !other && replace_output(*walk, "OnEndSequence", "walk_out_fade,Fade,,0,-1,,",
+                                                "walk_out_fade,FireUser4,,0,-1,,", 0)) {
+            key->emplace_back("OnReachedKeyframe", "walk_out_fade,FireUser4,,20,-1,,");
+            fade->emplace_back("OnUser4", "walk_out_fade,Fade,,0,1,,");
+            ++made;
+        }
+    }
     // The Embrace's stake goes missing as it strikes the player: the stake
     // in the Tremere's hand (pc_pre) and the one in the player's chest
     // (pc_post) are one animation, the hand's ending at the frame the

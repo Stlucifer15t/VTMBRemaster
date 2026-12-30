@@ -898,6 +898,12 @@ Options parse_args(const std::vector<std::string>& argv) {
     return o;
 }
 
+#ifdef __ANDROID__
+constexpr char kGameTitle[] = "VTMB Mobile";
+#else
+constexpr char kGameTitle[] = "VTMBRemastered";
+#endif
+
 // The folder picker for the game's folder, again until it is one or the user
 // gives up.
 std::optional<std::filesystem::path> pick_game_dir(const std::filesystem::path& start, const platform::Window* window) {
@@ -905,7 +911,7 @@ std::optional<std::filesystem::path> pick_game_dir(const std::filesystem::path& 
         if (const auto root = vfs::install_root(*picked)) {
             return root;
         }
-        platform::show_error("VTMBRemastered", "Bloodlines is not in this folder. Choose the one with its \"Vampire\" folder in it.");
+        platform::show_error(kGameTitle, "Bloodlines is not in this folder. Choose the one with its \"Vampire\" folder in it.");
     }
     return std::nullopt;
 }
@@ -959,7 +965,7 @@ bool find_game(Options& o) {
     buttons.push_back("Browse...");
     buttons.push_back("Quit");
     while (!o.game_dir) {
-        const auto answer = platform::ask("VTMBRemastered", text, buttons);
+        const auto answer = platform::ask(kGameTitle, text, buttons);
         if (!answer || *answer > found.size()) {
             return false;
         }
@@ -15080,7 +15086,7 @@ int run(const Options& given, Display& kept, Run& state) {
         kept.window.reset();
     }
     if (!kept.window) {
-        platform::WindowDesc wd{"VTMBRemastered", options.width, options.height};
+        platform::WindowDesc wd{kGameTitle, options.width, options.height};
         wd.api = wanted_api;
         kept.window = std::make_unique<platform::Window>(wd);
         kept.window_api = wanted_api;
@@ -15938,7 +15944,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 map->place_camera(camera);
             }
             scene = std::move(map);
-            window.set_title("VTMBRemastered - " + session->map() + " - " + info.adapter);
+            window.set_title(std::string(kGameTitle) + " - " + session->map() + " - " + info.adapter);
         };
         auto start_map = [&](const std::string& name) {
             begin_loading();
@@ -16381,7 +16387,7 @@ int run(const Options& given, Display& kept, Run& state) {
             end_game();
             scene = std::make_unique<EmptyScene>();
             last_save.reset();
-            window.set_title("VTMBRemastered - " + info.adapter);
+            window.set_title(std::string(kGameTitle) + " - " + info.adapter);
             menu_open = true;
         });
         console.add_command("credits", "Play the end credits from a file.", [&](const game::Console::Args& args) {
@@ -16992,7 +16998,7 @@ int run(const Options& given, Display& kept, Run& state) {
             camera.position = {-260.0f, -140.0f, 180.0f};
             camera.yaw = 28.0f;
             camera.pitch = -22.0f;
-            window.set_title("VTMBRemastered - " + info.adapter);
+            window.set_title(std::string(kGameTitle) + " - " + info.adapter);
         }
         apply_settings();
         if (gfs && options.create) {
@@ -17094,7 +17100,7 @@ int run(const Options& given, Display& kept, Run& state) {
                          "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use, Z third person) or fly again,\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
-        std::string title = session ? "VTMBRemastered - " + session->map() : "VTMBRemastered";
+        std::string title = session ? std::string(kGameTitle) + " - " + session->map() : kGameTitle;
         auto last = start_time;
         auto title_time = start_time;
         int title_frames = 0;
@@ -17365,7 +17371,7 @@ int run(const Options& given, Display& kept, Run& state) {
             // Whole-frame wall time, including the limiter and presentation,
             // not just GLES submission. Keep a bounded summary past the first
             // forty profiling frames, so long cutscenes can be compared.
-            if (interactive && session && !menu_open && !creating && !window_pauses()) {
+            if (interactive && session && !menu_open && !paused() && !creating) {
                 if (performance_map != session->map()) {
                     performance_map = session->map(); // Exclude this map's load.
                     performance_seconds = 0;
@@ -17380,7 +17386,7 @@ int run(const Options& given, Display& kept, Run& state) {
                                   << " fps=" << performance_frames / performance_seconds
                                   << " mean_ms=" << 1000 * performance_seconds / performance_frames
                                   << " worst_ms=" << 1000 * performance_worst
-                                  << " render=" << device->frame_width() << "x" << device->frame_height() << "\n";
+                                  << " render=" << device->frame_width() << "x" << device->frame_height() << std::endl;
                         performance_seconds = 0;
                         performance_worst = 0;
                         performance_frames = 0;
@@ -17675,7 +17681,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     end_game();
                     scene = std::make_unique<EmptyScene>();
                     last_save.reset();
-                    window.set_title("VTMBRemastered - " + info.adapter);
+                    window.set_title(std::string(kGameTitle) + " - " + info.adapter);
                     menu_open = true;
                 }
             }
@@ -18025,7 +18031,7 @@ int run(const Options& given, Display& kept, Run& state) {
                             end_game();
                             scene = std::make_unique<EmptyScene>();
                             last_save.reset();
-                            window.set_title("VTMBRemastered - " + info.adapter);
+                            window.set_title(std::string(kGameTitle) + " - " + info.adapter);
                         });
                         break;
                     case B::Quit:
@@ -18789,7 +18795,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 scene = std::move(map);
                 profiled = 0; // The frame profile starts again with the new map (its frame 0 the load's).
                 trim_models = true;
-                title = "VTMBRemastered - " + session->map();
+                title = std::string(kGameTitle) + " - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";
                 end_loading(true);
@@ -20579,7 +20585,7 @@ int main(int argc, char** argv) {
                 const std::string what = folder ? "The game in this folder cannot be played:" : "These mods cannot be played:";
                 std::cout << what << " " << failed << std::endl;
                 if (std::find(arguments.begin(), arguments.end(), "--screenshot") == arguments.end()) {
-                    platform::show_error("VTMBRemastered", what + "\n\n" + failed);
+                    platform::show_error(kGameTitle, what + "\n\n" + failed);
                 }
                 // The device may have been left in the middle of a frame.
                 display.device.reset();
@@ -20593,7 +20599,7 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";
         if (logged) {
-            platform::show_error("VTMBRemastered", e.what());
+            platform::show_error(kGameTitle, e.what());
         }
         return 1;
     }

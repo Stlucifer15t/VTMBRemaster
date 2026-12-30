@@ -107,7 +107,7 @@ public class VTMBGameActivity extends SDLActivity {
             AlertDialog.Builder builder =
                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
             builder.setTitle("All-files access needed");
-            builder.setMessage("To read the game folder on shared storage, allow all-files access for VTMBRemastered in the next screen, then come back.");
+            builder.setMessage("To read the game folder on shared storage, allow all-files access for " + getString(R.string.app_name) + " in the next screen, then come back.");
             builder.setCancelable(false);
             builder.setPositiveButton("Open settings", new DialogInterface.OnClickListener() {
                 @Override

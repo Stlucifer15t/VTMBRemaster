@@ -124,6 +124,19 @@ Session::Map& Session::load(std::string_view name, const formats::KvNode* saved)
         sim::World::arrange_for_save(*map->bsp, *saved);
     }
     map->world = std::make_unique<sim::World>(*map->bsp, scripts_.get());
+#ifdef __ANDROID__
+    if (map->name == "sp_theatre") {
+        map->world->set_trace([](const sim::TraceEntry& t) {
+            if (!t.script && (t.target == "walk_out_fade" || t.target == "walk_out_fade_relay" ||
+                              t.target == "male_or_female" || t.target == "cinematic_shot_1" ||
+                              t.target == "tutorial_change" || t.target == "walk_out_people_walk_2")) {
+                std::fprintf(stdout, "theatre: %.2f %s.%s handled=%d ignored=%d\n", t.time,
+                             std::string(t.target).c_str(), std::string(t.input).c_str(), t.handled, t.ignored);
+                std::fflush(stdout);
+            }
+        });
+    }
+#endif
     map->world->set_rules(&rules_);
     core::LoadProgress::enter(Stage::Collision);
     map->world->load_prop_collision(files_);
