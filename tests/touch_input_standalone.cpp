@@ -60,5 +60,34 @@ int main() {
     event(6, SDL_EVENT_WINDOW_FOCUS_LOST, 0, 0);
     step(6);
     assert(!input.down("console:+feed"));
+    pad.layout(Controls::Cinema, 2, 0);
+    event(1, SDL_EVENT_FINGER_DOWN, 1.8, .09);
+    step(7);
+    step(7.95);
+    assert(!pad.skip);
+    step(8.01);
+    assert(pad.skip);
+    step(8.1);
+    assert(!pad.skip);
+    event(1, SDL_EVENT_FINGER_DOWN, 1.8, .09);
+    event(1, SDL_EVENT_FINGER_MOTION, 1, .5);
+    step(9);
+    step(10.1);
+    assert(!pad.skip);
+    pad.layout(Controls::Hint, 2, 0);
+    auto tap = [&](double at) {
+        event(2, SDL_EVENT_FINGER_DOWN, 1.78, .7);
+        event(2, SDL_EVENT_FINGER_UP, 1.78, .7);
+        step(at);
+        assert(!input.down("console:+attack"));
+    };
+    tap(11);
+    assert(!pad.dismiss);
+    tap(11.5);
+    assert(!pad.dismiss);
+    tap(11.7);
+    assert(pad.dismiss);
+    step(12);
+    assert(!pad.dismiss);
     puts("touch regression passed");
 }

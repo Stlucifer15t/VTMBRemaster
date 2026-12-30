@@ -404,6 +404,7 @@ public:
     // The camera back to the player (RestoreCameraToPlayerControl): at once,
     // or over the longest of `seconds` and the tracks' "ToPlayerTime".
     void restore_camera(float seconds);
+    EntityId position_track() const { return camera_[0].track; }
     bool camera_plays(EntityId track, bool as_target) const {
         return camera_[as_target ? 1 : 0].track == track && track != kNoEntity;
     }

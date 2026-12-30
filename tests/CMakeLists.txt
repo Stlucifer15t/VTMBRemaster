@@ -151,3 +151,8 @@ add_executable(openbl_bridge_tests EXCLUDE_FROM_ALL main.cpp test_script.cpp tes
 target_link_libraries(openbl_bridge_tests PRIVATE openbl::script openbl::anim openbl::core openbl::game doctest::doctest openbl_options openbl_glm)
 target_include_directories(openbl_bridge_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include ${PROJECT_SOURCE_DIR}/src/rhi/include)
 target_compile_definitions(openbl_bridge_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+
+if(TARGET openbl_platform AND TARGET openbl_render)
+    add_executable(openbl_touch_tests EXCLUDE_FROM_ALL touch_input_standalone.cpp)
+    target_link_libraries(openbl_touch_tests PRIVATE openbl::platform openbl::render SDL3::SDL3-static openbl_glm)
+endif()

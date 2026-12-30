@@ -305,7 +305,8 @@ jobs:
       - name: Run script and model regression tests without game data
         run: |
           set -o pipefail
-          cmake --build build/desktop --target openbl_bridge_tests 2>&1 | tee -a ci.log
+          cmake --build build/desktop --target openbl_bridge_tests openbl_touch_tests 2>&1 | tee -a ci.log
+          build/desktop/tests/openbl_touch_tests
           build/desktop/tests/openbl_bridge_tests --test-case='BLSE:*' 2>&1 | tee -a ci.log
           build/desktop/tests/openbl_bridge_tests --test-case='Cutscene progress:*,Scripted sequences:*,Camera tracks:*' 2>&1 | tee -a ci.log
 

@@ -17166,6 +17166,22 @@ int run(const Options& given, Display& kept, Run& state) {
             pad.atlas = app::touch::make_atlas(*device);
             window.set_event_hook([&](const void* event) { pad.event(*static_cast<const SDL_Event*>(event)); });
         }
+        // Stop at a camera change, before advancing the next scene. The walk-out
+        // is part of the courtroom, including the fade before the escort.
+        auto theatre_part = [&]() -> int {
+            if (!session || session->map() != "sp_theatre" || !scene || scene->map_changed()) return 0;
+            const auto& w = session->world();
+            const auto* track = w.entity(w.position_track());
+            if (!track || track->removed()) return 0;
+            const auto name = track->targetname();
+            if (name == "embrace_camera") return 1;
+            if (name == "courtroom_camera_1" || name == "walk_out_back_camera") return 2;
+            if (name == "cinematic_shot_1") return 3;
+            return 0;
+        };
+        int skipping = 0;
+        float skip_budget = 0;
+        double hint_opened = -1;
         auto touch_mode = [&]() {
             using Pad = app::touch::Controls;
             if (!pad.atlas || !session || !scene || creating || menu_open || player_dead() ||
@@ -17174,6 +17190,9 @@ int run(const Options& given, Display& kept, Run& state) {
             if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) ||
                 (hotkeys_window && hotkeys_window->is_open())) return Pad::Panel;
             if (session->dialogue()) return Pad::Dialogue;
+            if (sign_window && sign_window->is_open() &&
+                (sign_window->closes_on_click() || sign_any_press || sign_attack_after)) return Pad::Hint;
+            if (!paused() && theatre_part()) return Pad::Cinema;
             if (track_fov || shot_camera || cinebars > .01f || !scene->walking() ||
                 session->world().player_controller() != sim::kNoEntity) return Pad::Hidden;
             return Pad::Play;
@@ -17185,7 +17204,8 @@ int run(const Options& given, Display& kept, Run& state) {
             frame_limiter.wait(interactive ? game::frame_interval(settings) : 0.0);
 #ifdef __ANDROID__
             const auto mode = touch_mode();
-            window.capture_fingers = mode == app::touch::Controls::Play || mode == app::touch::Controls::Dialogue;
+            window.capture_fingers = mode == app::touch::Controls::Play || mode == app::touch::Controls::Dialogue ||
+                                     mode == app::touch::Controls::Hint || mode == app::touch::Controls::Cinema;
 #endif
             const bool keep = window.poll_events();
             const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
@@ -17428,6 +17448,10 @@ int run(const Options& given, Display& kept, Run& state) {
             if (pad.atlas) {
                 const auto [pw, ph] = window.size();
                 const auto mode = touch_mode();
+                if (mode == app::touch::Controls::Hint && hint_opened != sign_window->opened_at()) {
+                    pad.clear();
+                    hint_opened = sign_window->opened_at();
+                }
                 pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
                            mode == app::touch::Controls::Dialogue ? static_cast<int>(session->dialogue()->replies().size()) : 0);
                 auto character = [&]() -> sim::Character* {
@@ -17458,6 +17482,16 @@ int run(const Options& given, Display& kept, Run& state) {
                         } else scene->use_item(pick.key);
                     }
                 });
+                if (skipping && (mode != app::touch::Controls::Cinema || skipping != theatre_part())) {
+                    skipping = 0;
+                    mixer.set_volume(settings.volume);
+                }
+                if (pad.skip && !skipping && mode == app::touch::Controls::Cinema) {
+                    skipping = theatre_part();
+                    skip_budget = 210;
+                    mixer.set_volume(0);
+                    std::cout << "theatre: skip requested for part " << skipping << std::endl;
+                }
                 if (console_dialog && !console_dialog->is_open() && held_input.pressed("console:toggleconsole")) {
                     console_dialog->open(true);
                     held_input = {};
@@ -18217,6 +18251,14 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 if (sign_window->is_open()) {
                     bool closing = input.pressed(platform::MouseButton::Left) && sign_window->click(wall_clock);
+#ifdef __ANDROID__
+                    if (pad.dismiss && sign_window->opened_at() == hint_opened) {
+                        const double shown = wall_clock - hint_opened;
+                        closing = closing || sign_window->click(wall_clock) ||
+                                  (shown >= sign_window->data().min_show_time &&
+                                   (sign_any_press || (sign_attack_after && shown >= *sign_attack_after)));
+                    }
+#endif
                     if (!closing && !paused()) {
                         const double shown = wall_clock - sign_window->opened_at();
                         closing = sign_attack_after && shown >= *sign_attack_after &&
@@ -19688,7 +19730,7 @@ int run(const Options& given, Display& kept, Run& state) {
                                         (options.capture_at && run_time >= *options.capture_at))) ||
                 shot_capture;
             const bool snapshot = snapshot_pending && !capture;
-            const float time =
+            float time =
                 in_sequence && options.time ? *options.time + static_cast<float>(frame - options.frames) / options.sequence_fps
                                             : options.time.value_or(scene_clock);
             // The map's frame (docs/ARCHITECTURE.md, decision 7): its
@@ -19701,6 +19743,26 @@ int run(const Options& given, Display& kept, Run& state) {
             if (map_frame && !window.minimized()) {
                 const Profile::Scope profile("advance");
                 scene->advance(time);
+#ifdef __ANDROID__
+                // Run normal map events, NPCs and choreography in bounded steps
+                // without rendering every step. Never jump straight to a map.
+                if (skipping) {
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(45);
+                    while (skip_budget > 0 && theatre_part() == skipping &&
+                           touch_mode() == app::touch::Controls::Cinema && std::chrono::steady_clock::now() < until) {
+                        scene_clock += .1f;
+                        skip_budget -= .1f;
+                        time = scene_clock;
+                        scene->advance(time);
+                    }
+                    if (skip_budget <= 0 || theatre_part() != skipping || touch_mode() != app::touch::Controls::Cinema) {
+                        std::cout << "theatre: skip stopped at part " << theatre_part() << std::endl;
+                        skipping = 0;
+                        mixer.set_volume(settings.volume);
+                        pad.clear();
+                    }
+                }
+#endif
             }
             if (loading) {
                 if (scene->map_changed()) {
@@ -20367,7 +20429,12 @@ int run(const Options& given, Display& kept, Run& state) {
                         ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
                         ui_later = true;
                     }
-                    pad.draw(*ui_renderer, wall_clock);
+                    if (skipping) {
+                        ui_renderer->fill({0, 0, static_cast<float>(device->frame_width()),
+                                           static_cast<float>(device->frame_height())}, {0, 0, 0, 1});
+                    } else {
+                        pad.draw(*ui_renderer, wall_clock);
+                    }
                 }
 #endif
                 // A cinematic may have no HUD at all. The diagnostic overlay

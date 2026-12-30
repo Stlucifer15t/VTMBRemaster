@@ -12,7 +12,7 @@ struct Option {
     int level = 0;
 };
 struct Controls {
-    enum Mode { Hidden, Play, Dialogue, Computer, Panel } mode = Hidden;
+    enum Mode { Hidden, Play, Dialogue, Computer, Panel, Hint, Cinema } mode = Hidden;
     struct Button {
         Icon icon;
         float x, y, r;
@@ -45,7 +45,15 @@ struct Controls {
             break;
         }
     }
+    bool dismiss = false, skip = false;
+    double last_tap = -1;
+    float tap_x = 0, tap_y = 0;
+    bool inside_skip(float x, float y) const {
+        return x >= width - .36f && x <= width - .035f && y >= .035f && y <= .155f;
+    }
     void clear() {
+        last_tap = -1;
+        dismiss = skip = false;
         fingers.clear();
         choices.clear();
         wheel = hovered = -1;
@@ -118,6 +126,7 @@ struct Controls {
     template <class List, class Select>
     void update(platform::Input& input, double now, List list, Select select) {
         using platform::Key;
+        dismiss = skip = false;
         for (const auto& e : events) {
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
                 clear();
@@ -128,6 +137,32 @@ struct Controls {
             auto& t = e.tfinger;
             Id id{t.touchID, t.fingerID};
             float x = t.x * width, y = t.y;
+            if (mode == Cinema || mode == Hint) {
+                if (e.type == SDL_EVENT_FINGER_DOWN) {
+                    if (!fingers.empty()) {
+                        clear(); // A pinch is neither a tap nor a hold.
+                    } else if (mode == Hint || inside_skip(x, y)) {
+                        fingers[id] = {{Count, x, y, 0}, x, y, now};
+                    }
+                } else if (auto it = fingers.find(id); it != fingers.end()) {
+                    const auto& f = it->second;
+                    if (e.type == SDL_EVENT_FINGER_CANCELED ||
+                        (mode == Cinema ? !inside_skip(x, y) : std::hypot(x - f.x, y - f.y) > .045f)) {
+                        clear();
+                    } else if (e.type == SDL_EVENT_FINGER_UP) {
+                        if (mode == Hint && now - f.began <= .28) {
+                            dismiss = now - last_tap <= .35 && std::hypot(x - tap_x, y - tap_y) <= .09f;
+                            last_tap = dismiss ? -1 : now;
+                            tap_x = x;
+                            tap_y = y;
+                        } else if (mode == Cinema && now - f.began >= 1) {
+                            skip = true;
+                        }
+                        fingers.erase(it);
+                    }
+                }
+                continue;
+            }
             if (e.type == SDL_EVENT_FINGER_DOWN) {
                 Button b{Count, x, y, 0};
                 for (auto a : buttons)
@@ -190,6 +225,10 @@ struct Controls {
             }
         }
         events.clear();
+        if (mode == Cinema && !fingers.empty() && now - fingers.begin()->second.began >= 1) {
+            skip = true;
+            fingers.clear();
+        }
         unsigned active = 0;
         for (auto& [id, f] : fingers) {
             auto icon = f.button.icon;
@@ -234,6 +273,14 @@ struct Controls {
                 ui.text(*font, x * h - w / 2, y * h + font->ascent() / 2, text, {1, .94f, .84f, 1});
             }
         };
+        if (mode == Cinema) {
+            const float left = (width - .36f) * h;
+            ui.fill({left, .035f * h, .325f * h, .12f * h}, {.05f, .01f, .01f, .82f});
+            const float progress = fingers.empty() ? 0 : static_cast<float>(std::clamp(now - fingers.begin()->second.began, 0., 1.));
+            ui.fill({left, .145f * h, .325f * h, .01f * h}, {.35f, .04f, .04f, 1});
+            ui.fill({left, .145f * h, .325f * h * progress, .01f * h}, {1, .2f, .18f, 1});
+            label(width - .1975f, .09f, "Hold to skip");
+        }
         bool moving = false;
         for (auto& [id, f] : fingers)
             if (f.button.icon == Stick) {
