@@ -157,4 +157,32 @@ public class GameSettingsDialogTest {
         get(dialog, "Apply").performClick();
         assertTrue(value(result.get(), 600) > 1);
     }
+
+    @Test @Config(qualifiers = "w640dp-h320dp-land")
+    public void longLabelsGrowInsteadOfClipping() throws Exception {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        android.content.res.Configuration config = new android.content.res.Configuration(activity.getResources().getConfiguration());
+        config.fontScale = 1.5f;
+        activity.getResources().updateConfiguration(config, activity.getResources().getDisplayMetrics());
+        String longLabel = "Very long renderer description with compatibility and restart information";
+        String schema = SCHEMA.replace("OpenGL ES", longLabel);
+        GameSettingsDialog dialog = new GameSettingsDialog(activity, schema, values -> {});
+        dialog.show();
+        View root = dialog.getWindow().getDecorView();
+        float density = activity.getResources().getDisplayMetrics().density;
+        int width = Math.round(640*density), height = Math.round(320*density);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        root.layout(0,0,width,height);
+        for (String name : new String[]{longLabel,"Touch controls","Visual effects","Cancel","Apply"}) {
+            TextView view = get(dialog,name);
+            assertNotNull(name,view.getLayout());
+            assertTrue(name + " text clipped vertically", view.getHeight() - view.getCompoundPaddingTop() -
+                    view.getCompoundPaddingBottom() >= view.getLayout().getHeight());
+            assertEquals(name + " ellipsized",0,view.getLayout().getEllipsisCount(view.getLineCount()-1));
+            int[] location = new int[2]; view.getLocationInWindow(location);
+            assertTrue(name + " outside width",location[0] + view.getWidth() <= width);
+        }
+        dialog.dismiss();
+    }
 }

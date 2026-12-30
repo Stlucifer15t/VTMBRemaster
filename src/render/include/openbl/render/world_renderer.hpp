@@ -274,6 +274,7 @@ public:
     const WorldStats& stats() const { return stats_; }
     // Visible monitors; draw each camera's view into its target before the frame's main view.
     const std::vector<MonitorView>& monitors() const { return monitors_; }
+    bool monitor_visible(std::size_t index, const formats::ViewVisibility* visibility) const;
     const std::optional<SkyCamera>& sky_camera() const { return sky_camera_; }
 
     const std::vector<WaterPlane>& water_planes() const { return water_planes_; }

@@ -3,6 +3,7 @@
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/game/touch_layout.hpp"
 #include "touch_art.hpp"
+#include "touch_editor.hpp"
 #include <SDL3/SDL.h>
 #include <map>
 #include <string>
@@ -12,6 +13,8 @@ struct Option {
     std::string key, label;
     int level = 0;
     bool pack = false;
+    int slot = -1;
+    bool assign = false, weapon = false;
 };
 struct Controls {
     enum Mode { Hidden, Play, Dialogue, Computer, Panel, Hint, Cinema } mode = Hidden;
@@ -30,15 +33,20 @@ struct Controls {
     std::vector<SDL_Event> events;
     std::vector<Button> buttons;
     std::vector<Option> choices;
+    std::vector<Option> quick_slots;
     std::unique_ptr<rhi::Texture> atlas;
     float width = 2;
     float swipe_gain = 1;
     game::TouchLayout custom_layout{};
+    LayoutEditor editor;
+    bool layout_saved = false;
     bool crouch = false, hack = false;
-    bool terminal_can_hack = false, terminal_hacking = false;
-    bool show_keyboard = false, submit_terminal = false, hack_terminal = false, exit_terminal = false;
+    bool terminal_can_hack = false, terminal_hacking = false, keyboard_visible = false;
+    bool show_keyboard = false, hide_keyboard = false, submit_terminal = false, hack_terminal = false, exit_terminal = false;
     Icon picker = Count;
     int page = 0, selected = -1;
+    int selected_slot = -1;
+    bool assigning = false;
     static constexpr int per_page = 6;
     bool activate = false, active = false;
     std::string equipped_pack, quick_label;
@@ -48,6 +56,8 @@ struct Controls {
         picker = Count;
         page = 0;
         selected = -1;
+        selected_slot = -1;
+        assigning = false;
         choices.clear();
     }
     unsigned directions = 0;
@@ -80,19 +90,24 @@ struct Controls {
         const auto r = terminal_button_rect(b);
         return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     }
+    std::pair<float,float> wheel_point(int index, int count) const {
+        const float angle = -1.57079633f + static_cast<float>(index) * 6.2831853f / static_cast<float>(count);
+        return {width*.5f + .35f*std::cos(angle), .47f + .35f*std::sin(angle)};
+    }
     void clear() {
         last_tap = -1;
         dismiss = skip = false;
         fingers.clear();
         close_picker();
         activate = false;
-        show_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
+        show_keyboard = hide_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
         crouch = false;
         directions = 0;
     }
     void layout(Mode next, float aspect, int) {
         if (mode != next || std::abs(width - aspect) > 0.02f)
             clear();
+        if (next != Play && editor.active) editor.finish(false);
         mode = next;
         width = aspect;
         buttons.clear();
@@ -109,7 +124,7 @@ struct Controls {
                                   Pause, Pack, Sheet, Console, View, Cast};
             static_assert(std::size(icons) == game::kTouchButtons.size());
             for (std::size_t i = 0; i < game::kTouchButtons.size(); ++i) {
-                const auto b = game::place_touch_button(i, custom_layout[i], width);
+                const auto b = game::place_touch_button(i, editor.active ? editor.draft[i] : custom_layout[i], width);
                 buttons.push_back({icons[i], b.x, b.y, b.radius, b.opacity});
             }
         }
@@ -148,9 +163,20 @@ struct Controls {
     void update(platform::Input& input, double now, List list, Select select) {
         using platform::Key;
         activate = change_view = false;
+        layout_saved = false;
         dismiss = skip = false;
-        show_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
+        show_keyboard = hide_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
         for (const auto& e : events) {
+            if (editor.active) {
+                editor.event(e, width);
+                if (!editor.active) {
+                    layout_saved = editor.result == 1;
+                    custom_layout = editor.draft;
+                    fingers.clear(); directions = 0;
+                    break; // No editor gesture may become an attack/selection.
+                }
+                continue;
+            }
             if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
                 clear();
                 continue;
@@ -160,20 +186,43 @@ struct Controls {
             auto& t = e.tfinger;
             Id id{t.touchID, t.fingerID};
             float x = t.x * width, y = t.y;
+            if (mode == Play && picker == Count && e.type == SDL_EVENT_FINGER_DOWN &&
+                x >= .28f && x < .49f && y >= .025f && y < .12f) {
+                clear(); editor.open(custom_layout); continue;
+            }
             if (picker != Count) {
                 if (e.type != SDL_EVENT_FINGER_DOWN) continue;
-                const float dx = x - width * .5f, half = half_panel();
-                if (std::abs(dx) >= half || y < .055f || y > .945f || (y < .18f && dx > half - .19f)) {
+                const float dx = x - width * .5f;
+                if (std::abs(dx) > .65f || (y < .08f && dx > .4f)) {
                     close_picker();
-                } else if (y >= .19f && y < .64f) {
-                    const int index = page * per_page + 2 * int((y - .19f) / .15f) + (dx >= 0 ? 1 : 0);
-                    if (index < int(choices.size())) selected = index;
-                } else if (y >= .65f && y < .78f && std::abs(dx) > half * .48f) {
-                    const int to = std::clamp(page + (dx < 0 ? -1 : 1), 0, pages() - 1);
-                    if (page != to) { page = to; selected = -1; }
-                } else if (y >= .79f && y < .925f && std::abs(dx) < half * .55f && selected >= 0) {
-                    select(picker, choices[static_cast<std::size_t>(selected)]);
-                    close_picker();
+                } else if (y >= .88f && y <= .98f) {
+                    if (assigning) {
+                        if (dx < -.30f || dx > .30f) {
+                            page = std::clamp(page + (dx < 0 ? -1 : 1), 0, pages()-1); selected = -1;
+                        } else if (selected >= 0) {
+                            auto pick = choices[static_cast<std::size_t>(selected)];
+                            pick.slot = selected_slot; pick.assign = true;
+                            select(picker, pick);
+                            assigning = false; selected = selected_slot;
+                        }
+                    } else if (selected >= 0) {
+                        if (dx < 0) {
+                            selected_slot = selected; assigning = true; selected = -1; page = 0;
+                            choices = list(picker);
+                            choices.insert(choices.begin(), {"", "Clear slot"});
+                        } else if (selected < static_cast<int>(quick_slots.size()) && !quick_slots[static_cast<std::size_t>(selected)].key.empty()) {
+                            select(picker, quick_slots[static_cast<std::size_t>(selected)]);
+                            close_picker();
+                        }
+                    }
+                } else {
+                    const int count = assigning ? per_page : 10;
+                    for (int k = 0; k < count; ++k) {
+                        const auto [wx, wy] = wheel_point(k,count);
+                        const int index = assigning ? page*per_page+k : k;
+                        if (std::hypot(x-wx,y-wy) <= .105f &&
+                            index < static_cast<int>(assigning ? choices.size() : quick_slots.size())) selected = index;
+                    }
                 }
                 continue;
             }
@@ -222,6 +271,13 @@ struct Controls {
                         b = a;
                         break;
                     }
+                if (b.icon == Count && mode == Computer) {
+                    // Tap the central terminal/input area, not an unrelated
+                    // screen edge. Opening a computer never summons the IME.
+                    if (x > width * .15f && x < width * .85f && y > .22f && y < .92f)
+                        show_keyboard = true;
+                    continue;
+                }
                 if (b.icon == Count && mode != Play)
                     continue;
                 if (b.icon == Count && x < width * .42f)
@@ -232,7 +288,10 @@ struct Controls {
                 if (mode == Computer) {
                     // Discrete terminal actions, never held keys. In particular
                     // Hack must not leak Ctrl-C into typing or another screen.
-                    if (b.icon == Keyboard) show_keyboard = true;
+                    if (b.icon == Keyboard) {
+                        hide_keyboard = keyboard_visible;
+                        show_keyboard = !keyboard_visible;
+                    }
                     if (b.icon == Submit) submit_terminal = true;
                     if (b.icon == Terminal && terminal_can_hack && !terminal_hacking) hack_terminal = true;
                     if (b.icon == Back) exit_terminal = true;
@@ -242,7 +301,7 @@ struct Controls {
                     fingers.clear();
                     directions = 0;
                     picker = b.icon;
-                    choices = list(b.icon);
+                    selected = -1; selected_slot = -1; assigning = false;
                     continue;
                 }
                 fingers[id] = {b, x, y, now};
@@ -274,6 +333,11 @@ struct Controls {
             }
         }
         events.clear();
+        if (editor.active || layout_saved || editor.result == 2) {
+            editor.result = 0;
+            layout(mode, width, 0);
+            return;
+        }
         if (mode == Cinema && !fingers.empty() && now - fingers.begin()->second.began >= 1) {
             skip = true;
             fingers.clear();
@@ -316,46 +380,51 @@ struct Controls {
                      {(icon % 4) * .25f, (icon / 4) * .2f, .25f, .2f},
                      lit ? render::UiColor{1, .27f, .32f, 1} : render::UiColor{1, 1, 1, .87f});
         };
-        auto label = [&](float x, float y, std::string text) {
-            if (auto font = ui.font("Dlg_Base")) {
+        auto label = [&](float x, float y, std::string text, float max_width = .7f) {
+            auto font = ui.face("Tahoma", std::max(10, static_cast<int>(h * .025f)));
+            if (!font) font = ui.font("Dlg_Base");
+            if (font) {
+                if (ui.text_width(*font, text) > max_width*h) {
+                    while (!text.empty() && ui.text_width(*font, text + "...") > max_width*h) text.pop_back();
+                    text += "...";
+                }
                 auto w = ui.text_width(*font, text);
                 ui.text(*font, x * h - w / 2, y * h + font->ascent() / 2, text, {1, .94f, .84f, 1});
             }
         };
         if (picker != Count) {
-            const float cx = width * .5f, half = half_panel();
-            const auto bar = [&](float x, float y, float w, float height, render::UiColor color) {
-                ui.fill({(cx + x) * h, y * h, w * h, height * h}, color);
-            };
-            const render::UiColor silver{.73f,.65f,.61f,.85f}, red{.53f,.035f,.095f,1};
+            const float cx = width * .5f;
             ui.fill({0,0,ui.width(),h}, {.01f,0,.01f,.58f});
-            bar(-half,.055f,half*2,.89f,{.045f,.026f,.04f,.98f});
-            bar(-half,.055f,half*2,.003f,silver);
-            bar(-half,.942f,half*2,.003f,silver);
-            stamp(picker, cx-half+.09f,.12f,.063f);
-            label(cx,.12f,picker == Blood ? "Disciplines & blood packs" : "Weapons");
-            label(cx+half-.095f,.12f,"Close");
-            if (choices.empty()) label(cx,.41f,"Nothing available");
-            for (int k = 0; k < per_page; ++k) {
-                const int index = page * per_page + k;
-                if (index >= int(choices.size())) break;
-                const float left = k % 2 ? 0.f : -half, top = .19f + .15f * float(k/2);
-                bar(left+.012f,top+.005f,half-.024f,.14f,index == selected ? red : render::UiColor{.13f,.09f,.115f,1});
-                bar(left+.012f,top+.005f,.005f,.14f,index == selected ? silver : red);
-                std::string name = choices[static_cast<std::size_t>(index)].label;
-                const float mid = cx + left + half*.5f;
-                if (auto font = ui.font("Dlg_Base"); font && ui.text_width(*font,name) > (half-.05f)*h) {
-                    auto cut = name.rfind(' ',name.size()/2+3);
-                    if (cut == std::string::npos) cut = name.size()/2;
-                    label(mid,top+.046f,name.substr(0,cut));
-                    label(mid,top+.103f,name.substr(cut));
-                } else label(mid,top+.075f,name);
+            stamp(Stick,cx,.47f,.46f);
+            label(cx,.04f,assigning ? "Assign to slot " + std::to_string(selected_slot+1) : "Quick slots",.8f);
+            label(cx+.52f,.04f,"Close",.2f);
+            const auto& items = assigning ? choices : quick_slots;
+            const int count = assigning ? per_page : 10;
+            for (int k = 0; k < count; ++k) {
+                const int index = assigning ? page*per_page+k : k;
+                if (index >= static_cast<int>(items.size())) break;
+                const auto [x,y] = wheel_point(k,count);
+                stamp(index == selected ? Cast : Knob,x,y,.105f,index == selected);
+                if (!assigning) label(x,y-.035f,std::to_string(k+1),.18f);
+                label(x,y+.018f,items[static_cast<std::size_t>(index)].label,.19f);
             }
-            if (page) label(cx-half*.74f,.71f,"< Prev");
-            if (page+1 < pages()) label(cx+half*.74f,.71f,"Next >");
-            if (pages() > 1) label(cx,.71f,std::to_string(page+1)+" / "+std::to_string(pages()));
-            bar(-half*.55f,.79f,half*1.1f,.135f,selected >= 0 ? red : render::UiColor{.14f,.12f,.135f,1});
-            label(cx,.855f,selected >= 0 ? "Equip" : "Select an item");
+            if (selected >= 0 && selected < static_cast<int>(items.size())) {
+                const auto& item = items[static_cast<std::size_t>(selected)];
+                // The centre has room for the full selected name, unlike a
+                // small segment. Ellipsis never spills into another slot.
+                auto name = item.label;
+                const auto split = name.find(' ',name.size()/2);
+                label(cx,.435f,split == std::string::npos ? name : name.substr(0,split),.44f);
+                if (split != std::string::npos) label(cx,.485f,name.substr(split+1),.44f);
+            } else label(cx,.47f,assigning ? "Choose an item" : "Choose a slot",.44f);
+            if (assigning) {
+                if (page) label(cx-.45f,.93f,"Prev",.24f);
+                if (page+1 < pages()) label(cx+.45f,.93f,"Next",.24f);
+                label(cx,.93f,selected >= 0 ? "Assign" : std::to_string(page+1)+" / "+std::to_string(pages()),.5f);
+            } else {
+                label(cx-.26f,.93f,selected >= 0 ? "Assign slot" : "Select a slot",.45f);
+                label(cx+.26f,.93f,selected >= 0 ? "Equip" : "",.45f);
+            }
             ui.set_opacity(old);
             return;
         }
@@ -363,7 +432,7 @@ struct Controls {
             // Keep the actions above the IME and away from the terminal's
             // command line. Labelled backgrounds also enlarge the hit targets.
             for (const auto& b : buttons) {
-                const char* name = b.icon == Keyboard ? "Keyboard" : b.icon == Submit ? "Enter" :
+                const char* name = b.icon == Keyboard ? (keyboard_visible ? "Hide keyboard" : "Keyboard") : b.icon == Submit ? "Enter" :
                                    b.icon == Terminal ? (terminal_hacking ? "Hacking..." : "Hack") : "Exit";
                 const auto r = terminal_button_rect(b);
                 ui.fill({r.x * h, r.y * h, r.w * h, r.h * h}, {.065f,.07f,.085f,.96f});
@@ -402,6 +471,30 @@ struct Controls {
             stamp(b.icon, b.x, b.y, b.r, lit);
         }
         ui.set_opacity(1);
+        if (mode == Play && editor.active) {
+            ui.fill({0, 0, ui.width(), .055f*h}, {.035f,.025f,.04f,.96f});
+            ui.fill({0, .87f*h, ui.width(), .13f*h}, {.035f,.025f,.04f,.96f});
+            label(width*.5f,.027f,"Drag / pinch to resize",.8f);
+            label(.13f,.93f,"Reset",.24f);
+            label(width-.41f,.93f,"Cancel",.26f);
+            label(width-.13f,.93f,"Save",.24f);
+            if (editor.selected >= 0) {
+                const auto i = static_cast<std::size_t>(editor.selected);
+                const auto& b = buttons[i];
+                label(b.x, std::clamp(b.y + b.r + .025f,.17f,.84f), game::kTouchButtons[i].label, .35f);
+                const float left = (width-.80f)*.5f;
+                ui.fill({left*h,.95f*h,.80f*h,.008f*h},{.4f,.35f,.35f,1});
+                ui.fill({(left+.80f*editor.draft[i].opacity-.008f)*h,.93f*h,.016f*h,.04f*h},{1,.8f,.8f,1});
+                label(width*.5f,.905f,"Opacity " + std::to_string(static_cast<int>(editor.draft[i].opacity*100)) +
+                      "% / Size " + std::to_string(static_cast<int>(editor.draft[i].size*100)) + "%",.85f);
+            } else label(width*.5f,.93f,"Tap a control to select it",.9f);
+            ui.set_opacity(old);
+            return;
+        }
+        if (mode == Play) {
+            ui.fill({.28f*h,.025f*h,.21f*h,.095f*h},{.04f,.03f,.04f,.8f});
+            label(.385f,.072f,"Edit",.19f);
+        }
         if (mode == Play && !quick_label.empty()) {
             auto name = quick_label;
             if (auto font = ui.font("Dlg_Base")) {

@@ -159,6 +159,7 @@
 #include "openbl/ui/loading_screen.hpp"
 #include "openbl/ui/sign.hpp"
 #include "openbl/ui/terminal_screen.hpp"
+#include "openbl/game/visual_refresh.hpp"
 #include "openbl/ui/credits.hpp"
 #include "openbl/ui/hud_text.hpp"
 #include "openbl/ui/info_window.hpp"
@@ -4633,7 +4634,19 @@ public:
         // 0x101919e0) too. (The Mandarin, 1,500 units from Johnny, is about 60
         // from the camera that shows him on Johnny's TV.)
         const bool monitor_lods = r.lod.enabled && !world_->monitors().empty();
+        monitor_refreshed_.resize(world_->monitors().size(), -1.0);
+        std::size_t monitor_index = 0;
         for (const render::MonitorView& monitor : world_->monitors()) {
+            const std::size_t index = monitor_index++;
+#ifdef __ANDROID__
+            // A TV was costing 12-18 ms every frame in sm_pawnshop_1.
+            // Keep its last picture offscreen; visible TV pictures update at
+            // 15 Hz, without slowing the camera actor or any story logic.
+            if (!game::refresh_picture(r.time, world_->monitor_visible(index, main_visibility_.get()),
+                                       1.0 / 15.0, monitor_refreshed_[index])) continue;
+#else
+            (void)index;
+#endif
             const glm::vec3 eye(monitor.origin[0], monitor.origin[1], monitor.origin[2]);
             const glm::vec3 at(monitor.look_at[0], monitor.look_at[1], monitor.look_at[2]);
             glm::mat4 monitor_projection = render::perspective(glm::radians(monitor.fov), 1.0f, 2.0f, 65536.0f);
@@ -5136,6 +5149,7 @@ private:
     }
 
     void draw_view(rhi::CommandList& cmd, const View& v) {
+        Profile::Lap view_lap;
         const glm::mat4& projection = v.projection;
         const glm::mat4& view = v.view;
         const glm::vec3& eye = v.eye;
@@ -5340,6 +5354,7 @@ private:
         // light shafts (OpenBL's; docs/RENDERING.md#light-shafts): the air
         // summed from it, added once the rest is drawn.
         const bool shafts = v.shafts && v.depth_target && v.depth_target->depth_texture();
+        view_lap("view phases: geometry");
         const bool soft = v.soft && v.depth_target && v.depth_target->depth_texture();
         if (v.depth_target && v.depth_target->depth_texture() && (v.occlusion || shafts || soft)) {
             cmd.end_render_target();
@@ -5362,6 +5377,7 @@ private:
                 occlusion_->apply(cmd);
             }
         }
+        view_lap("view phases: depth effects");
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
@@ -5390,6 +5406,7 @@ private:
                          v.cubemap ? nullptr : &character_settings, soft ? v.depth_target->depth_texture() : nullptr,
                          glass ? v.depth_target : nullptr);
         settings_.glass = nullptr;
+        view_lap("view phases: translucent and particles");
         // Wet reflections and puddles (OpenBL's;
         // docs/RENDERING.md#wet-reflections): marched from all of the view
         // drawn so far (the lamps' glows and the signs in it), under the rain.
@@ -5417,6 +5434,7 @@ private:
             cmd.resume_render_target(*v.depth_target);
             wet_reflections_->apply(cmd);
         }
+        view_lap("view phases: reflections");
         if (!v.cubemap && !record_.splashes.empty()) {
             footstep_renderer().draw(cmd, m, fog, record_.splashes);
         }
@@ -5622,6 +5640,7 @@ private:
     std::unique_ptr<formats::ViewVisibility> visibility_, main_visibility_;
     std::vector<std::unique_ptr<formats::ViewVisibility>> monitor_visibility_; // Each monitor's camera's.
     std::vector<const formats::ViewVisibility*> monitor_seen_;
+    std::vector<double> monitor_refreshed_;
     const formats::ViewVisibility* view_visibility(const formats::Vec3& eye, const std::array<float, 16>& m,
                                                    const std::array<float, 4>* keep = nullptr) {
         if (!visibility_) {
@@ -15456,10 +15475,10 @@ int run(const Options& given, Display& kept, Run& state) {
         std::unique_ptr<ui::TerminalScreen> terminal_screen;
         std::unique_ptr<game::Terminal> terminal;
         sim::EntityId terminal_entity = sim::kNoEntity;
-        // Whether the on-screen keyboard is wanted at this terminal (Android):
-        // on when sat down, off when the player dismisses it to read, and the
-        // touch toolbar's Keyboard button turns it back on.
+        // Android typing is opt-in: tap the terminal/input area or Keyboard.
+        // Dismissal stays dismissed; no frame loop may reopen the IME.
         bool terminal_keyboard_wanted = false;
+        bool touch_editing = false;
         bool computer_used = false; // --computer done.
         bool terminal_keypad = false;
         // The computers' screens, painted in the game's own terminal font
@@ -17150,7 +17169,7 @@ int run(const Options& given, Display& kept, Run& state) {
             return session && (sign_paused || console_paused || key_paused || items || (sheet_open && !options.sheet) ||
                                (hotkeys_window && hotkeys_window->is_open()));
         };
-        const auto paused = [&]() { return clock_held || window_pauses(); };
+        const auto paused = [&]() { return clock_held || window_pauses() || touch_editing; };
         bool was_held = false; // A window or a conversation held the player the frame before.
         bool looking = false;
         // The console's start (-console, --console-line, --console-entry)
@@ -17394,6 +17413,7 @@ int run(const Options& given, Display& kept, Run& state) {
         double performance_seconds = 0;
         float performance_worst = 0;
         unsigned performance_frames = 0;
+        auto performance_totals = Profile::snapshot();
         while (next_frame()) {
             if (gfs && (changes_asked || (change_line && std::chrono::steady_clock::now() - changes_looked > std::chrono::milliseconds(300)))) {
                 changes_looked = std::chrono::steady_clock::now();
@@ -17427,11 +17447,12 @@ int run(const Options& given, Display& kept, Run& state) {
             // not just GLES submission. Keep a bounded summary past the first
             // forty profiling frames, so long cutscenes can be compared.
             if (interactive && session && !menu_open && !paused() && !creating) {
-                if (performance_map != session->map() || (scene && scene->map_changed())) {
+                if (performance_map != session->map() || (scene && scene->map_changed()) || raw_dt > 1.0f) {
                     performance_map = session->map(); // Exclude this map's load.
                     performance_seconds = 0;
                     performance_worst = 0;
                     performance_frames = 0;
+                    performance_totals = Profile::snapshot();
                 } else if (raw_dt > 0) {
                     performance_seconds += raw_dt;
                     performance_worst = std::max(performance_worst, raw_dt);
@@ -17441,7 +17462,13 @@ int run(const Options& given, Display& kept, Run& state) {
                                   << " fps=" << performance_frames / performance_seconds
                                   << " mean_ms=" << 1000 * performance_seconds / performance_frames
                                   << " worst_ms=" << 1000 * performance_worst
-                                  << " render=" << device->frame_width() << "x" << device->frame_height() << std::endl;
+                                   << " render=" << device->frame_width() << "x" << device->frame_height() << std::endl;
+                        const auto totals = Profile::snapshot();
+                        for (const auto& [name, seconds] : totals) {
+                            const double ms = 1000.0 * (seconds - performance_totals[name]) / performance_frames;
+                            if (ms >= 1.0) std::cout << "performance phase: " << name << " mean_ms=" << ms << "\n";
+                        }
+                        performance_totals = totals;
                         performance_seconds = 0;
                         performance_worst = 0;
                         performance_frames = 0;
@@ -17496,6 +17523,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 // stands now, before its buttons are laid out from it.
                 pad.terminal_can_hack = terminal && terminal->asks_password();
                 pad.terminal_hacking = terminal && terminal->hacking();
+                pad.keyboard_visible = window.screen_keyboard_shown();
                 if (mode == app::touch::Controls::Dialogue && dialogue_box)
                     pad.reply_rows = dialogue_box->reply_rows(*session->dialogue());
                 pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
@@ -17504,6 +17532,34 @@ int run(const Options& given, Display& kept, Run& state) {
                     auto* player = session ? session->world().player() : nullptr;
                     return player ? player->character() : nullptr;
                 };
+                const auto previous_picker = pad.picker;
+                const auto refresh_touch_slots = [&] {
+                  pad.quick_slots.clear();
+                  if (auto* c = character()) {
+                    using T = sim::Character::HotkeyType;
+                    for (std::size_t i = 0; i < c->hotkeys.size(); ++i) {
+                        const auto& key = c->hotkeys[i];
+                        app::touch::Option slot;
+                        slot.slot = static_cast<int>(i); slot.key = key.name; slot.level = key.level;
+                        slot.label = "Empty";
+                        if (key.type == T::Discipline) slot.label = c->power_name(key.name,key.level > 0 ? key.level : c->current(key.name));
+                        else if (key.type == T::Melee || key.type == T::Ranged) {
+                            slot.weapon = true;
+                            const auto it = c->rules().item_defs.find(key.name);
+                            slot.label = it != c->rules().item_defs.end() ? it->second.print_name : key.name;
+                        } else if (key.type != T::None) {
+                            slot.pack = true;
+                            slot.key = key.type == T::Bloodpack ? "item_g_bloodpack" : key.type == T::BlueBloodpack ?
+                                       "item_g_bluebloodpack" : "item_g_eldervitaepack";
+                            slot.label = key.type == T::Bloodpack ? "Blood pack" : key.type == T::BlueBloodpack ?
+                                         "Blue blood" : "Elder vitae";
+                        }
+                        if (slot.label.empty() || slot.label.front() == '#') slot.label = slot.key;
+                        pad.quick_slots.push_back(std::move(slot));
+                    }
+                  }
+                };
+                if (pad.picker != app::touch::Count) refresh_touch_slots();
                 pad.update(held_input, wall_clock, [&](app::touch::Icon icon) {
                     std::vector<app::touch::Option> items;
                     if (auto* c = character()) {
@@ -17530,24 +17586,46 @@ int run(const Options& given, Display& kept, Run& state) {
                                 auto name = it == defs.end() ? std::string{} : it->second.print_name;
                                 if (name.empty() || name.front() == '#') name = key.starts_with("item_w_") ? key.substr(7) : key;
                                 std::replace(name.begin(), name.end(), '_', ' ');
-                                items.push_back({key, name});
+                                app::touch::Option option{key, name};
+                                option.weapon = true;
+                                items.push_back(std::move(option));
                             }
                         }
                     }
                     return items;
                 }, [&](app::touch::Icon icon, const app::touch::Option& pick) {
+                    (void)icon;
                     if (auto* c = character()) {
-                        if (icon == app::touch::Blood) {
+                        if (pick.assign && pick.slot >= 0 && pick.slot < 10) {
+                            using T = sim::Character::HotkeyType;
+                            auto& key = c->hotkeys[static_cast<std::size_t>(pick.slot)];
+                            key = {};
+                            if (!pick.key.empty()) {
+                                key.name = pick.key; key.level = pick.level;
+                                if (pick.pack) key.type = pick.key == "item_g_bluebloodpack" ? T::BlueBloodpack :
+                                                         pick.key == "item_g_eldervitaepack" ? T::ElderVitae : T::Bloodpack;
+                                else if (pick.weapon) {
+                                    const auto it = c->rules().item_defs.find(pick.key);
+                                    key.type = it != c->rules().item_defs.end() && sim::ranged_item(it->second) ? T::Ranged : T::Melee;
+                                } else key.type = T::Discipline;
+                            }
+                            std::cout << "touch: assigned quick slot " << pick.slot+1 << " to " << pick.key << "\n";
+                        } else if (!pick.weapon) {
                             pad.equipped_pack = pick.pack ? pick.key : std::string{};
                             if (!pick.pack) {
                                 c->selected_discipline = pick.key;
                                 c->selected_level = pick.level;
                             }
-                        } else if (formats::iequals(pick.key, "item_w_fists")) {
-                            scene->inventory_action(ui::Inventory::Request::Equip, pick.key);
-                        } else scene->use_item(pick.key);
+                        } else if (pick.slot >= 0) scene->run_hotkey(pick.slot);
                     }
                 });
+                if (previous_picker == app::touch::Count && pad.picker != app::touch::Count) refresh_touch_slots();
+                touch_editing = pad.editor.active;
+                if (pad.layout_saved) {
+                    settings.touch_layout = pad.custom_layout;
+                    save_config();
+                }
+                if (touch_editing || pad.layout_saved) held_input = {};
                 if (mode == app::touch::Controls::Play) {
                     pad.active = false;
                     pad.quick_label.clear();
@@ -18252,12 +18330,17 @@ int run(const Options& given, Display& kept, Run& state) {
                     terminal_keyboard_wanted = true;
                     window.restart_text_input();
                 }
+                if (terminal && pad.atlas && pad.hide_keyboard)
+                    terminal_keyboard_wanted = false;
 #endif
-                bool want_text = terminal != nullptr;
 #ifdef __ANDROID__
-                want_text = want_text && terminal_keyboard_wanted;
+                // Never reassert 'true' from the frame loop: even an SDL
+                // deactivation without a hidden event must remain dismissed.
+                // restart_text_input above is the sole terminal show request.
+                if (!terminal || !terminal_keyboard_wanted) window.set_text_input(false);
+#else
+                window.set_text_input(terminal != nullptr);
 #endif
-                window.set_text_input(want_text);
             }
             // Character creation: the wizard's pop-ups take the mouse and the
             // number keys; then the sheet, its name typed in.
@@ -18528,7 +18611,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                     terminal_keypad = keypad;
                     terminal_entity = id;
-                    terminal_keyboard_wanted = true;
+                    terminal_keyboard_wanted = false; // Android: tap the input area to type.
                     // What it was told before (docs/scripting/computers.md#kept-between-uses).
                     terminal->restore(game::kept_terminal_state(world, id));
                     std::cout << "computer: " << file << std::endl;
@@ -18548,7 +18631,11 @@ int run(const Options& given, Display& kept, Run& state) {
                         world.play_sound(terminal_entity, "environmental/electronic/pad_keystroke_1.wav");
                     }
                     terminal->type(input.text());
-                    if (input.pressed(platform::Key::Enter)) {
+                    bool submit = input.pressed(platform::Key::Enter);
+#ifdef __ANDROID__
+                    submit = submit || (pad.atlas && pad.submit_terminal);
+#endif
+                    if (submit) {
                         terminal->enter();
                     }
                     if (input.pressed(platform::Key::Backspace)) {
@@ -18561,8 +18648,6 @@ int run(const Options& given, Display& kept, Run& state) {
                     // The computer toolbar (Keyboard/Enter/Hack/Exit above the
                     // IME). Discrete actions only: Hack is ctrl_c() itself,
                     // never held Ctrl/C keys leaking into the game.
-                    if (pad.atlas && pad.submit_terminal)
-                        terminal->enter();
                     if (pad.atlas && pad.hack_terminal && terminal->asks_password() && !terminal->hacking())
                         terminal->ctrl_c();
                     if (pad.atlas && pad.exit_terminal)
@@ -18596,6 +18681,9 @@ int run(const Options& given, Display& kept, Run& state) {
                         terminal.reset();
                         terminal_entity = sim::kNoEntity;
                         terminal_keyboard_wanted = false;
+#ifdef __ANDROID__
+                        window.set_text_input(false);
+#endif
                     }
                 }
                 if (scene) {

@@ -2272,6 +2272,20 @@ void WorldRenderer::draw_batches(rhi::CommandList& cmd, const std::vector<Batch>
     }
 }
 
+bool WorldRenderer::monitor_visible(std::size_t index, const formats::ViewVisibility* visibility) const {
+    const auto visible = [&](const auto& batches) {
+        for (const auto& b : batches) {
+            if (b.monitor != static_cast<int>(index) || hidden(b)) continue;
+            if (!visibility) return true;
+            if (const auto moved = moved_box(b)) {
+                if (visibility->box(moved->first, moved->second)) return true;
+            } else if (visibility->object(b.leaves, b.mins, b.maxs)) return true;
+        }
+        return false;
+    };
+    return visible(opaque_) || visible(translucent_);
+}
+
 void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                 const WorldDrawSettings& settings) {
     if (!vertices_) {

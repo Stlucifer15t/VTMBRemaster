@@ -11,6 +11,7 @@ int main() {
     Controls pad;
     platform::Input input;
     int selected = 0;
+    int assigned_slot = -1;
     auto step = [&](double now) {
         input = {};
         pad.update(
@@ -20,7 +21,7 @@ int main() {
                 for (int i = 1; i <= 9; ++i) options.push_back({"key", "Power", i, i == 9});
                 return options;
             },
-            [&](Icon, const Option& o) { selected = o.level; });
+            [&](Icon, const Option& o) { selected = o.level; if (o.assign) assigned_slot = o.slot; });
     };
     auto event = [&](int id, Uint32 type, float x, float y) {
         SDL_Event e{};
@@ -43,6 +44,7 @@ int main() {
     event(3, SDL_EVENT_FINGER_CANCELED, 0, 0);
     step(1.2);
     assert(!input.down("console:+attack") && input.down("console:+forward"));
+    for (int i = 0; i < 10; ++i) pad.quick_slots.push_back({"key", "Power", i+1, false, i});
     event(4, SDL_EVENT_FINGER_DOWN, 1.712, .501);
     event(4, SDL_EVENT_FINGER_UP, 1.712, .501);
     step(1.3);
@@ -53,16 +55,26 @@ int main() {
         step(2);
         assert(!input.down("console:+attack") && !input.down("console:+forward"));
     };
-    pick(1.5f,.71f);
+    auto wheel_pick = [&](int index, int count) {
+        const auto [x,y] = pad.wheel_point(index,count);
+        pick(x,y);
+    };
+    wheel_pick(2,10);
+    assert(pad.selected == 2 && selected == 0); // Selecting never auto-casts.
+    pick(.74f,.93f); // Reassign slot 3.
+    assert(pad.assigning && pad.selected_slot == 2);
+    pick(1.45f,.93f);
     assert(pad.page == 1);
-    pick(.7f,.42f);
-    assert(pad.selected == 8 && selected == 0);
-    pick(1,.85f);
-    assert(selected == 9 && pad.picker == Count);
+    wheel_pick(3,6); // Clear + nine powers: page two's fourth is power 9.
+    assert(pad.selected == 9 && selected == 0);
+    pick(1,.93f);
+    assert(selected == 9 && assigned_slot == 2 && !pad.assigning && pad.picker == Blood);
+    pick(1.26f,.93f);
+    assert(selected == 3 && pad.picker == Count); // Actual slots supplied by caller.
     pick(1.507f,.423f);
     assert(pad.picker == Arsenal);
-    pick(1.27f,.25f);
-    pick(1,.85f);
+    wheel_pick(1,10);
+    pick(1.26f,.93f);
     assert(selected == 2 && pad.picker == Count);
     pick(1.423f,.661f);
     assert(pad.activate);
@@ -175,6 +187,12 @@ int main() {
     assert(pad.show_keyboard);
     tap_at(.20f, .195f, 19.12);
     assert(!pad.show_keyboard); // Just below the visible rectangle.
+    pad.keyboard_visible = true;
+    tap_at(.20f, .085f, 19.13);
+    assert(pad.hide_keyboard && !pad.show_keyboard);
+    pad.keyboard_visible = false;
+    tap_at(1.f,.7f,19.14); // Terminal input area explicitly brings typing back.
+    assert(pad.show_keyboard && !pad.hide_keyboard);
     tap_at(.49f, .085f, 19.2);
     assert(pad.submit_terminal && !pad.show_keyboard && !pad.hack_terminal && !pad.exit_terminal);
     tap_at(.78f, .085f, 19.3); // No Hack button to tap yet.
@@ -211,5 +229,35 @@ int main() {
     pad.layout(Controls::Hidden, 2, 0);
     step(19.8);
     assert(!pad.hack_terminal && !pad.show_keyboard);
+    // Edit the real HUD: no attack/look, pinch has bounded scale, Cancel
+    // restores all values, Save returns the layout for config persistence.
+    pad.custom_layout = {};
+    pad.layout(Controls::Play, 2, 0);
+    tap_at(.385f,.07f,20);
+    assert(pad.editor.active && !input.down("console:+attack"));
+    event(41,SDL_EVENT_FINGER_DOWN,1.776f,.701f);
+    event(41,SDL_EVENT_FINGER_MOTION,1.5f,.55f);
+    step(20.1);
+    assert(pad.editor.selected == 0 && pad.editor.draft[0].x < .8f);
+    assert(!input.down("console:+attack") && input.mouse_dx() == 0);
+    event(42,SDL_EVENT_FINGER_DOWN,1.6f,.55f);
+    event(42,SDL_EVENT_FINGER_MOTION,1.68f,.55f);
+    step(20.2);
+    assert(pad.editor.draft[0].size > 1.7f && pad.editor.draft[0].size <= 1.8f);
+    event(41,SDL_EVENT_FINGER_UP,1.5f,.55f);
+    event(42,SDL_EVENT_FINGER_UP,1.68f,.55f);
+    step(20.3);
+    tap_at(.8f,.95f,20.4);
+    assert(pad.editor.draft[0].opacity < .4f);
+    tap_at(1.59f,.93f,20.5);
+    assert(!pad.editor.active && !pad.layout_saved && pad.custom_layout[0] == game::TouchButtonLayout{});
+    tap_at(.385f,.07f,21);
+    event(43,SDL_EVENT_FINGER_DOWN,1.776f,.701f);
+    event(43,SDL_EVENT_FINGER_MOTION,1.5f,.55f);
+    step(21.1);
+    tap_at(1.87f,.93f,21.2);
+    assert(pad.layout_saved && !pad.editor.active && pad.custom_layout[0].x < .8f);
+    step(21.3);
+    assert(!pad.layout_saved && !input.down("console:+attack"));
     puts("touch regression passed");
 }

@@ -431,12 +431,10 @@ bool Window::screen_keyboard_shown() const {
 
 void Window::set_text_input(bool enabled) {
     enabled = enabled || text_input_held_;
-    // Already on, but the on-screen keyboard was dismissed under SDL (Android
-    // reports text input still active): fall through and start again, which
-    // is what brings it back. Without a screen keyboard there is nothing to
-    // bring back, so the plain early-out stands.
-    if (enabled == text_input_ && enabled == SDL_TextInputActive(window_) &&
-        (!enabled || !SDL_HasScreenKeyboardSupport() || SDL_ScreenKeyboardShown(window_))) {
+    // State transitions only. Re-showing a hidden IME here fights Android's
+    // Back/gesture dismissal on every frame. Only an explicit field tap may
+    // restart it (restart_text_input).
+    if (enabled == text_input_ && enabled == SDL_TextInputActive(window_)) {
         return;
     }
     text_input_ = enabled;

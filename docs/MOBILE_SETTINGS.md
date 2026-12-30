@@ -20,13 +20,43 @@ are clamped on-screen, and drawing and hit testing use the same geometry.
 Movement remains a floating stick; dialogue, picker and cinematic controls keep
 their contextual layouts.
 
-At a computer or keypad (and only there) a labelled toolbar sits at the top of
-the screen, above the on-screen keyboard: **Keyboard** brings the keyboard
-back after it was dismissed to read the screen (the terminal stays open),
+At a computer or keypad the keyboard starts hidden. Tap the central terminal/input
+area or **Keyboard** to type. Back/gesture dismissal stays dismissed: there is
+no per-frame retry to show it. The toolbar's **Hide keyboard** is also available
+while typing (the terminal stays open), and
 **Enter** submits the typed line, **Hack** runs the Hacking feat at a password
 prompt (it reads "Hacking..." and cannot be retriggered while a hack runs),
-and **Exit** leaves the computer. Dismissing the keyboard stops SDL text
-input, so the Keyboard button can always restart it cleanly.
+and **Exit** leaves the computer. An explicit field/button tap restarts SDL text
+input, even if Android dismissed the IME without deactivating it in SDL.
+
+**Disciplines** and **Weapons** open a circular ten-slot hotkey wheel. Tap a
+numbered slot, then **Assign slot**, choose an owned power/level or weapon, and
+tap **Assign**. Any slot can be reassigned; **Clear slot** empties it. The two
+buttons edit the same ten game hotkeys, not independent temporary loadouts.
+Assignments are kept by the existing character/save system. **Equip** selects
+the slot without casting or consuming a pack; **Cast** remains separate.
+
+The small on-screen **Edit** button opens the actual touch HUD for editing,
+with gameplay paused and all gameplay touches suppressed. Tap/drag a button to
+move it; use two fingers to pinch its size (60–180%); drag the opacity track
+(15–100%). **Save** persists to the app-managed config immediately; **Cancel**
+restores the entry layout; **Reset** resets the draft. This does not edit the
+game world or any game assets. The old Settings preview is optional.
+
+Settings categories and choice buttons now wrap and grow rather than using a
+fixed text height. CI checks long labels at 640x320 dp with 150% font scaling.
+
+## Performance investigation (Mali-G52)
+
+The supplied pawnshop log records 9.86–10.74 FPS at 1200x540: approximately
+50–72 ms for the main view and 12–18 ms for the TV/monitor in sampled frames.
+Shader uploads are now approximately 3–5 ms there, so the earlier upload
+batching alone is not a solution. Android monitor pictures now initialize once,
+retain their last picture while offscreen/hidden, and refresh visible pictures
+at up to 15 Hz. Camera actors and simulation are not throttled. Resolution and
+texture quality choices are preserved. New periodic per-phase summaries (with
+geometry/depth-effects/reflections timings) help diagnose the remaining main-view
+cost. Actual FPS improvement still requires a new on-device log.
 
 Use layout retains only a settings draft. Cancel/Back in the editor restores its
 entry state; Cancel in Settings drops the whole draft. Apply persists the values

@@ -57,36 +57,38 @@ final class GameSettingsDialog extends Dialog {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout root = column();
         root.setBackgroundColor(BASE);
-        root.setPadding(dp(24), dp(12), dp(24), dp(12));
+        root.setPadding(dp(12), dp(8), dp(12), dp(8));
         // Respect notches and gesture/navigation areas without resizing the game surface.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(dp(24) + insets.getSystemWindowInsetLeft(), dp(12) + insets.getSystemWindowInsetTop(),
-                    dp(24) + insets.getSystemWindowInsetRight(), dp(12) + insets.getSystemWindowInsetBottom());
+            view.setPadding(dp(12) + insets.getSystemWindowInsetLeft(), dp(8) + insets.getSystemWindowInsetTop(),
+                    dp(12) + insets.getSystemWindowInsetRight(), dp(8) + insets.getSystemWindowInsetBottom());
             return insets;
         });
         TextView title = text("Settings", 24, TEXT);
         title.setTypeface(Typeface.create("serif", Typeface.NORMAL));
-        root.addView(title, new LinearLayout.LayoutParams(-1, dp(42)));
+        root.addView(title, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout body = new LinearLayout(getContext());
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         ScrollView navigation = new ScrollView(getContext());
         navigation.setFillViewport(true);
         LinearLayout rail = column();
         navigation.addView(rail);
-        body.addView(navigation, new LinearLayout.LayoutParams(dp(156), -1));
+        int railWidth = Math.min(dp(156), getContext().getResources().getDisplayMetrics().widthPixels / 4);
+        body.addView(navigation, new LinearLayout.LayoutParams(railWidth, -1));
         String[] names = {"", "Input", "Audio", "Video", "Visual effects", "Gameplay", "Touch controls"};
         for (int tab : new int[]{6, 3, 4, 2, 5, 1}) {
             Button item = button(names[tab], false);
+            item.setTextSize(14);
             item.setTag(tab);
             item.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             item.setOnClickListener(v -> { selected = tab; render(); });
-            rail.addView(item, new LinearLayout.LayoutParams(-1, dp(48)));
+            rail.addView(item, new LinearLayout.LayoutParams(-1, -2));
             categories.add(item);
         }
         View rule = new View(getContext());
         rule.setBackgroundColor(LINE);
         LinearLayout.LayoutParams ruleSize = new LinearLayout.LayoutParams(1, -1);
-        ruleSize.setMargins(dp(12), 0, dp(20), 0);
+        ruleSize.setMargins(dp(8), 0, dp(8), 0);
         body.addView(rule, ruleSize);
         scroller = new ScrollView(getContext());
         scroller.setFillViewport(true);
@@ -97,13 +99,13 @@ final class GameSettingsDialog extends Dialog {
         footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         Button cancel = button("Cancel", false);
         cancel.setOnClickListener(v -> complete(2));
-        footer.addView(cancel, new LinearLayout.LayoutParams(dp(120), dp(48)));
+        footer.addView(cancel, new LinearLayout.LayoutParams(-2, -2));
         Button apply = button("Apply", true);
         apply.setOnClickListener(v -> complete(1));
-        LinearLayout.LayoutParams applySize = new LinearLayout.LayoutParams(dp(128), dp(48));
+        LinearLayout.LayoutParams applySize = new LinearLayout.LayoutParams(-2, -2);
         applySize.setMargins(dp(12), 0, 0, 0);
         footer.addView(apply, applySize);
-        LinearLayout.LayoutParams footerSize = new LinearLayout.LayoutParams(-1, dp(60));
+        LinearLayout.LayoutParams footerSize = new LinearLayout.LayoutParams(-1, -2);
         footerSize.topMargin = dp(8);
         root.addView(footer, footerSize);
         setContentView(root);
@@ -145,7 +147,7 @@ final class GameSettingsDialog extends Dialog {
                 toggle.setTextColor(TEXT);
                 toggle.setMinHeight(dp(48));
                 toggle.setSwitchPadding(dp(20));
-                toggle.setMaxLines(3);
+                toggle.setSingleLine(false);
                 toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                         new int[]{0xffd6a6ae, MUTED}));
                 toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
@@ -210,7 +212,7 @@ final class GameSettingsDialog extends Dialog {
                             }
                             dialog.dismiss();
                         }).setNegativeButton("Cancel", null).show());
-                row.addView(choice, new LinearLayout.LayoutParams(-1, dp(48)));
+                row.addView(choice, new LinearLayout.LayoutParams(-1, -2));
             }
             content.addView(row, new LinearLayout.LayoutParams(-1, -2));
             View divider = new View(getContext());
@@ -224,13 +226,15 @@ final class GameSettingsDialog extends Dialog {
                 layoutEditor = new TouchLayoutEditor(getContext(), fields, layoutButtons, aspect);
                 layoutEditor.show();
             });
-            content.addView(edit, new LinearLayout.LayoutParams(-1, dp(56)));
-            note("Drag action buttons to move them. Adjust each button's size and opacity. Changes are saved only with Apply.");
+            // The native preview remains optional; the in-game Edit button
+            // edits the real controls with drag/pinch and its own Save/Cancel.
+            content.addView(edit, new LinearLayout.LayoutParams(-1, -2));
+            note("In game, tap Edit to move the real controls, pinch to resize and set opacity. Or use this preview; preview changes require Apply.");
         }
         if (selected == 1) {
             Button keyboard = button("Physical keyboard bindings", false);
             keyboard.setOnClickListener(v -> complete(3));
-            content.addView(keyboard, new LinearLayout.LayoutParams(-1, dp(56)));
+            content.addView(keyboard, new LinearLayout.LayoutParams(-1, -2));
             note("Opens the original key-binding editor, keeping your unapplied changes.");
         }
     }
@@ -262,6 +266,8 @@ final class GameSettingsDialog extends Dialog {
     private TextView text(String label, int size, int color) {
         TextView view = new TextView(getContext());
         view.setText(label); view.setTextSize(size); view.setTextColor(color);
+        view.setSingleLine(false);
+        view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         return view;
     }
     private void note(String label) {
@@ -277,7 +283,11 @@ final class GameSettingsDialog extends Dialog {
     private Button button(String label, boolean primary) {
         Button view = new Button(getContext());
         view.setText(label); view.setAllCaps(false); view.setTextSize(16); view.setTextColor(TEXT);
-        view.setPadding(dp(14), 0, dp(14), 0);
+        view.setSingleLine(false);
+        view.setMaxLines(Integer.MAX_VALUE);
+        view.setHorizontallyScrolling(false);
+        view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+        view.setPadding(dp(12), dp(8), dp(12), dp(8));
         view.setMinHeight(dp(48)); view.setMinimumHeight(dp(48));
         view.setBackground(new android.graphics.drawable.RippleDrawable(
                 ColorStateList.valueOf(0x33ffffff), shape(primary ? ACCENT : BASE, 6), null));

@@ -1,12 +1,23 @@
 #include <doctest/doctest.h>
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/options_dialog.hpp"
+#include "openbl/game/visual_refresh.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
 
 using namespace openbl;
+
+TEST_CASE("Mobile UI: auxiliary pictures refresh without throttling game ticks") {
+    double last = -1;
+    CHECK(game::refresh_picture(0, false, 1.0/15, last)); // Initialize even offscreen.
+    CHECK_FALSE(game::refresh_picture(.1, false, 1.0/15, last));
+    CHECK(game::refresh_picture(.1, true, 1.0/15, last));
+    CHECK_FALSE(game::refresh_picture(.12, true, 1.0/15, last));
+    CHECK(game::refresh_picture(.2, true, 1.0/15, last));
+    CHECK(game::refresh_picture(0, true, 1.0/15, last)); // Restore/rewind.
+}
 
 TEST_CASE("Mobile UI: pause quick actions respect save eligibility") {
     using M = ui::MainMenu;
