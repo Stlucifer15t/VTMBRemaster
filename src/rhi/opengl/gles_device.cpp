@@ -1,7 +1,7 @@
 // The OpenGL ES backend (docs/ANDROID_GLES.md).
 //
-// GLES 3.1 storage buffers stream per-draw shader data when available in
-// both stages. Other devices use RGBA32UI textures. The window is drawn into an
+// Texture buffers stream per-draw shader data on GLES 3.1 devices with
+// GL_EXT_texture_buffer. Other devices use RGBA32UI textures. The window is drawn into an
 // offscreen FBO whose orientation matches Vulkan's (row 0 = the scene's top),
 // so SV_Position and screen-space sampling keep their meaning; end_frame()
 // flips it once when presenting.
@@ -41,7 +41,7 @@
 #include <vector>
 
 #if defined(OPENBL_HAVE_GLES)
-#include <GLES3/gl31.h>
+#include <GLES3/gl32.h>
 #endif
 
 // Extension tokens the NDK's GLES3/gl3.h may not declare (the extensions are
@@ -506,7 +506,8 @@ public:
     std::vector<std::uint8_t> cached_bytes_;
     std::size_t reused_bytes_ = 0, reused_blocks_ = 0;
     struct Range { GLuint buffer; GLintptr offset; GLsizeiptr size; };
-    std::vector<Range> ranges_;
+    std::vector<GLuint> views_;
+    std::size_t view_count_ = 0;
     std::vector<GLuint> pages_;
     std::size_t page_ = 0, page_cursor_ = 0;
     std::uint64_t bound_range_ = ~std::uint64_t{0};
@@ -638,6 +639,7 @@ public:
     std::uint32_t max_samples() const { return max_samples_; }
     float max_anisotropy() const { return max_anisotropy_; }
     std::size_t uniform_align() const { return uniform_align_; }
+    void (*texture_range)(GLenum, GLenum, GLuint, GLintptr, GLsizeiptr) = nullptr;
     std::size_t storage_align() const { return storage_align_; }
     std::span<const char> source(const ShaderCode& code) const {
         if (storage_align_ && !code.glsl_es_storage.empty() && code.glsl_es_storage[0]) return code.glsl_es_storage;
@@ -1132,17 +1134,18 @@ void GlesDevice::query_capabilities() {
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     major_version_ = major;
     minor_version_ = minor;
-    if (has_gles_31()) {
-        GLint vs = 0, fs = 0, alignment = 0, bytes = 0;
-        glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vs);
-        glGetIntegerv(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS, &fs);
-        glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &alignment);
-        glGetIntegerv(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &bytes);
-        if (vs > 0 && fs > 0 && alignment > 0 && bytes >= static_cast<GLint>(kMaxShaderDataSize))
+    // Mali-G52 r32 reports zero vertex SSBOs despite GLES 3.2. Buffer
+    // textures read the same uint4 records in both stages via texture unit 0.
+    if (has_gles_31() && has("GL_EXT_texture_buffer")) {
+        texture_range = reinterpret_cast<decltype(texture_range)>(platform::GlesContext::load("glTexBufferRangeEXT"));
+        GLint alignment = 0, texels = 0;
+        glGetIntegerv(GL_TEXTURE_BUFFER_OFFSET_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &texels);
+        if (texture_range && alignment > 0 && texels >= static_cast<GLint>(kMaxShaderDataSize / 16))
             storage_align_ = static_cast<std::size_t>(std::max(16, alignment));
-        std::cout << "gles: shader data path=" << (storage_align_ ? "ssbo" : "texture")
-                  << " vertex_blocks=" << vs << " fragment_blocks=" << fs << " alignment=" << alignment << '\n';
     }
+    std::cout << "gles: shader data path=" << (storage_align_ ? "texture_buffer" : "texture")
+              << " alignment=" << storage_align_ << '\n';
     info_.backend = "OpenGL ES " + std::to_string(major) + "." + std::to_string(minor);
 }
 
@@ -1389,6 +1392,7 @@ void GlesDevice::create_shader_data_resources() {
 }
 
 void GlesDevice::destroy_shader_data_resources() {
+    for (GLuint id : list_.views_) glDeleteTextures(1, &id);
     for (GLuint id : list_.pages_) glDeleteBuffers(1, &id);
     glDeleteTextures(kShaderDataSlots, shader_data_texs_.data());
     if (shader_data_ubo_) glDeleteBuffers(1, &shader_data_ubo_);
@@ -1964,7 +1968,7 @@ void GlesCommandList::reset_frame() {
     bound_index_buffer_ = 0;
     shader_data_slot_ = -1;
     cached_blocks_.clear();
-    ranges_.clear();
+    view_count_ = 0;
     page_ = page_cursor_ = 0;
     bound_range_ = ~std::uint64_t{0};
     cached_bytes_.clear();
@@ -1988,7 +1992,7 @@ void GlesCommandList::report_frame() {
     }
     std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_ << " upload_calls=" << upload_calls_
               << " reused_blocks=" << reused_blocks_ << " reused_bytes=" << reused_bytes_
-              << " storage_blocks=" << ranges_.size() << " storage_pages=" << (ranges_.empty() ? 0 : page_ + 1)
+              << " storage_blocks=" << view_count_ << " storage_pages=" << (!view_count_ ? 0 : page_ + 1)
               << " state_skips=pipeline/" << skipped_pipeline_ << ",textures/" << skipped_textures_
               << ",vertex/" << skipped_vertex_ << ",index/" << skipped_index_ << ",shader/" << skipped_shader_bind_
               << ",vao/" << skipped_vao_
@@ -2270,6 +2274,12 @@ void GlesCommandList::upload_push(const void* bytes, std::size_t size) {
 ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
     constexpr std::size_t capacity = 2 * 1024 * 1024;
     const auto alignment = device_.storage_align();
+    if (size % 16) {
+        data_scratch_.assign((size + 15) / 16 * 16, 0);
+        std::memcpy(data_scratch_.data(), data, size);
+        data = data_scratch_.data();
+        size = data_scratch_.size();
+    }
     if (page_cursor_ + size > capacity) {
         ++page_;
         page_cursor_ = 0;
@@ -2280,24 +2290,30 @@ ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
         pages_.push_back(id);
     }
     const Range r{pages_[page_], static_cast<GLintptr>(page_cursor_), static_cast<GLsizeiptr>(size)};
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, r.buffer);
+    glBindBuffer(GL_TEXTURE_BUFFER, r.buffer);
     if (!page_cursor_) {
-        glBufferData(GL_SHADER_STORAGE_BUFFER, capacity, nullptr, GL_STREAM_DRAW);
+        glBufferData(GL_TEXTURE_BUFFER, capacity, nullptr, GL_STREAM_DRAW);
         if (!check_gl("shader storage page")) fail("shader storage allocation failed");
     }
-    void* dst = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, r.offset, r.size,
+    void* dst = glMapBufferRange(GL_TEXTURE_BUFFER, r.offset, r.size,
                                  GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
     if (dst) {
         std::memcpy(dst, data, size);
-        if (!glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)) fail("shader storage page invalidated");
+        if (!glUnmapBuffer(GL_TEXTURE_BUFFER)) fail("shader storage page invalidated");
     } else {
         check_gl("shader storage map");
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, r.offset, r.size, data);
+        glBufferSubData(GL_TEXTURE_BUFFER, r.offset, r.size, data);
     }
     page_cursor_ = (page_cursor_ + size + alignment - 1) / alignment * alignment;
-    bound_range_ = ranges_.size();
-    ranges_.push_back(r);
-    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, r.buffer, r.offset, r.size);
+    if (view_count_ == views_.size()) {
+        GLuint id = 0;
+        glGenTextures(1, &id);
+        views_.push_back(id);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_BUFFER, views_[view_count_]);
+    device_.texture_range(GL_TEXTURE_BUFFER, GL_RGBA32UI, r.buffer, r.offset, r.size);
+    bound_range_ = view_count_++;
     return {bound_range_};
 }
 
@@ -2383,13 +2399,13 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
         fail("bound pipeline does not use shader data");
     }
     if (device_.storage_align()) {
-        if (ref.offset >= ranges_.size()) fail("invalid shader storage range");
+        if (ref.offset >= view_count_) fail("invalid shader storage range");
         if (bound_range_ == ref.offset) {
             ++skipped_shader_bind_;
             return;
         }
-        const auto& r = ranges_[ref.offset];
-        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, r.buffer, r.offset, r.size);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_BUFFER, views_[ref.offset]);
         bound_range_ = ref.offset;
         return;
     }

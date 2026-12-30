@@ -129,7 +129,7 @@ struct ShaderCode {
     std::span<const char> glsl_es;
     std::span<const ShaderImageBinding> glsl_es_images;
     std::uint32_t glsl_es_version = 300;
-    std::span<const char> glsl_es_storage{}; // Optional GLES 3.1 storage-buffer variant.
+    std::span<const char> glsl_es_storage{}; // Optional GL_EXT_texture_buffer variant.
 };
 
 struct VertexAttribute {

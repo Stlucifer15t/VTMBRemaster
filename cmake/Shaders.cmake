@@ -79,7 +79,8 @@ function(openbl_add_shader target source stage entry symbol)
             COMMAND ${spirv_cross_tool} ${spv} --reflect --output ${reflect})
         set(storage_essl ${out_dir}/${symbol}.storage.essl)
         list(APPEND essl_commands
-            COMMAND ${glslang_tool} -V -D -S ${stage} -e ${entry} --target-env vulkan1.1
+            COMMAND ${glslang_tool} -V -D -DOPENBL_SHADER_DATA_TEXTURE=1 -DOPENBL_SHADER_DATA_BUFFER_VIEW=1
+                    -S ${stage} -e ${entry} --target-env vulkan1.1
                     -I${PROJECT_SOURCE_DIR}/shaders -o ${spv}.storage ${source_abs}
             COMMAND ${CMAKE_COMMAND} -DSPIRV_CROSS=${spirv_cross_tool} -DSPV=${spv}.storage
                     -DESSL=${storage_essl} -DVERSION_FILE=${essl_version}

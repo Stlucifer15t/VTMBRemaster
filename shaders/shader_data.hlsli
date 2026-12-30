@@ -16,15 +16,23 @@ struct ShaderDataBlock {
     uint base; // First texel of this block in openbl_shader_data.
     uint pad0, pad1, pad2;
 };
+#ifdef OPENBL_SHADER_DATA_BUFFER_VIEW
+[[vk::binding(0, 1)]] Buffer<uint4> openbl_shader_data;
+#else
 [[vk::binding(0, 1)]] Texture2D<uint4> openbl_shader_data;
 [[vk::binding(1, 1)]] ConstantBuffer<ShaderDataBlock> openbl_shader_data_block;
+#endif
 static const uint kShaderDataWidth = 1024; // Texels a row; the backend's width.
 
 // uint texels, not float: the bytes of a float4 or uint4 table are stored as
 // they are, so a uint value that happens to be a NaN bit pattern survives.
 uint4 sd_texel(uint i) {
+#ifdef OPENBL_SHADER_DATA_BUFFER_VIEW
+    return openbl_shader_data.Load(int(i));
+#else
     const uint at = openbl_shader_data_block.base + i;
     return openbl_shader_data.Load(int3(int(at % kShaderDataWidth), int(at / kShaderDataWidth), 0));
+#endif
 }
 float4 sd_f4(uint i) { return asfloat(sd_texel(i)); }
 uint4 sd_u4(uint i) { return sd_texel(i); }
