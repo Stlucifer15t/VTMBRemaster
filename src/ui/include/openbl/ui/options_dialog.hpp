@@ -23,6 +23,9 @@ public:
     // `defaults`: cfg/default.cfg's bindings (Use Defaults).
     OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, game::KeyTable keys,
                   game::Bindings defaults, std::vector<std::string> resolutions);
+    // Headless state/schema access for native platform UIs and regression tests.
+    OptionsDialog(const formats::Localization& strings, game::KeyTable keys,
+                  game::Bindings defaults, std::vector<std::string> resolutions);
 
     enum class Tab { Keyboard, Mouse, Audio, Video, Visual, Gameplay };
     void open(const game::Settings& settings, const game::Bindings& bindings, Tab tab = Tab::Keyboard);
@@ -42,10 +45,27 @@ public:
 
     void draw();
 
+    struct MobileControl {
+        enum class Kind { Check, Slider, Combo, Note } kind;
+        int id; // Stable for this dialog: tab * 100 + control index.
+        Tab tab;
+        std::string label;
+        float value = 0, lo = 0, hi = 1;
+        std::vector<std::string> choices;
+        bool preset = false;
+    };
+    std::vector<MobileControl> mobile_controls();
+    // Same authoritative ranges, inversion, FPS choices and preset behavior as click().
+    bool mobile_set(int id, float value);
+    void edit_keyboard() { tab_ = Tab::Keyboard; }
+    // Only fields controlled by graphics presets. Does not change the edited state.
+    std::vector<std::vector<std::pair<int, float>>> mobile_presets();
+
 private:
     // A control of a page, at its .res place (units from the page's corner).
     struct Control {
-        enum class Kind { Check, Slider, Combo, Note } kind;
+        using Kind = MobileControl::Kind;
+        Kind kind;
         float x, y, w, h;
         std::string label;
         bool* check = nullptr;
@@ -66,7 +86,8 @@ private:
     render::UiRect combo_box(const Control& c) const;
     void draw_keyboard();
 
-    render::UiRenderer& ui_;
+    render::UiRenderer& ui() const { return *renderer_; }
+    render::UiRenderer* renderer_ = nullptr; // Not needed for native schema/state access.
     const formats::Localization& strings_;
     game::KeyTable table_;
     game::Bindings defaults_, bindings_;

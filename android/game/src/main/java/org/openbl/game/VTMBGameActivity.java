@@ -46,6 +46,40 @@ public class VTMBGameActivity extends SDLActivity {
     private boolean pickerShowing = false;
     private AlertDialog directoryDialog = null;
     private File currentDir = null;
+    private GameSettingsDialog gameSettings;
+    private float[] settingsResult;
+
+    // Called by JNI on the game thread. Widgets and dismissals stay on the UI thread.
+    public void showGameSettings(String schema) {
+        synchronized (this) { settingsResult = null; }
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                synchronized (this) { settingsResult = new float[]{2}; }
+                return;
+            }
+            try {
+                gameSettings = new GameSettingsDialog(this, schema, values -> {
+                    synchronized (this) { settingsResult = values; }
+                    gameSettings = null;
+                });
+                gameSettings.show();
+            } catch (Exception e) {
+                android.util.Log.e("VTMB", "Cannot open native settings", e);
+                synchronized (this) { settingsResult = new float[]{2}; }
+            }
+        });
+    }
+
+    public synchronized float[] takeGameSettingsResult() {
+        float[] result = settingsResult;
+        settingsResult = null;
+        return result;
+    }
+
+    @Override protected void onDestroy() {
+        if (gameSettings != null) gameSettings.dismiss();
+        super.onDestroy();
+    }
 
     @Override
     protected String[] getLibraries() {

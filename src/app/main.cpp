@@ -174,6 +174,7 @@
 #include "openbl/sim/creation.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/ui/options_dialog.hpp"
+#include "android_settings.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/wet_footsteps.hpp"
@@ -15585,6 +15586,9 @@ int run(const Options& given, Display& kept, Run& state) {
         // The options menu and the settings it edits (the original's
         // defaults; kept for this run only).
         std::unique_ptr<ui::OptionsDialog> options_dialog;
+#ifdef __ANDROID__
+        app::AndroidSettings native_settings;
+#endif
         bool options_open = false;
         game::Settings settings;
         // The model panel's turn by dragging, and the model it is for.
@@ -16022,8 +16026,10 @@ int run(const Options& given, Display& kept, Run& state) {
             const std::string text = session->save_game({-camera.pitch, camera.yaw}, title);
             std::ofstream out(path, std::ios::binary);
             out << text;
+            out.flush();
             std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';
             hud->message(out ? "Game saved." : "Could not save the game.", hud_clock);
+            return static_cast<bool>(out);
         };
         // A pop-up of the wizard by name (its questions, or a warning).
         auto open_wizard = [&](const std::string& name) {
@@ -17048,6 +17054,9 @@ int run(const Options& given, Display& kept, Run& state) {
             options_open = true;
             options_dialog->open(settings, bindings,
                                  static_cast<ui::OptionsDialog::Tab>(at == std::end(names) ? 0 : at - names));
+#ifdef __ANDROID__
+            native_settings.open(*options_dialog);
+#endif
         }
         if (gfs && options.load_menu) {
             menu_open = true;
@@ -17734,7 +17743,11 @@ int run(const Options& given, Display& kept, Run& state) {
             // (client.dll 0x101a7ac0: the selection panel closed if one is
             // open, else togglemainmenu), which any other key bound to it
             // does too.
-            if (input.pressed(platform::Key::Escape) || command_pressed(input, "cancelselect")) {
+            if ((input.pressed(platform::Key::Escape) || command_pressed(input, "cancelselect"))
+#ifdef __ANDROID__
+                && !native_settings.active()
+#endif
+            ) {
                 if (!main_menu) {
                     break;
                 }
@@ -17823,6 +17836,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 main_menu->set_mode(!session        ? ui::MainMenu::Mode::Start
                                     : player_dead() ? ui::MainMenu::Mode::Dead
+                                    : creating || session->dialogue() ? ui::MainMenu::Mode::NoSave
                                                     : ui::MainMenu::Mode::InGame);
                 // A question over it all: OK does what it asked about.
                 const bool asking = confirm_dialog && confirm_dialog->is_open();
@@ -17843,6 +17857,18 @@ int run(const Options& given, Display& kept, Run& state) {
                     confirm_dialog->open(token, fallback);
                 };
                 // The options over it: OK keeps what they edited.
+                auto native_action = ui::OptionsDialog::Action::None;
+                bool native_options = false;
+#ifdef __ANDROID__
+                native_options = native_settings.active();
+                if (native_options) {
+                    const int result = native_settings.poll(*options_dialog);
+                    if (result == 1) native_action = ui::OptionsDialog::Action::Ok;
+                    if (result == 2) native_action = ui::OptionsDialog::Action::Cancel;
+                    if (result == 3) options_dialog->edit_keyboard();
+                    clicked = false; // Never pass the native dialog's closing tap through.
+                }
+#endif
                 if (options_open && !asking && options_dialog->capturing()) {
                     // Set New Key: the next key or button is the action's.
                     if (const auto pressed = input.pressed_names(); !pressed.empty()) {
@@ -17850,12 +17876,12 @@ int run(const Options& given, Display& kept, Run& state) {
                     }
                 } else if (options_open && !asking) {
                     main_menu->point(-1, -1);
-                    options_dialog->point(mx, my, input.down(platform::MouseButton::Left));
-                    if (input.wheel() != 0) {
+                    if (!native_options) options_dialog->point(mx, my, input.down(platform::MouseButton::Left));
+                    if (!native_options && input.wheel() != 0) {
                         options_dialog->scroll(input.wheel() > 0 ? -1 : 1);
                     }
-                    if (clicked) {
-                        switch (options_dialog->click(mx, my)) {
+                    if ((!native_options && clicked) || native_action != ui::OptionsDialog::Action::None) {
+                        switch (native_options ? native_action : options_dialog->click(mx, my)) {
                         case ui::OptionsDialog::Action::Ok: {
                             const game::Settings before = settings;
                             settings = options_dialog->settings();
@@ -18149,6 +18175,29 @@ int run(const Options& given, Display& kept, Run& state) {
                         load_dialog->open(game::list_saves(user_saves, map_titles), ui::LoadDialog::Mode::Save);
                         load_open = true;
                         break;
+                    case B::QuickSave:
+                        if (session && !creating && !player_dead() && !session->dialogue()) {
+                            const auto it = ui_strings.tokens.find("GameUI_QuickSave");
+                            if (write_save(user_saves / "quick.oblsave",
+                                           it != ui_strings.tokens.end() ? it->second : "Quick Save"))
+                                menu_open = false;
+                            else
+                                ask("", "Could not save the game.\nCheck free storage and try again.", [] {});
+                        }
+                        break;
+                    case B::QuickLoad: {
+                        const auto quick = user_saves / "quick.oblsave";
+                        std::error_code ec;
+                        if (!std::filesystem::is_regular_file(quick, ec)) {
+                            ask("", "No quick save yet.\nUse Quick Save while playing first.", [] {});
+                        } else {
+                            ask("", "Load your quick save?\nUnsaved progress will be lost.", [&, quick] {
+                                load_game(quick);
+                                menu_open = false;
+                            });
+                        }
+                        break;
+                    }
                     case B::Mods:
                         mods_dialog->open(vfs::ModList(*options.game_dir, user_dir / "mods", mods_played),
                                           options.mod_set.value_or(""));
@@ -18157,6 +18206,9 @@ int run(const Options& given, Display& kept, Run& state) {
                     case B::Options:
                         options_dialog->open(settings, bindings);
                         options_open = true;
+#ifdef __ANDROID__
+                        native_settings.open(*options_dialog);
+#endif
                         break;
                     case B::LoadGame:
                         load_dialog->open(game::list_saves({save_dir, user_saves}, shared_saves, map_titles));
@@ -19895,6 +19947,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
                 main_menu->draw(!load_open && !options_open && !mods_open && !(confirm_dialog && confirm_dialog->is_open()));
                 if (options_open) {
+#ifdef __ANDROID__
+                    if (!native_settings.active())
+#endif
                     options_dialog->draw();
                 }
                 if (load_open) {

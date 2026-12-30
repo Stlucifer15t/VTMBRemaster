@@ -1,0 +1,38 @@
+# Android pause menu and settings
+
+The pause menu exposes **Quick Save** and **Quick Load** using the existing
+`quick.oblsave` slot in the app-managed saves directory. Quick Load asks before
+discarding unsaved progress; a missing slot shows a message instead. Quick Save
+is unavailable before a session, during creation/dialogue and after death.
+
+Android settings use native Android widgets in a landscape dialog: a category
+rail, scrollable setting rows, switches, sliders and choice dialogs. Charcoal,
+muted silver and a small oxblood accent keep it consistent with the game without
+adding decorative gothic frames. The SDL/game surface is not replaced or resized
+by a second activity.
+
+`OptionsDialog::mobile_controls()` exports the **same** controls, choices, ranges
+and draft state used by the desktop options UI. `mobile_set()` validates incoming
+values and preserves inverted checks, custom FPS limits and graphics presets.
+Preset field values also come from that engine implementation. A Java-side draft
+is handed back through a synchronized mailbox; JNI polls it on the game thread.
+There are no UI-thread writes to simulation/settings objects.
+
+Apply uses the existing configuration, display, renderer-restart and texture-cache
+paths. Cancel, Back and dismiss discard changes. Input → Physical keyboard
+bindings retains the draft and opens the original editor; its OK/Cancel completes
+the same transaction. Desktop keeps the original options UI.
+
+## Verification
+
+GitHub Actions runs `openbl_native_ui_tests` for menu availability, schema
+validation, draft cancellation, fullscreen inversion, FPS values and presets.
+Host-JVM Robolectric tests exercise actual Android widgets on API 26 and API 35:
+Apply/Cancel, choice selection, cross-category presets, manual overrides and the
+keyboard-editor handoff. Preview PNGs and XML test results are uploaded as
+`native-settings-tests`. These checks do not launch the game or read game data.
+
+On-device verification remains the user's step: quicksave, move somewhere,
+quickload (first Cancel, then confirm); change and cancel settings, reopen to
+check they were discarded; Apply and restart to check persistence. Verify native
+settings and the keyboard editor with a physical keyboard if available.

@@ -236,6 +236,18 @@ jobs:
           OPENBL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash android/build.sh game-apk 2>&1 | tee -a ci.log
 
+      - name: Test native settings widgets on Android 8 and Android 15 (host JVM)
+        run: gradle --project-dir android :game:testDebugUnitTest --no-daemon --console=plain 2>&1 | tee -a ci.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-settings-tests
+          path: |
+            android/game/build/reports/native-settings-*.png
+            android/game/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
       - name: Version and signature of the APK
         run: |
           apk=android/game/build/outputs/apk/debug/game-debug.apk
@@ -305,8 +317,9 @@ jobs:
       - name: Run script and model regression tests without game data
         run: |
           set -o pipefail
-          cmake --build build/desktop --target openbl_bridge_tests openbl_touch_tests 2>&1 | tee -a ci.log
+          cmake --build build/desktop --target openbl_bridge_tests openbl_touch_tests openbl_native_ui_tests 2>&1 | tee -a ci.log
           build/desktop/tests/openbl_touch_tests
+          build/desktop/tests/openbl_native_ui_tests 2>&1 | tee -a ci.log
           build/desktop/tests/openbl_bridge_tests --test-case='BLSE:*' 2>&1 | tee -a ci.log
           build/desktop/tests/openbl_bridge_tests --test-case='ASTC cache:*,ASTC 4x4*,FPS overlay:*,Cutscene progress:*,Scripted sequences:*,Camera tracks:*' 2>&1 | tee -a ci.log
 

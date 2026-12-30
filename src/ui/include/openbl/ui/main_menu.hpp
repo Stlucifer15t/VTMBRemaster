@@ -3,7 +3,8 @@
 // The main menu (docs/UI.md#main-menu): the title over a column of buttons,
 // as client.dll's CVMainMenu lays them out. Before a game: New Game, Load
 // Game, Options, Quit; in one (Escape): Continue, Reload, Load Game, Save
-// Game, Options, Main Menu. The scene behind it (the turning skybox, the
+// Game, Quick Save/Load, Options, Main Menu. Android uses larger paired touch
+// targets. The scene behind it (the turning skybox, the
 // glow behind the button under the mouse) is the program's.
 
 #include "openbl/formats/localization.hpp"
@@ -20,7 +21,7 @@ public:
     // The original's buttons, in its order (BTN_NEWGAME ...).
     enum class Button { NewGame, LoadGame, Reload, SaveGame, Options, Multiplayer, Manual, Tutorial, ViewIntro,
                         MainMenu, Quit, Continue,
-                        Mods }; // OpenBL's own.
+                         Mods, QuickSave, QuickLoad }; // OpenBL's own.
     // Which buttons show: before a game; in one; in one that cannot be saved
     // now; with the player dead.
     enum class Mode { Start, InGame, NoSave, Dead };

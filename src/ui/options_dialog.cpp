@@ -54,7 +54,13 @@ std::string fps_label(float fps) {
 
 OptionsDialog::OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, game::KeyTable keys,
                              game::Bindings defaults, std::vector<std::string> resolutions)
-    : ui_(ui), strings_(strings), table_(std::move(keys)), defaults_(std::move(defaults)), bindings_(defaults_),
+    : OptionsDialog(strings, std::move(keys), std::move(defaults), std::move(resolutions)) {
+    renderer_ = &ui;
+}
+
+OptionsDialog::OptionsDialog(const formats::Localization& strings, game::KeyTable keys,
+                             game::Bindings defaults, std::vector<std::string> resolutions)
+    : strings_(strings), table_(std::move(keys)), defaults_(std::move(defaults)), bindings_(defaults_),
       keys_(game::key_bindings(table_, bindings_)), resolutions_(std::move(resolutions)) {}
 
 void OptionsDialog::open(const game::Settings& settings, const game::Bindings& bindings, Tab tab) {
@@ -209,7 +215,7 @@ std::string OptionsDialog::text(const char* token, const char* fallback) const {
 }
 
 UiRect OptionsDialog::px(float x, float y, float w, float h) const {
-    const float sx = ui_.width() / 1280.0f, sy = ui_.height() / 720.0f;
+    const float sx = ui().width() / 1280.0f, sy = ui().height() / 720.0f;
     return {std::floor(x * sx), std::floor(y * sy), std::round(w * sx), std::round(h * sy)};
 }
 
@@ -343,6 +349,79 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim)}; // OpenBL's.
     }
     return {};
+}
+
+std::vector<OptionsDialog::MobileControl> OptionsDialog::mobile_controls() {
+    const Tab previous = tab_;
+    std::vector<MobileControl> out;
+    for (int t = 1; t < 6; ++t) {
+        tab_ = static_cast<Tab>(t);
+        const auto list = controls();
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& c = list[i];
+            MobileControl field{c.kind, t * 100 + static_cast<int>(i), tab_, c.label};
+            field.lo = c.lo;
+            field.hi = c.hi;
+            field.choices = c.choices;
+            if (c.check) field.value = *c.check != c.inverted ? 1.0f : 0.0f;
+            if (c.value) field.value = *c.value;
+            if (c.choice) field.value = static_cast<float>(*c.choice);
+            field.preset = c.choice == &edited_.graphics_preset;
+            out.push_back(std::move(field));
+        }
+    }
+    tab_ = previous;
+    return out;
+}
+
+bool OptionsDialog::mobile_set(int id, float value) {
+    if (id < 100 || id >= 600 || !std::isfinite(value)) return false;
+    const Tab previous = tab_;
+    tab_ = static_cast<Tab>(id / 100);
+    auto list = controls();
+    tab_ = previous;
+    const auto index = static_cast<std::size_t>(id % 100);
+    if (index >= list.size()) return false;
+    const auto& c = list[index];
+    if (c.check) {
+        if (value != 0 && value != 1) return false;
+        *c.check = (value != 0) != c.inverted;
+    } else if (c.value) {
+        *c.value = std::clamp(value, c.lo, c.hi);
+    } else if (c.choice) {
+        if (value < 0 || value >= static_cast<float>(c.choices.size()) || std::floor(value) != value) return false;
+        *c.choice = static_cast<int>(value);
+        if (c.choice == &fps_choice_) edited_.fps_max = fps_values_[static_cast<std::size_t>(fps_choice_)];
+        if (c.choice == &edited_.graphics_preset) {
+            applied_preset_ = edited_.graphics_preset;
+            apply_preset(applied_preset_);
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+std::vector<std::vector<std::pair<int, float>>> OptionsDialog::mobile_presets() {
+    // Diff two different presets to identify the fields the preset actually owns.
+    // This avoids changing unrelated Video settings (resolution, renderer, FPS, cache).
+    const auto saved = edited_;
+    const int applied = applied_preset_;
+    apply_preset(0);
+    const auto low = mobile_controls();
+    apply_preset(3);
+    const auto high = mobile_controls();
+    std::vector<std::vector<std::pair<int, float>>> out(4);
+    for (int preset = 0; preset < 4; ++preset) {
+        apply_preset(preset);
+        const auto fields = mobile_controls();
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            if (low[i].value != high[i].value) out[static_cast<std::size_t>(preset)].emplace_back(fields[i].id, fields[i].value);
+        }
+    }
+    edited_ = saved;
+    applied_preset_ = applied;
+    return out;
 }
 
 UiRect OptionsDialog::slider_track(const Control& c) const {
@@ -513,6 +592,7 @@ OptionsDialog::Action OptionsDialog::click(float x, float y) {
 }
 
 void OptionsDialog::draw_keyboard() {
+    auto& ui_ = ui();
     const float h = ui_.height();
     auto size = [&](float s) { return static_cast<int>(std::lround(s * h / 720.0f)); };
     const render::UiFont* rows = ui_.face("Tahoma", size(20), 500);
@@ -584,6 +664,7 @@ void OptionsDialog::draw_keyboard() {
 }
 
 void OptionsDialog::draw() {
+    auto& ui_ = ui();
     const float h = ui_.height();
     auto size = [&](float s) { return static_cast<int>(std::lround(s * h / 720.0f)); };
     const render::UiFont* caps = ui_.face("Vamp_MainFont", size(26));

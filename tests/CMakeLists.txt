@@ -153,6 +153,9 @@ target_include_directories(openbl_bridge_tests PRIVATE ${PROJECT_SOURCE_DIR}/src
 target_compile_definitions(openbl_bridge_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
 
 if(TARGET openbl_platform AND TARGET openbl_render)
+    add_executable(openbl_native_ui_tests EXCLUDE_FROM_ALL main.cpp test_native_settings.cpp)
+    target_link_libraries(openbl_native_ui_tests PRIVATE openbl::ui doctest::doctest)
+    target_compile_definitions(openbl_native_ui_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
     add_executable(openbl_touch_tests EXCLUDE_FROM_ALL touch_input_standalone.cpp)
     target_link_libraries(openbl_touch_tests PRIVATE openbl::platform openbl::render SDL3::SDL3-static openbl_glm)
 endif()
