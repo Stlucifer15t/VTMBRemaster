@@ -4608,6 +4608,9 @@ public:
     }
 
     void record_frame(rhi::CommandList& cmd) {
+        const auto now = std::chrono::steady_clock::now();
+        last_frame_ms_ = static_cast<float>(std::chrono::duration<double, std::milli>(now - last_record_).count());
+        last_record_ = now;
         const FrameRecord& r = record_;
         settings_.fullbright = r.fullbright;
         frame_moving_receivers_.reset(); // This frame's, when a view first asks (draw_view).
@@ -4635,15 +4638,21 @@ public:
         // from the camera that shows him on Johnny's TV.)
         const bool monitor_lods = r.lod.enabled && !world_->monitors().empty();
         monitor_refreshed_.resize(world_->monitors().size(), -1.0);
+        // A fixed 15 Hz cannot help when one frame already takes longer than
+        // the interval (the beach house: ~140 ms frames, the TV redrawn every
+        // frame anyway). Stretch the interval with the frame time instead, so
+        // the picture costs at most about a third of a frame.
+        const double monitor_interval = std::max(1.0 / 15.0, 3.0 * static_cast<double>(last_frame_ms_) / 1000.0);
         std::size_t monitor_index = 0;
         for (const render::MonitorView& monitor : world_->monitors()) {
             const std::size_t index = monitor_index++;
 #ifdef __ANDROID__
             // A TV was costing 12-18 ms every frame in sm_pawnshop_1.
             // Keep its last picture offscreen; visible TV pictures update at
-            // 15 Hz, without slowing the camera actor or any story logic.
+            // 15 Hz (or slower while frames are slow), without slowing the
+            // camera actor or any story logic.
             if (!game::refresh_picture(r.time, world_->monitor_visible(index, main_visibility_.get()),
-                                       1.0 / 15.0, monitor_refreshed_[index])) continue;
+                                       monitor_interval, monitor_refreshed_[index])) continue;
 #else
             (void)index;
 #endif
@@ -5641,6 +5650,8 @@ private:
     std::vector<std::unique_ptr<formats::ViewVisibility>> monitor_visibility_; // Each monitor's camera's.
     std::vector<const formats::ViewVisibility*> monitor_seen_;
     std::vector<double> monitor_refreshed_;
+    std::chrono::steady_clock::time_point last_record_{};
+    float last_frame_ms_ = 16;
     const formats::ViewVisibility* view_visibility(const formats::Vec3& eye, const std::array<float, 16>& m,
                                                    const std::array<float, 4>* keep = nullptr) {
         if (!visibility_) {
@@ -17781,6 +17792,12 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 if (open != console_was_open) {
                     window.hold_text_input(open);
+#ifdef __ANDROID__
+                    // A keyboard dismissed earlier (Back/swipe) leaves SDL's
+                    // text input "active", so hold alone would show nothing:
+                    // an explicit open restarts it.
+                    if (open) window.restart_text_input();
+#endif
                 }
                 console_was_open = open;
                 // It pauses the game it opens over, until it closes.
