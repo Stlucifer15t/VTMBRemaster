@@ -149,6 +149,11 @@ bool log_without_terminal([[maybe_unused]] const std::filesystem::path& log) {
             if (!line_.empty()) {
                 emit();
             }
+            // Explicit flushes (not ordinary newlines) must reach disk. In
+            // particular, preserve the final startup error before a modal
+            // error box or process exit rather than leaving a partial log.
+            const std::lock_guard lock(mutex_);
+            flush();
             return 0;
         }
 

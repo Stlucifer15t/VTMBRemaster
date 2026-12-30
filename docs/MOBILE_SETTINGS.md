@@ -25,6 +25,15 @@ the same transaction. Desktop keeps the original options UI.
 
 ## Verification
 
+The Android folder picker is authoritative at cold start. If `args.txt` still
+contains `--game` pointing elsewhere, the validated selection in `gamedir.txt`
+overrides that file argument in memory. Neither file is rewritten. Mod IDs and
+other launch options are preserved, and mods are resolved relative to the
+selected install (with the existing app-managed mods directory also supported).
+The enclosing folder may have any name or location accessible to the app;
+selecting `Vampire/` itself is normalized to its install root. No storage path is
+hardcoded. Desktop explicit arguments and in-app mod/folder switches are unchanged.
+
 GitHub Actions runs `openbl_native_ui_tests` for menu availability, schema
 validation, draft cancellation, fullscreen inversion, FPS values and presets.
 Host-JVM Robolectric tests exercise actual Android widgets on API 26 and API 35:

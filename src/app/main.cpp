@@ -175,6 +175,7 @@
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/ui/options_dialog.hpp"
 #include "android_settings.hpp"
+#include "mobile_startup.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/wet_footsteps.hpp"
@@ -20688,6 +20689,8 @@ int run(const Options& given, Display& kept, Run& state) {
 int main(int argc, char** argv) {
     std::vector<std::string> arguments(argv + 1, argv + argc);
 #if defined(__ANDROID__)
+    std::filesystem::path startup_args_file;
+    std::optional<std::filesystem::path> startup_selected_game;
     // Android has no argv: arguments come from args.txt, one per line, in the
     // app's files folder, its external files folder, or Download/VTMBRemastered
     // (docs/ANDROID_GLES.md §8).
@@ -20713,6 +20716,12 @@ int main(int argc, char** argv) {
                     from_file.push_back(line);
                 }
             }
+            // A successful native folder-picker selection wins over a stale
+            // path in args.txt, even when the old path still exists. Keep mod
+            // IDs and all the other launch options; resolve them at this root.
+            startup_args_file = file;
+            startup_selected_game = vfs::read_game_dir(platform::user_data_dir());
+            from_file = app::mobile_startup_arguments(from_file, startup_selected_game);
             arguments.insert(arguments.begin(), from_file.begin(), from_file.end());
             break;
         }
@@ -20726,6 +20735,9 @@ int main(int argc, char** argv) {
             "log.txt");
 #if defined(__ANDROID__)
         install_crash_handler();
+        if (!startup_args_file.empty()) std::cout << "startup: arguments from " << startup_args_file.string() << '\n';
+        if (startup_selected_game) std::cout << "startup: using selected game folder " << startup_selected_game->string()
+                                             << " (takes priority over args.txt --game)" << std::endl;
 #endif
         crash_phase("args and loop");
         const std::vector<std::string> lasting = lasting_arguments(arguments);
@@ -20793,7 +20805,7 @@ int main(int argc, char** argv) {
             }
         }
     } catch (const std::exception& e) {
-        std::cerr << "error: " << e.what() << "\n";
+        std::cerr << "error: " << e.what() << std::endl;
         if (logged) {
             platform::show_error(kGameTitle, e.what());
         }
