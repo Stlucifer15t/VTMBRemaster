@@ -71,6 +71,15 @@ struct Controls {
     bool inside_skip(float x, float y) const {
         return x >= width - .36f && x <= width - .035f && y >= .035f && y <= .155f;
     }
+    static render::UiRect terminal_button_rect(const Button& b) {
+        return {b.x - .135f, .02f, .27f, .17f};
+    }
+    bool contains(const Button& b, float x, float y) const {
+        if (mode != Computer)
+            return std::hypot(x - b.x, y - b.y) <= b.r;
+        const auto r = terminal_button_rect(b);
+        return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    }
     void clear() {
         last_tap = -1;
         dismiss = skip = false;
@@ -209,7 +218,7 @@ struct Controls {
             if (e.type == SDL_EVENT_FINGER_DOWN) {
                 Button b{Count, x, y, 0};
                 for (auto a : buttons)
-                    if (std::hypot(x - a.x, y - a.y) <= a.r) {
+                    if (contains(a, x, y)) {
                         b = a;
                         break;
                     }
@@ -356,7 +365,8 @@ struct Controls {
             for (const auto& b : buttons) {
                 const char* name = b.icon == Keyboard ? "Keyboard" : b.icon == Submit ? "Enter" :
                                    b.icon == Terminal ? (terminal_hacking ? "Hacking..." : "Hack") : "Exit";
-                ui.fill({(b.x - .135f) * h, .02f*h, .27f*h, .17f*h}, {.065f,.07f,.085f,.96f});
+                const auto r = terminal_button_rect(b);
+                ui.fill({r.x * h, r.y * h, r.w * h, r.h * h}, {.065f,.07f,.085f,.96f});
                 stamp(b.icon, b.x, .072f, .049f, b.icon == Terminal && terminal_hacking);
                 label(b.x, .151f, name);
             }

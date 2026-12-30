@@ -170,6 +170,11 @@ int main() {
            !input.down("console:+forward") && input.mouse_dx() == 0);
     step(19.1);
     assert(!pad.show_keyboard);
+    // Labels and rectangular backgrounds are tappable, not just the glyph.
+    tap_at(.08f, .17f, 19.11);
+    assert(pad.show_keyboard);
+    tap_at(.20f, .195f, 19.12);
+    assert(!pad.show_keyboard); // Just below the visible rectangle.
     tap_at(.49f, .085f, 19.2);
     assert(pad.submit_terminal && !pad.show_keyboard && !pad.hack_terminal && !pad.exit_terminal);
     tap_at(.78f, .085f, 19.3); // No Hack button to tap yet.
@@ -187,6 +192,10 @@ int main() {
     pad.layout(Controls::Computer, 2, 0);
     tap_at(.78f, .085f, 19.5); // Already hacking: shown, but inert.
     assert(!pad.hack_terminal);
+    event(32, SDL_EVENT_FINGER_DOWN, 1.0f, .4f);
+    event(32, SDL_EVENT_FINGER_MOTION, 1.1f, .5f);
+    step(19.51);
+    assert(input.mouse_dx() == 0 && input.mouse_dy() == 0 && pad.fingers.empty());
     pad.terminal_can_hack = false;
     pad.terminal_hacking = false;
     pad.layout(Controls::Computer, 2, 0);

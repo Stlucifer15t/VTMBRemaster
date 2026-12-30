@@ -192,7 +192,7 @@ inline auto make_atlas(rhi::Device& device) {
             path(shadow, {13, 22, 51, 22, 51, 43, 13, 43});
             for (int row = 0; row < 2; ++row)
                 for (int col = 0; col < 5; ++col) {
-                    const float x = 16.f + 7.f * col, y = 25.f + 6.f * row;
+                    const int x = 16 + 7 * col, y = 25 + 6 * row;
                     path(silver, {x,y, x+4,y, x+4,y+3, x,y+3});
                 }
             path(silver, {22, 38, 43, 38, 43, 40, 22, 40});

@@ -436,7 +436,7 @@ void Window::set_text_input(bool enabled) {
     // is what brings it back. Without a screen keyboard there is nothing to
     // bring back, so the plain early-out stands.
     if (enabled == text_input_ && enabled == SDL_TextInputActive(window_) &&
-        (!enabled || !SDL_HasScreenKeyboardSupport(window_) || SDL_ScreenKeyboardShown(window_))) {
+        (!enabled || !SDL_HasScreenKeyboardSupport() || SDL_ScreenKeyboardShown(window_))) {
         return;
     }
     text_input_ = enabled;
