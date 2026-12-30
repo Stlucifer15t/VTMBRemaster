@@ -67,6 +67,7 @@ function(openbl_add_shader target source stage entry symbol)
     # (row 0 = the scene's top, as Vulkan's SV_Position expects) and
     # end_frame() flips it when presenting.
     set(essl_commands)
+    set(storage_essl "")
     if(OPENBL_RHI_OPENGL)
         set(essl_commands
             COMMAND ${CMAKE_COMMAND}
@@ -76,6 +77,13 @@ function(openbl_add_shader target source stage entry symbol)
                     -DVERSION_FILE=${essl_version}
                     -P ${PROJECT_SOURCE_DIR}/cmake/TranslateShader.cmake
             COMMAND ${spirv_cross_tool} ${spv} --reflect --output ${reflect})
+        set(storage_essl ${out_dir}/${symbol}.storage.essl)
+        list(APPEND essl_commands
+            COMMAND ${glslang_tool} -V -D -S ${stage} -e ${entry} --target-env vulkan1.1
+                    -I${PROJECT_SOURCE_DIR}/shaders -o ${spv}.storage ${source_abs}
+            COMMAND ${CMAKE_COMMAND} -DSPIRV_CROSS=${spirv_cross_tool} -DSPV=${spv}.storage
+                    -DESSL=${storage_essl} -DVERSION_FILE=${essl_version}
+                    -P ${PROJECT_SOURCE_DIR}/cmake/TranslateShader.cmake)
     endif()
 
     # Dual builds keep native Vulkan storage buffers. Only the module
@@ -97,6 +105,7 @@ function(openbl_add_shader target source stage entry symbol)
         ${essl_commands}
         COMMAND ${CMAKE_COMMAND}
                 -DSPV_HEADER=${spv_header}
+                -DSTORAGE_ESSL=${storage_essl}
                 -DESSL=${essl}
                 -DREFLECT=${reflect}
                 -DSYMBOL=${symbol}

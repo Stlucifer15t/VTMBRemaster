@@ -9,6 +9,7 @@
 # then carries an empty ESSL source and an empty image table, so the same
 # renderer code compiles for either backend.
 
+cmake_policy(SET CMP0057 NEW)
 if(NOT SPV_HEADER OR NOT SYMBOL OR NOT OUTPUT)
     message(FATAL_ERROR "EmbedShader.cmake: SPV_HEADER, SYMBOL and OUTPUT are required")
 endif()
@@ -58,9 +59,9 @@ endif()
 
 # The ESSL source as a C string, in chunks small enough for MSVC's 64 KB
 # string-literal limit (the largest shader is about 156 KB).
-set(es_text "")
-if(ESSL AND EXISTS "${ESSL}")
-    file(READ "${ESSL}" raw)
+function(encode_source path result)
+    set(es_text "")
+    file(READ "${path}" raw)
     # The renderer needs highp for world coordinates and reversed depth
     # (docs/ANDROID_GLES.md §5); SPIRV-Cross's CLI has no precision option, so
     # raise the fragment stage's default here.
@@ -95,9 +96,15 @@ if(ESSL AND EXISTS "${ESSL}")
         string(APPEND es_text "    \"${chunk}\"\n")
         math(EXPR pos "${pos} + ${chunk_size}")
     endwhile()
-endif()
-if(es_text STREQUAL "")
-    set(es_text "    \"\"\n")
+    set(${result} "${es_text}" PARENT_SCOPE)
+endfunction()
+set(es_text "    \"\"\n")
+set(storage_text "    \"\"\n")
+if(ESSL AND EXISTS "${ESSL}")
+    encode_source("${ESSL}" es_text)
+    if(STORAGE_ESSL AND "openbl_shader_data" IN_LIST image_names)
+        encode_source("${STORAGE_ESSL}" storage_text)
+    endif()
 endif()
 
 if(ES_VERSION_FILE AND EXISTS "${ES_VERSION_FILE}")
@@ -113,6 +120,7 @@ string(APPEND header "#include <cstddef>\n#include <cstdint>\n#include <span>\n\
 string(APPEND header "#include \"openbl/rhi/rhi.hpp\"\n\n")
 string(APPEND header "${spv_text}\n")
 string(APPEND header "inline constexpr char ${SYMBOL}_es[] =\n${es_text};\n\n")
+string(APPEND header "inline constexpr char ${SYMBOL}_storage[] =\n${storage_text};\n\n")
 string(APPEND header "inline constexpr openbl::rhi::ShaderImageBinding ${SYMBOL}_es_images[] = {\n${images_text}};\n")
 string(APPEND header "inline constexpr std::size_t ${SYMBOL}_es_image_count = ${image_count};\n\n")
 string(APPEND header "inline constexpr openbl::rhi::ShaderCode ${SYMBOL}_code = {\n")
@@ -120,6 +128,7 @@ string(APPEND header "    ${SYMBOL},\n")
 string(APPEND header "    ${SYMBOL}_es,\n")
 string(APPEND header "    std::span<const openbl::rhi::ShaderImageBinding>(${SYMBOL}_es_images, ${SYMBOL}_es_image_count),\n")
 string(APPEND header "    ${ES_VERSION},\n")
+string(APPEND header "    ${SYMBOL}_storage,\n")
 string(APPEND header "};\n")
 
 file(WRITE "${OUTPUT}" "${header}")

@@ -4765,11 +4765,13 @@ public:
             const float black[4] = {0, 0, 0, 1};
             const bool sampled = r.occlusion || main.shafts || main.wet > 0.0f || main.floors || main.soft || main.glass;
             const rhi::RenderTarget& scene = feedback_->scene(sampled, r.tone_mapping);
+            Profile::Lap feedback_lap;
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
             cmd.end_render_target();
             particles_refracting_ = particles_->has_refracting();
+            feedback_lap("feedback: scene");
             // What refracts the frame: it is copied, and they are drawn on
             // into the scene (which keeps its depth) from the copy, in the
             // original's order (CViewRender, client.dll 0x1019a31f): the
@@ -4780,10 +4782,12 @@ public:
             const bool bodies = (r.body_shielded != 0 || !r.shielded_npcs.empty() || r.hidden > 0.0f) && characters_;
             if (bodies || particles_refracting_) {
                 const rhi::Texture& behind = feedback_->copy_scene(cmd);
+                feedback_lap("feedback: copy");
                 const float w = static_cast<float>(behind.desc().width), h = static_cast<float>(behind.desc().height);
                 cmd.resume_render_target(scene);
                 if (particles_refracting_) {
                     particles_->draw_refracting(cmd, behind);
+                    feedback_lap("feedback: refracting particles");
                 }
                 if (bodies && r.body_shielded != 0) {
                     characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
@@ -4817,6 +4821,7 @@ public:
                 }
                 cmd.end_render_target();
             }
+            feedback_lap("feedback: bodies");
             if (r.hidden > 0.0f) {
                 feedback_->combine(cmd, 0.0f, 0.6f * r.hidden, 0.002f, overlay_mask("obfuscate_overlay"));
             } else if (r.shielded) {
@@ -4832,6 +4837,7 @@ public:
                 const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
             }
+            feedback_lap("feedback: combine");
             if (r.bloom) {
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
@@ -4840,6 +4846,7 @@ public:
             // Tone mapped, the glow goes in before the curve (OpenBL's).
             feedback_->present(cmd, r.red, r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
                                kBloomStrengthToneMapped);
+            feedback_lap("feedback: bloom and present");
             if (r.bloom && !r.tone_mapping) {
                 bloom().add_glow(cmd, kBloomStrength);
             }
@@ -15118,6 +15125,7 @@ int run(const Options& given, Display& kept, Run& state) {
     if (kept.window && kept.window_api && *kept.window_api != wanted_api) {
         // The renderer changed in the menu: a window is made for one API, so
         // the next run makes the window and the device anew.
+        kept.audio.reset(); // Window teardown calls SDL_Quit, including the audio subsystem.
         kept.device.reset();
         kept.window.reset();
     }
@@ -20917,6 +20925,7 @@ int main(int argc, char** argv) {
                 if (state.fresh_display) {
                     // The renderer changed: the run to come makes its window
                     // and device anew (Display keeps them across runs else).
+                    display.audio.reset();
                     display.device.reset();
                     display.window.reset();
                     state.fresh_display = false;
@@ -20924,6 +20933,7 @@ int main(int argc, char** argv) {
             } catch (const std::exception& e) {
 #if defined(__ANDROID__) && defined(OPENBL_HAVE_GLES_BACKEND)
                 if (state.starting_vulkan) {
+                    display.audio.reset();
                     display.device.reset();
                     display.window.reset();
                     display.window_api.reset();

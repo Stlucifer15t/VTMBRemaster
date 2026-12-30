@@ -1,8 +1,7 @@
 // The OpenGL ES backend (docs/ANDROID_GLES.md).
 //
-// GLES 3.0 is the floor: no SSBOs (per-draw shader data is an RGBA32UI texture,
-// shaders/shader_data.hlsli), no layout(binding) (uniform blocks and samplers
-// are bound by name/location), and no compute. The window is drawn into an
+// GLES 3.1 storage buffers stream per-draw shader data when available in
+// both stages. Other devices use RGBA32UI textures. The window is drawn into an
 // offscreen FBO whose orientation matches Vulkan's (row 0 = the scene's top),
 // so SV_Position and screen-space sampling keep their meaning; end_frame()
 // flips it once when presenting.
@@ -42,7 +41,7 @@
 #include <vector>
 
 #if defined(OPENBL_HAVE_GLES)
-#include <GLES3/gl3.h>
+#include <GLES3/gl31.h>
 #endif
 
 // Extension tokens the NDK's GLES3/gl3.h may not declare (the extensions are
@@ -506,6 +505,12 @@ public:
     std::vector<CachedBlock> cached_blocks_;
     std::vector<std::uint8_t> cached_bytes_;
     std::size_t reused_bytes_ = 0, reused_blocks_ = 0;
+    struct Range { GLuint buffer; GLintptr offset; GLsizeiptr size; };
+    std::vector<Range> ranges_;
+    std::vector<GLuint> pages_;
+    std::size_t page_ = 0, page_cursor_ = 0;
+    std::uint64_t bound_range_ = ~std::uint64_t{0};
+    ShaderDataRef stream_data(const void* data, std::size_t size);
 
     // Per-frame push-constant UBO ring.
     std::vector<std::uint8_t> push_scratch_, data_scratch_;
@@ -633,6 +638,11 @@ public:
     std::uint32_t max_samples() const { return max_samples_; }
     float max_anisotropy() const { return max_anisotropy_; }
     std::size_t uniform_align() const { return uniform_align_; }
+    std::size_t storage_align() const { return storage_align_; }
+    std::span<const char> source(const ShaderCode& code) const {
+        if (storage_align_ && !code.glsl_es_storage.empty() && code.glsl_es_storage[0]) return code.glsl_es_storage;
+        return code.glsl_es;
+    }
     std::uint32_t max_uniform_block_size() const { return max_uniform_block_size_; }
     std::uint32_t max_texture_size() const { return max_texture_size_; }
     GLuint shader_data_texture(int slot) const { return shader_data_texs_[slot]; }
@@ -729,6 +739,50 @@ private:
     // pattern stays well inside. The block start is always texel 0, so one
     // constant UBO tells every shader where its block begins.
     static constexpr int kShaderDataSlots = 64;
+    std::size_t storage_align_ = 0;
+    // One outstanding sample. Read only after availability, never wait for the GPU.
+    struct GpuTimer {
+        void (*generate)(GLsizei, GLuint*) = nullptr;
+        void (*destroy)(GLsizei, const GLuint*) = nullptr;
+        void (*begin)(GLenum, GLuint) = nullptr;
+        void (*end)(GLenum) = nullptr;
+        void (*get)(GLuint, GLenum, GLuint*) = nullptr;
+        void (*result)(GLuint, GLenum, GLuint64*) = nullptr;
+        GLuint id = 0;
+        std::uint64_t frame = 0;
+        bool active = false;
+        static constexpr GLenum elapsed = 0x88BF, disjoint = 0x8FBB;
+        void init() {
+            using platform::GlesContext;
+            generate = reinterpret_cast<decltype(generate)>(GlesContext::load("glGenQueriesEXT"));
+            destroy = reinterpret_cast<decltype(destroy)>(GlesContext::load("glDeleteQueriesEXT"));
+            begin = reinterpret_cast<decltype(begin)>(GlesContext::load("glBeginQueryEXT"));
+            end = reinterpret_cast<decltype(end)>(GlesContext::load("glEndQueryEXT"));
+            get = reinterpret_cast<decltype(get)>(GlesContext::load("glGetQueryObjectuivEXT"));
+            result = reinterpret_cast<decltype(result)>(GlesContext::load("glGetQueryObjectui64vEXT"));
+            if (generate && destroy && begin && end && get && result) generate(1, &id);
+        }
+        void sample(std::uint64_t current) {
+            if (!id) return;
+            GLint invalid = 0;
+            if (frame && current >= frame + 3) {
+                GLuint ready = 0;
+                get(id, GL_QUERY_RESULT_AVAILABLE, &ready);
+                if (!ready) return;
+                GLuint64 ns = 0;
+                result(id, GL_QUERY_RESULT, &ns);
+                glGetIntegerv(disjoint, &invalid);
+                if (!invalid) std::cout << "gles: gpu frame=" << frame << " elapsed_ms=" << ns / 1e6 << '\n';
+                frame = 0;
+            }
+            if (!frame && current % 60 == 0) {
+                glGetIntegerv(disjoint, &invalid);
+                begin(elapsed, id);
+                frame = current;
+                active = true;
+            }
+        }
+    } gpu_timer_;
     static constexpr std::uint32_t kShaderDataRows = 16; // 1024 texels x 16 B x 16 rows = 256 KB.
     std::array<GLuint, kShaderDataSlots> shader_data_texs_{};
     GLuint shader_data_ubo_ = 0;
@@ -862,7 +916,8 @@ GlesPipeline::GlesPipeline(GlesDevice& device, const PipelineDesc& desc) : devic
     // SPIRV-Cross, while the renderers pass GLM matrices (column-major bytes).
     // Their first push-constant member is the view-projection matrix. Record
     // that layout so push_constants() can transpose just that first 64 bytes.
-    const std::string_view vertex_source(desc.vertex.glsl_es.data(), desc.vertex.glsl_es.size());
+    const auto vertex = device_.source(desc.vertex);
+    const std::string_view vertex_source(vertex.data(), vertex.size());
     row_major_push_matrix_ = vertex_source.find("layout(row_major) mat4 ") != std::string_view::npos;
     if (desc.texture_count + 1 > device_.max_texture_units()) {
         fail("pipeline needs more texture units than the device has");
@@ -882,7 +937,7 @@ GlesPipeline::GlesPipeline(GlesDevice& device, const PipelineDesc& desc) : devic
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
     glGenVertexArrays(1, &vao_);
     glBindVertexArray(vao_);
-    const std::string vs_source = with_defines(desc.vertex.glsl_es, {});
+    const std::string vs_source = with_defines(vertex, {});
     vs_ = compile_shader(GL_VERTEX_SHADER, vs_source, "vertex");
     glBindVertexArray(static_cast<GLuint>(prev_vao));
 }
@@ -911,7 +966,7 @@ GLuint GlesPipeline::program(bool alpha_to_coverage, bool float_target) const {
     std::vector<std::string> defines;
     if (alpha_to_coverage) defines.emplace_back("#define SPIRV_CROSS_CONSTANT_ID_0 true");
     if (float_target) defines.emplace_back("#define SPIRV_CROSS_CONSTANT_ID_1 true");
-    const std::string fs_source = with_defines(desc_.pixel.glsl_es, defines);
+    const std::string fs_source = with_defines(device_.source(desc_.pixel), defines);
     const GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fs_source, "pixel");
     const GLuint prog = glCreateProgram();
     glAttachShader(prog, vs_);
@@ -1010,6 +1065,8 @@ GlesDevice::GlesDevice(platform::Window& window, const GlesOptions& options) : c
 }
 
 GlesDevice::~GlesDevice() {
+    if (gpu_timer_.active) gpu_timer_.end(GpuTimer::elapsed);
+    if (gpu_timer_.id) gpu_timer_.destroy(1, &gpu_timer_.id);
     glFinish();
     gamma_pipeline_.reset();
     gamma_sampler_.reset();
@@ -1041,6 +1098,7 @@ void GlesDevice::query_capabilities() {
     has_s3tc_ = has("GL_EXT_texture_compression_s3tc");
     has_astc_ldr_ = has("GL_KHR_texture_compression_astc_ldr") || has("GL_OES_texture_compression_astc");
     has_anisotropic_ = has("GL_EXT_texture_filter_anisotropic");
+    if (has("GL_EXT_disjoint_timer_query")) gpu_timer_.init();
     std::cout << "gles has GL_EXT_texture_format_BGRA8888: " << (has_bgra_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_color_buffer_float: " << (has_color_buffer_float_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_texture_compression_s3tc: " << (has_s3tc_ ? "yes" : "no") << "\n";
@@ -1074,6 +1132,17 @@ void GlesDevice::query_capabilities() {
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     major_version_ = major;
     minor_version_ = minor;
+    if (has_gles_31()) {
+        GLint vs = 0, fs = 0, alignment = 0, bytes = 0;
+        glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vs);
+        glGetIntegerv(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS, &fs);
+        glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, &alignment);
+        glGetIntegerv(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &bytes);
+        if (vs > 0 && fs > 0 && alignment > 0 && bytes >= static_cast<GLint>(kMaxShaderDataSize))
+            storage_align_ = static_cast<std::size_t>(std::max(16, alignment));
+        std::cout << "gles: shader data path=" << (storage_align_ ? "ssbo" : "texture")
+                  << " vertex_blocks=" << vs << " fragment_blocks=" << fs << " alignment=" << alignment << '\n';
+    }
     info_.backend = "OpenGL ES " + std::to_string(major) + "." + std::to_string(minor);
 }
 
@@ -1289,6 +1358,7 @@ std::optional<CapturedImage> GlesDevice::take_capture() {
 }
 
 void GlesDevice::create_shader_data_resources() {
+    if (storage_align_) return;
     // One 256 KB texture per ring slot (see the member note), plus the one
     // constant block-start UBO (every block begins at texel 0) and the
     // sampler the shaders read the data through.
@@ -1319,6 +1389,7 @@ void GlesDevice::create_shader_data_resources() {
 }
 
 void GlesDevice::destroy_shader_data_resources() {
+    for (GLuint id : list_.pages_) glDeleteBuffers(1, &id);
     glDeleteTextures(kShaderDataSlots, shader_data_texs_.data());
     if (shader_data_ubo_) glDeleteBuffers(1, &shader_data_ubo_);
     if (shader_data_sampler_) glDeleteSamplers(1, &shader_data_sampler_);
@@ -1550,6 +1621,7 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
         std::cout.flush();
     }
     list_.reset_frame();
+    gpu_timer_.sample(frames_ + 1);
     list_.set_window_target(draw_fbo, width_, height_, window_samples_);
     list_.bind_shader_data_texture();
     list_.in_frame_ = true;
@@ -1815,6 +1887,10 @@ void GlesDevice::end_frame() {
         // offscreen frame had the menu in it).
         present(final_texture, width_, height_);
     }
+    if (gpu_timer_.active) {
+        gpu_timer_.end(GpuTimer::elapsed);
+        gpu_timer_.active = false;
+    }
     if (frames_ == 0) {
         log_window_surface();
     }
@@ -1888,6 +1964,9 @@ void GlesCommandList::reset_frame() {
     bound_index_buffer_ = 0;
     shader_data_slot_ = -1;
     cached_blocks_.clear();
+    ranges_.clear();
+    page_ = page_cursor_ = 0;
+    bound_range_ = ~std::uint64_t{0};
     cached_bytes_.clear();
     reused_bytes_ = reused_blocks_ = 0;
     push_cursor_ = 0;
@@ -1909,6 +1988,7 @@ void GlesCommandList::report_frame() {
     }
     std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_ << " upload_calls=" << upload_calls_
               << " reused_blocks=" << reused_blocks_ << " reused_bytes=" << reused_bytes_
+              << " storage_blocks=" << ranges_.size() << " storage_pages=" << (ranges_.empty() ? 0 : page_ + 1)
               << " state_skips=pipeline/" << skipped_pipeline_ << ",textures/" << skipped_textures_
               << ",vertex/" << skipped_vertex_ << ",index/" << skipped_index_ << ",shader/" << skipped_shader_bind_
               << ",vao/" << skipped_vao_
@@ -1942,6 +2022,7 @@ void GlesCommandList::restore_window_target() {
 }
 
 void GlesCommandList::bind_shader_data_texture() {
+    if (device_.storage_align()) return;
     // The frame's default: slot 0. Each draw that places shader data binds
     // its own block's slot (bind_shader_data).
     glActiveTexture(GL_TEXTURE0);
@@ -2184,6 +2265,42 @@ void GlesCommandList::upload_push(const void* bytes, std::size_t size) {
     glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), offset, length);
 }
 
+// Each range is immutable through the end of the frame, even in scenes
+// exceeding the old 64-texture ring. Orphan each page on its first use.
+ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
+    constexpr std::size_t capacity = 2 * 1024 * 1024;
+    const auto alignment = device_.storage_align();
+    if (page_cursor_ + size > capacity) {
+        ++page_;
+        page_cursor_ = 0;
+    }
+    if (page_ == pages_.size()) {
+        GLuint id = 0;
+        glGenBuffers(1, &id);
+        pages_.push_back(id);
+    }
+    const Range r{pages_[page_], static_cast<GLintptr>(page_cursor_), static_cast<GLsizeiptr>(size)};
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, r.buffer);
+    if (!page_cursor_) {
+        glBufferData(GL_SHADER_STORAGE_BUFFER, capacity, nullptr, GL_STREAM_DRAW);
+        if (!check_gl("shader storage page")) fail("shader storage allocation failed");
+    }
+    void* dst = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, r.offset, r.size,
+                                 GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+    if (dst) {
+        std::memcpy(dst, data, size);
+        if (!glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)) fail("shader storage page invalidated");
+    } else {
+        check_gl("shader storage map");
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, r.offset, r.size, data);
+    }
+    page_cursor_ = (page_cursor_ + size + alignment - 1) / alignment * alignment;
+    bound_range_ = ranges_.size();
+    ranges_.push_back(r);
+    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, r.buffer, r.offset, r.size);
+    return {bound_range_};
+}
+
 ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t size) {
     const CallTimer timer(measured(DataCall));
     data_bytes_ += size;
@@ -2196,6 +2313,7 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     if (size == 0 || size > kMaxShaderDataSize) {
         fail("bad shader data size");
     }
+    if (device_.storage_align()) return stream_data(data, size);
     // Opaque and translucent passes may submit identical material tables.
     // Compare every byte, including camera and light values. A slot is live
     // until the next write to it, even if the ring wrapped this frame.
@@ -2263,6 +2381,17 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
     }
     if (!pipeline_->desc().shader_data) {
         fail("bound pipeline does not use shader data");
+    }
+    if (device_.storage_align()) {
+        if (ref.offset >= ranges_.size()) fail("invalid shader storage range");
+        if (bound_range_ == ref.offset) {
+            ++skipped_shader_bind_;
+            return;
+        }
+        const auto& r = ranges_[ref.offset];
+        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, r.buffer, r.offset, r.size);
+        bound_range_ = ref.offset;
+        return;
     }
     const auto it = shader_data_blocks_.find(ref.offset);
     if (it == shader_data_blocks_.end()) {
