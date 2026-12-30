@@ -147,6 +147,8 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.antialias = v >= 8.0f ? 3 : v >= 4.0f ? 2 : v >= 2.0f ? 1 : 0;
             } else if (w[0] == "fps_max") {
                 s.fps_max = v > 0.0f ? std::clamp(v, 0.1f, 1000.0f) : 0.0f; // engine.dll's bounds.
+            } else if (w[0] == "cl_showfps") {
+                s.show_fps = on;
             } else if (w[0] == "mat_vsync") {
                 s.vsync = on;
             } else if (w[0] == "mat_sharp_reflections") {
@@ -287,6 +289,7 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("default_fov", number(s.fov));
     cvar("mat_antialias", std::to_string(msaa_samples(s)));
     cvar("fps_max", number(s.fps_max));
+    cvar("cl_showfps", s.show_fps ? "1" : "0");
     cvar("mat_vsync", s.vsync ? "1" : "0");
     cvar("mat_sharp_reflections", s.sharp_reflections ? "1" : "0");
     cvar("mat_floor_reflections", s.floor_reflections ? "1" : "0");

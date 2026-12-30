@@ -300,7 +300,10 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(600, 76, "", "Lasting blood", s.lasting_blood),           // OpenBL's, a third column.
                 check(600, 100, "", "Dust in the light", s.dust_in_light),      // OpenBL's.
                 combo(600, 148, "", "Preset", s.graphics_preset,
-                      {"Very low", "Low", "Medium", "High"})};                  // OpenBL's: sets the Visual page at once.
+                      {"Very low", "Low", "Medium", "High"}),                  // OpenBL's: sets the Visual page at once.
+                check(600, 124, "", "Show FPS", s.show_fps),                   // OpenBL's: the rate atop the view.
+                combo(600, 220, "", "Renderer", s.graphics_backend,
+                      {"OpenGL ES", "Vulkan"})}; // OpenBL's: the next start's; Vulkan uses the system driver.
     }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),

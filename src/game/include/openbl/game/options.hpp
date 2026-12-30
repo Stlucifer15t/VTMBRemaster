@@ -72,6 +72,13 @@ struct Settings {
     // limiter", "300"; 0: none), chosen on the Video page (OpenBL's: the
     // original has no control for it and keeps it out of config.cfg).
     float fps_max = 300.0f;
+    // OpenBL's: the frame rate drawn atop the view (saved as cl_showfps; the
+    // original keeps the cvar but has no control for it).
+    bool show_fps = false;
+    // OpenBL's: the renderer the next start uses (0: OpenGL ES, 1: Vulkan).
+    // Kept in backend.txt beside gamedir.txt in the user folder, for it is
+    // read before any config.cfg is (the device is made first).
+    int graphics_backend = 0;
     // OpenBL's: vertical sync (saved as mat_vsync; the original syncs unless
     // started with -mat_novsync).
     bool vsync = true;

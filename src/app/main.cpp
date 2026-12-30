@@ -15027,6 +15027,9 @@ struct Display {
     // whether the run to come answers it.
     std::optional<std::string> changes_seen;
     bool changes_wait = false;
+    // What the kept window was made for (the renderer menu's change makes
+    // the run to come remake it).
+    std::optional<platform::GraphicsApi> window_api;
 };
 
 // One run: the game with one set of mods, from the mounting of its files to
@@ -15035,6 +15038,7 @@ struct Run {
     std::vector<std::string> playing;             // The arguments for the mods it plays.
     bool menu_shown = false;                      // It got as far as its main menu.
     std::optional<std::vector<std::string>> next; // Play: the arguments of the run to come.
+    bool fresh_display = false; // The run to come remakes the window and device (the renderer changed).
 };
 
 int run(const Options& given, Display& kept, Run& state) {
@@ -15049,10 +15053,27 @@ int run(const Options& given, Display& kept, Run& state) {
     }
     const bool window_kept = kept.window != nullptr; // From the run before, as its settings left it.
     if (options.backend.empty()) {
+        // The renderer menu's choice (backend.txt beside gamedir.txt in the
+        // user folder), else the platform's default (OpenGL ES on Android,
+        // Vulkan elsewhere).
+        std::ifstream in(platform::user_data_dir() / "backend.txt", std::ios::binary);
+        if (std::getline(in, options.backend)) {
+            while (!options.backend.empty() && (options.backend.back() == '\r' || options.backend.back() == ' ' ||
+                                                options.backend.back() == '\t')) {
+                options.backend.pop_back();
+            }
+        }
+        if (options.backend != "gles" && options.backend != "vulkan") {
+            options.backend.clear();
+        }
 #if defined(__ANDROID__)
-        options.backend = "gles";
+        if (options.backend.empty()) {
+            options.backend = "gles";
+        }
 #else
-        options.backend = "vulkan";
+        if (options.backend.empty()) {
+            options.backend = "vulkan";
+        }
 #endif
     }
     const bool use_gles = options.backend == "gles";
@@ -15066,10 +15087,19 @@ int run(const Options& given, Display& kept, Run& state) {
         throw std::runtime_error("--backend vulkan: this build has no Vulkan backend (OPENBL_RHI_VULKAN is off)");
     }
 #endif
+    const platform::GraphicsApi wanted_api =
+        use_gles ? platform::GraphicsApi::OpenGLES : platform::GraphicsApi::Vulkan;
+    if (kept.window && kept.window_api && *kept.window_api != wanted_api) {
+        // The renderer changed in the menu: a window is made for one API, so
+        // the next run makes the window and the device anew.
+        kept.device.reset();
+        kept.window.reset();
+    }
     if (!kept.window) {
         platform::WindowDesc wd{"VTMBRemastered", options.width, options.height};
-        wd.api = use_gles ? platform::GraphicsApi::OpenGLES : platform::GraphicsApi::Vulkan;
+        wd.api = wanted_api;
         kept.window = std::make_unique<platform::Window>(wd);
+        kept.window_api = wanted_api;
     }
     platform::Window& window = *kept.window;
     if (!kept.audio) {
@@ -15528,6 +15558,7 @@ int run(const Options& given, Display& kept, Run& state) {
         std::unique_ptr<ui::MainMenu> main_menu;
         bool menu_open = false;
         float menu_clock = 0.0f;
+        float fps_rate = 0.0f; // cl_showfps's smoothed rate (frames a second).
         audio::Mixer::Sound music = 0;
         std::optional<std::filesystem::path> last_save;
         // The load menu over the main menu, and where the saves are.
@@ -15590,6 +15621,9 @@ int run(const Options& given, Display& kept, Run& state) {
                 std::cout << "options: " << from.string() << "\n";
             }
         }
+        // The Renderer combo shows what this run uses (its choice is kept in
+        // backend.txt, not config.cfg: the device is made before any is read).
+        settings.graphics_backend = use_gles ? 0 : 1;
         g_bindings = &bindings;
         g_console = &console;
         auto save_config = [&]() {
@@ -17308,6 +17342,10 @@ int run(const Options& given, Display& kept, Run& state) {
                 frame_began = now;
             }
             run_time += dt;
+            // cl_showfps's rate, smoothed over about a third of a second.
+            if (dt > 0.0f) {
+                fps_rate = fps_rate == 0.0f ? 1.0f / dt : fps_rate + (1.0f / dt - fps_rate) * 0.1f;
+            }
             // Capture runs take only the input their options give (--hold,
             // --menu-clicks): keys typed into the window while it records
             // would change what it records.
@@ -17611,6 +17649,23 @@ int run(const Options& given, Display& kept, Run& state) {
                             }
                             apply_settings();
                             save_config();
+                            // The Renderer combo: kept in backend.txt for the
+                            // next start (Vulkan takes the system driver for
+                            // now, so an imported one is forgotten), and a
+                            // restart asked for.
+                            const bool want_gles = settings.graphics_backend == 0;
+                            if (want_gles != (options.backend == "gles")) {
+                                std::ofstream out(platform::user_data_dir() / "backend.txt", std::ios::binary);
+                                out << (want_gles ? "gles" : "vulkan") << "\n";
+                                if (!want_gles) {
+                                    std::error_code ec;
+                                    std::filesystem::remove(platform::user_data_dir() / "vulkan_driver.txt", ec);
+                                }
+                                ask("", "The renderer changes the next time\nVampire: Bloodlines starts.\nRestart now?", [&] {
+                                    state.fresh_display = true;
+                                    state.next = state.playing;
+                                });
+                            }
                             options_open = false;
                             break;
                         }
@@ -19559,6 +19614,18 @@ int run(const Options& given, Display& kept, Run& state) {
             const float aspect = static_cast<float>(device->frame_width()) / static_cast<float>(device->frame_height());
             bool record_later = false; // The map's draws, on the render thread.
             bool ui_later = false;     // The HUD's.
+            // cl_showfps: the frame rate atop the view, the menu's and the
+            // game's alike (recorded into the interface's own draw).
+            auto draw_fps = [&]() {
+                if (!settings.show_fps) {
+                    return;
+                }
+                if (const render::UiFont* font = ui_renderer->font("Default")) {
+                    char buf[24];
+                    std::snprintf(buf, sizeof buf, "%d fps", static_cast<int>(std::lround(fps_rate)));
+                    ui_renderer->text(*font, 8.0f, 8.0f, buf, render::UiColor{1.0f, 1.0f, 1.0f, 1.0f});
+                }
+            };
             if (menu_open && menu_scene) {
                 crash_phase("menu point");
                 const Profile::Scope menu_point("menu point");
@@ -19597,6 +19664,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
                 crash_phase("menu ui draw");
                 {
+                    draw_fps();
                     const Profile::Scope menu_ui_draw("menu ui draw");
                     ui_renderer->draw(*cmd);
                 }
@@ -20175,6 +20243,9 @@ int run(const Options& given, Display& kept, Run& state) {
             }
             {
                 // The rest of the frame, on the render thread.
+                if (ui_later) {
+                    draw_fps();
+                }
                 Scene* const recorded = record_later ? scene.get() : nullptr;
                 render::UiRenderer* const ui = ui_later ? ui_renderer.get() : nullptr;
                 rhi::Device* const d = device.get();
@@ -20345,6 +20416,13 @@ int main(int argc, char** argv) {
                 const int result = run(options, display, state);
                 if (!state.next) {
                     return result;
+                }
+                if (state.fresh_display) {
+                    // The renderer changed: the run to come makes its window
+                    // and device anew (Display keeps them across runs else).
+                    display.device.reset();
+                    display.window.reset();
+                    state.fresh_display = false;
                 }
             } catch (const std::exception& e) {
                 if (!before || state.menu_shown) {
