@@ -122,6 +122,26 @@ public:
     // a frame (Session::advance).
     void next_frame();
 
+    // BLSE compatibility: the community's script extender (by bbnng) lets
+    // mods subscribe to engine events and register console commands from
+    // Python. Its Windows DLL cannot run here, so the subset below is
+    // reimplemented natively: the host registers a `blse` module with
+    // version(), build_id() and build_edited() (both None), log(),
+    // console_print(), subscribe()/unsubscribe()/publish() and
+    // add_command(). Subscribers are called synchronously, in subscription
+    // order, as callable(topic, data) with data a string that may hold NUL
+    // bytes; one that raises is reported and skipped, and the rest still
+    // run. Commands added with add_command() run from the console under
+    // their name (case-insensitive) instead of as Python.
+    void blse_publish(std::string_view topic, std::string_view data);
+    // Runs a mod's BLSE scripts: every "blse/scripts/*.py" among `files`
+    // (the game filesystem's paths, so only enabled mods' scripts are
+    // listed), each in its own module "blsemod_<name>", as BLSE runs them
+    // at startup. One that raises is reported and skipped; the rest still
+    // run. Called by the session at start-up, before any map is entered:
+    // a BLSE script must not touch game objects at import time.
+    void load_blse_scripts(const std::vector<std::string>& files);
+
     struct Impl;
 
 private:

@@ -34,6 +34,24 @@ VTMBRemastered --mod-set "My game"                             # plays it
 
 <a id="folder-played"></a>**The folder played** is the last mod made for the original, that is, the last without a manifest: scripts know its name (`sys.moddir`), and its settings and saves count. An add-on with a [manifest](#the-manifest) played over it does not take its place. If all have manifests, it is the last one. Code: `GameFileSystem::played_dir`.
 
+## BLSE Python compatibility
+
+Place trusted Python 2.1 scripts directly in `mods/MyMod/blse/scripts/` in the user folder and enable **MyMod** in Mods. Scripts run once per game session in mod order, then alphabetically within a mod. If two mods use the same script path, the later mod wins. Give scripts unique names. Each runs in its own `blsemod_<name>` module.
+
+```python
+import blse
+
+def on_level(topic, data):
+    name, previous, landmark, loaded = data.split('\0')
+    blse.console_print('Entered ' + name)
+
+blse.subscribe('blse.level_init', on_level)
+```
+
+OpenBL implements a subset of the [BLSE Python API](https://github.com/bbnng/bloodlines-script-extender/tree/main/docs/python): `subscribe`, `unsubscribe`, `publish`, `add_command`, `log`, `console_print`, `version`, `build_id` and `build_edited`. The last two return `None`. Built-in console commands take priority. `log` uses the game's script output. `blse.level_change` reports a successful destination and landmark separated by a NUL byte before `blse.level_shutdown`. `blse.level_init` runs after setup or restoration of the active level. The final field is `'1'` for a loaded save and `'0'` otherwise.
+
+Windows DLL plugins, additional BLSE functions and other automatic events are unsupported. Check the mod's dependencies, including any required Unofficial Patch version.
+
 ## Changes while playing
 
 A game started with `--take-changes FILE`, as [the mod editor's](MOD_EDITOR.md#playing) *Play* starts it, takes what changes in its mods' folders while it runs. The console's `mods_reload` does the same in any game, for changes made with other programs.

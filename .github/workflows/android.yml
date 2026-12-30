@@ -302,6 +302,12 @@ jobs:
       - name: Build the renderer and the two programs
         run: cmake --build build/desktop --target openbl_rhi openbl_render VTMBRemastered openbl-cli 2>&1 | tee -a ci.log
 
+      - name: Run script and model regression tests without game data
+        run: |
+          set -o pipefail
+          cmake --build build/desktop --target openbl_bridge_tests 2>&1 | tee -a ci.log
+          build/desktop/tests/openbl_bridge_tests --test-case='BLSE:*' 2>&1 | tee -a ci.log
+
       # The backends are chosen by which sources go into openbl_rhi
       # (src/rhi/CMakeLists.txt), so the objects are the evidence.
       - name: The default build still has the Vulkan backend

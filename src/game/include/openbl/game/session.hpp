@@ -217,7 +217,10 @@ private:
     Map* find(std::string_view name);
     // `saved`: the state it is about to be given, a save's (World::arrange_for_save).
     Map& load(std::string_view name, const formats::KvNode* saved = nullptr);
-    void enter(Map& map); // Binds the scripts and imports the level script.
+    void enter(Map& map);
+    void announce_level(bool loaded, std::string_view old_map = {}, std::string_view landmark = {});
+    void shutdown_level();
+    bool announced_ = false;
     // The level script's own function for the map, "<map>_patch()", once
     // the map is as it is to be (LevelInitPostEntity, vampire.dll
     // 0x1019a7a5), each time it is entered or loaded.

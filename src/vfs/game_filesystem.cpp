@@ -216,6 +216,10 @@ std::size_t GameFileSystem::played_mod() const {
 void GameFileSystem::mount(Folder folder, std::size_t mod, bool hide_user_files) {
     const auto place = [&](const std::string& path, Resolved file) {
         file.mod = mod;
+        if (mod != kGame && path.starts_with("blse/scripts/") && path.ends_with(".py") &&
+            path.find('/', 13) == std::string::npos) {
+            blse_paths_[path] = mod;
+        }
         if (mod != kGame && path.starts_with("patches/")) {
             // A map's entities: patches/maps/<map>.ent for maps/<map>.bsp; its
             // static props: patches/maps/<map>.props.
@@ -613,24 +617,51 @@ std::vector<GameFileSystem::Conflict> GameFileSystem::conflicts() const {
 
 std::shared_ptr<const formats::MdlFile> GameFileSystem::model(std::string_view path) const {
     std::string key = formats::normalize_game_path(path);
-    {
-        std::lock_guard lock(models_mutex_);
-        if (const auto it = models_.find(key); it != models_.end()) {
-            return it->second;
-        }
+    std::unique_lock lock(models_mutex_);
+    if (const auto it = models_.find(key); it != models_.end()) {
+        return it->second;
     }
-    // Parsed outside the lock: two threads asking at once may both parse
-    // it, and the first one kept is everyone's.
-    std::shared_ptr<const formats::MdlFile> file;
-    if (const auto data = read(key)) {
-        try {
-            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
-        } catch (const formats::FormatError& e) {
-            std::fprintf(stderr, "model %s: %s\n", key.c_str(), e.what());
-        }
+    if (const auto it = loading_models_.find(key); it != loading_models_.end()) {
+        auto pending = it->second;
+        lock.unlock();
+        return pending.get(); // Holds the result even if trim_models runs.
     }
-    std::lock_guard lock(models_mutex_);
-    return models_.try_emplace(std::move(key), std::move(file)).first->second;
+    std::promise<Model> result;
+    loading_models_.emplace(key, result.get_future().share());
+    lock.unlock();
+    Model file;
+    try {
+        if (const auto data = read(key)) {
+            try {
+                file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
+            } catch (const formats::FormatError& e) {
+                std::fprintf(stderr, "model %s: %s\n", key.c_str(), e.what());
+            }
+        }
+        lock.lock();
+        models_.emplace(key, file);
+    } catch (...) {
+        if (!lock.owns_lock()) {
+            lock.lock();
+        }
+        loading_models_.erase(key);
+        result.set_exception(std::current_exception());
+        throw;
+    }
+    loading_models_.erase(key);
+    result.set_value(file);
+    return file;
+}
+
+std::vector<std::string> GameFileSystem::blse_scripts() const {
+    std::vector<std::string> paths;
+    for (const auto& entry : blse_paths_) {
+        paths.push_back(entry.first);
+    }
+    std::stable_sort(paths.begin(), paths.end(), [&](const auto& a, const auto& b) {
+        return blse_paths_.at(a) < blse_paths_.at(b);
+    });
+    return paths;
 }
 
 void GameFileSystem::trim_models() const {

@@ -734,3 +734,33 @@ TEST_CASE("Python host: the game's level scripts load, and every map's statement
     }
     std::cout << "\n";
 }
+
+TEST_CASE("BLSE: startup, callbacks, binary payloads and console commands") {
+    Files files;
+    files.files["blse/scripts/bad.py"] = "raise SystemExit\n";
+    files.files["blse/scripts/demo.py"] = R"(
+import blse
+seen = []
+def bad(topic, data):
+    raise ValueError, 'failed subscriber'
+def record(topic, data):
+    seen.append((topic, data))
+    blse.unsubscribe(token)
+first = blse.subscribe('custom', bad)
+token = blse.subscribe('custom', record)
+blse.add_command('demo', record, 'test command')
+)";
+    std::string output;
+    PythonHost host(files.reader(), [&](std::string_view text) { output += text; });
+    host.load_blse_scripts({"blse/scripts/bad.py", "blse/scripts/demo.py"});
+    REQUIRE(host.exec("import blse, blsemod_demo"));
+    CHECK(host.test("blse.build_id() is None and blse.build_edited() is None").value_or(false));
+    host.blse_publish("custom", std::string_view("a\0b", 3));
+    CHECK(host.stats().errors == 2);
+    CHECK(host.test("blse.unsubscribe(blsemod_demo.first) == 1").value_or(false));
+    REQUIRE(host.exec("blse.publish('custom')"));
+    REQUIRE(host.exec_console("Demo  two words"));
+    CHECK(host.test("blsemod_demo.seen == [('custom', 'a\\0b'), ('Demo', 'two words')]").value_or(false));
+    REQUIRE(host.exec("blse.subscribe('more', blsemod_demo.record)\nblse.publish('more', 'x\\0y')"));
+    CHECK(host.test("blsemod_demo.seen[-1] == ('more', 'x\\0y')").value_or(false));
+}

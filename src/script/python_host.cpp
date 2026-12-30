@@ -50,8 +50,20 @@ struct PythonHost::Impl {
     PyObject* character_class = nullptr;
     std::uint64_t frame = 0; // next_frame()'s count, for OneOfSet.
 
+    // BLSE subscriptions and commands (see python_host.hpp): callables are
+    // held with a reference each.
+    struct BlseSubscription {
+        long token = 0;
+        std::string topic;
+        PyObject* callable = nullptr;
+    };
+    std::vector<BlseSubscription> blse_subscriptions;
+    long next_blse_token = 1;
+    std::map<std::string, PyObject*> blse_commands; // By lowercased name.
+
     void write(std::string_view text) const { output(text); }
     void report_error(std::string_view what);
+    void blse_deliver(const std::string& topic, const std::string& data);
     void clear_entities();
     int load_from(const std::string& dir, const std::string& name, const std::string& full_name, bool package);
     int load_module(const std::string& name);
@@ -1596,6 +1608,121 @@ PyObject* vampire_SquadSeesPlayer(PyObject*, PyObject* args) {
     return PyInt_FromLong(sees(world->ids_of<sim::Npc>()) || sees(world->ids_of<sim::NpcCamera>()) ? 1 : 0);
 }
 
+// ---------------------------------------------------------------------------
+// The `blse` module: the subset of the community script extender's Python
+// API that its mods use (docs in python_host.hpp). Everything delivers
+// through Impl::blse_deliver, so the engine (Session) and scripts publish
+// the same way.
+
+PyObject* blse_version(PyObject*, PyObject* args) {
+    return PyArg_ParseTuple(args, cs(":version")) ? PyString_FromString(cs("openbl-0.1")) : nullptr;
+}
+
+PyObject* blse_unknown(PyObject*, PyObject* args) {
+    return PyArg_ParseTuple(args, cs("")) ? none() : nullptr;
+}
+
+PyObject* blse_log(PyObject*, PyObject* args) {
+    char* message = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:log"), &message)) {
+        return nullptr;
+    }
+    g_host->write("[blse] " + std::string(message) + "\n");
+    return none();
+}
+
+PyObject* blse_console_print(PyObject*, PyObject* args) {
+    char* message = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:console_print"), &message)) {
+        return nullptr;
+    }
+    g_host->write(std::string(message) + "\n");
+    return none();
+}
+
+PyObject* blse_subscribe(PyObject*, PyObject* args) {
+    char* topic = nullptr;
+    PyObject* callable = nullptr;
+    if (!PyArg_ParseTuple(args, cs("sO:subscribe"), &topic, &callable)) {
+        return nullptr;
+    }
+    if (!PyCallable_Check(callable)) {
+        PyErr_SetString(PyExc_TypeError, cs("subscribe needs a callable"));
+        return nullptr;
+    }
+    const long token = g_host->next_blse_token++;
+    Py_INCREF(callable);
+    g_host->blse_subscriptions.push_back({token, topic, callable});
+    return PyInt_FromLong(token);
+}
+
+PyObject* blse_unsubscribe(PyObject*, PyObject* args) {
+    long token = 0;
+    if (!PyArg_ParseTuple(args, cs("l:unsubscribe"), &token)) {
+        return nullptr;
+    }
+    for (auto it = g_host->blse_subscriptions.begin(); it != g_host->blse_subscriptions.end(); ++it) {
+        if (it->token == token) {
+            PyObject* removed = it->callable;
+            g_host->blse_subscriptions.erase(it);
+            Py_DECREF(removed);
+            return PyInt_FromLong(1);
+        }
+    }
+    return PyInt_FromLong(0);
+}
+
+PyObject* blse_publish(PyObject*, PyObject* args) {
+    char* topic = nullptr;
+    char* data = nullptr;
+    int topic_size = 0;
+    int data_size = 0;
+    if (!PyArg_ParseTuple(args, cs("s#|s#:publish"), &topic, &topic_size, &data, &data_size)) {
+        return nullptr;
+    }
+    g_host->blse_deliver(std::string(topic, static_cast<std::size_t>(topic_size)),
+                         data ? std::string(data, static_cast<std::size_t>(data_size)) : std::string());
+    return none();
+}
+
+PyObject* blse_add_command(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    PyObject* callable = nullptr;
+    char* help = nullptr;
+    if (!PyArg_ParseTuple(args, cs("sO|s:add_command"), &name, &callable, &help)) {
+        return nullptr;
+    }
+    if (!PyCallable_Check(callable)) {
+        PyErr_SetString(PyExc_TypeError, cs("add_command needs a callable"));
+        return nullptr;
+    }
+    std::string key(name);
+    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    Py_INCREF(callable);
+    if (auto it = g_host->blse_commands.find(key); it != g_host->blse_commands.end()) {
+        PyObject* previous = std::exchange(it->second, callable);
+        Py_DECREF(previous);
+    } else {
+        g_host->blse_commands.emplace(std::move(key), callable);
+    }
+    return PyInt_FromLong(1);
+}
+
+PyMethodDef blse_functions[] = {
+    {cs("version"), blse_version, METH_VARARGS, cs("version() -> this runtime's version string")},
+    {cs("build_id"), blse_unknown, METH_VARARGS, cs("build_id() -> None")},
+    {cs("build_edited"), blse_unknown, METH_VARARGS, cs("build_edited() -> None")},
+    {cs("log"), blse_log, METH_VARARGS, cs("log(message): writes '[blse] message' to the output")},
+    {cs("console_print"), blse_console_print, METH_VARARGS, cs("console_print(text): prints text to the console")},
+    {cs("subscribe"), blse_subscribe, METH_VARARGS,
+     cs("subscribe(topic, callable) -> token: callable(topic, data) per message on topic")},
+    {cs("unsubscribe"), blse_unsubscribe, METH_VARARGS, cs("unsubscribe(token) -> 1 if removed, else 0")},
+    {cs("publish"), blse_publish, METH_VARARGS, cs("publish(topic[, data]): delivers data to subscribers now")},
+    {cs("add_command"), blse_add_command, METH_VARARGS,
+     cs("add_command(name, callable[, help]) -> 1: callable(name, args) when typed in the console")},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 PyMethodDef vampire_functions[] = {
     {cs("FindEntityByName"), vampire_FindEntityByName, METH_VARARGS,
      cs("FindEntityByName(name) -> the entity so named, or None")},
@@ -1845,6 +1972,43 @@ int PythonHost::Impl::load_submodule(const std::string& parent_name, const std::
     return 0;
 }
 
+void PythonHost::Impl::blse_deliver(const std::string& topic, const std::string& data) {
+    // The matching callables, held for the delivery: a subscriber may
+    // subscribe or unsubscribe while it runs.
+    std::vector<PyObject*> callables;
+    for (const BlseSubscription& sub : blse_subscriptions) {
+        if (sub.topic == topic) {
+            Py_INCREF(sub.callable);
+            callables.push_back(sub.callable);
+        }
+    }
+    if (callables.empty()) {
+        return;
+    }
+    PyObject* topic_text = PyString_FromStringAndSize(topic.data(), static_cast<int>(topic.size()));
+    PyObject* data_text = PyString_FromStringAndSize(data.data(), static_cast<int>(data.size()));
+    PyObject* args = (topic_text && data_text) ? Py_BuildValue(cs("(OO)"), topic_text, data_text) : nullptr;
+    Py_XDECREF(topic_text);
+    Py_XDECREF(data_text);
+    if (!args) {
+        for (PyObject* callable : callables) {
+            Py_DECREF(callable);
+        }
+        report_error("blse publish");
+        return;
+    }
+    for (PyObject* callable : callables) {
+        if (PyObject* result = PyObject_CallObject(callable, args)) {
+            Py_DECREF(result);
+        } else {
+            // One mod's error must not stop the others (or the game).
+            report_error("blse subscriber for '" + topic + "'");
+        }
+        Py_DECREF(callable);
+    }
+    Py_XDECREF(args);
+}
+
 void PythonHost::Impl::report_error(std::string_view what) {
     ++stats.errors;
     write("Python error in " + std::string(what) + ":\n");
@@ -1923,6 +2087,9 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
 
     PyObject* vampire = Py_InitModule4(cs("vampire"), vampire_functions,
                                        cs("The engine's functions for game scripts."), nullptr, PYTHON_API_VERSION);
+    Py_InitModule4(cs("blse"), blse_functions,
+                                    cs("BLSE-compatible events and commands for mods (native subset)."), nullptr,
+                                    PYTHON_API_VERSION);
     for (const bool commands : {true, false}) {
         auto* console = PyObject_NEW(ConsoleObject, &ConsoleType);
         console->commands = commands;
@@ -1959,6 +2126,14 @@ PythonHost::PythonHost(FileReader read, OutputSink output, const std::string& mo
 
 PythonHost::~PythonHost() {
     impl_->clear_entities();
+    for (const Impl::BlseSubscription& sub : impl_->blse_subscriptions) {
+        Py_DECREF(sub.callable);
+    }
+    impl_->blse_subscriptions.clear();
+    for (const auto& [name, callable] : impl_->blse_commands) {
+        Py_DECREF(callable);
+    }
+    impl_->blse_commands.clear();
     Py_XDECREF(impl_->builtin_import);
     Py_XDECREF(impl_->character_class);
     impl_->builtin_import = nullptr;
@@ -1983,6 +2158,42 @@ bool PythonHost::load_level(std::string_view name) {
         impl_->search_path.push_back(dir);
     }
     return exec("from " + std::string(name) + " import *");
+}
+
+void PythonHost::blse_publish(std::string_view topic, std::string_view data) {
+    impl_->blse_deliver(std::string(topic), std::string(data));
+}
+
+void PythonHost::load_blse_scripts(const std::vector<std::string>& files) {
+    constexpr std::string_view kFolder = "blse/scripts/";
+    for (const std::string& path : files) {
+        if (!path.ends_with(".py")) {
+            continue;
+        }
+        if (!path.starts_with(kFolder)) {
+            continue;
+        }
+        const std::string file = path.substr(kFolder.size());
+        if (file.find('/') != std::string::npos) {
+            continue; // Only the folder's own scripts, not subfolders'.
+        }
+        const std::string dir = path.substr(0, kFolder.size() - 1);
+        std::string module = "blsemod_";
+        for (const char c : file.substr(0, file.size() - 3)) {
+            module += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+        }
+        const std::string base = module;
+        for (int suffix = 2; module_loaded(module); ++suffix) {
+            module = base + "_" + std::to_string(suffix);
+        }
+        const std::string stem = file.substr(0, file.size() - 3);
+        if (impl_->load_from(dir, stem, module, false) < 0) {
+            impl_->report_error("blse script '" + path + "'");
+            // The half-run module must not be importable as if it loaded.
+            PyDict_DelItemString(PyImport_GetModuleDict(), cs(module.c_str()));
+            PyErr_Clear();
+        }
+    }
 }
 
 void PythonHost::run(std::string_view statement, const sim::ScriptContext&) {
@@ -2014,6 +2225,40 @@ bool PythonHost::exec_single(std::string_view source) {
 }
 
 bool PythonHost::exec_console(std::string_view source) {
+    // A BLSE mod's command (add_command) runs as itself, not as Python.
+    {
+        const std::string line(source);
+        const std::size_t begin = line.find_first_not_of(" \t");
+        if (begin != std::string::npos) {
+            const std::size_t split = line.find_first_of(" \t", begin);
+            std::string name = line.substr(begin, split == std::string::npos ? std::string::npos : split - begin);
+            std::string key = name;
+            std::transform(key.begin(), key.end(), key.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (const auto it = impl_->blse_commands.find(key); it != impl_->blse_commands.end()) {
+                ++impl_->stats.statements;
+                std::string args;
+                if (split != std::string::npos) {
+                    const std::size_t arg_begin = line.find_first_not_of(" \t", split);
+                    if (arg_begin != std::string::npos) {
+                        args = line.substr(arg_begin);
+                    }
+                }
+                PyObject* call_args = Py_BuildValue(cs("(ss)"), name.c_str(), args.c_str());
+                PyObject* callback = it->second;
+                Py_INCREF(callback);
+                PyObject* result = call_args ? PyObject_CallObject(callback, call_args) : nullptr;
+                Py_DECREF(callback);
+                Py_XDECREF(call_args);
+                if (!result) {
+                    impl_->report_error("blse command '" + name + "'");
+                    return false;
+                }
+                Py_DECREF(result);
+                return true;
+            }
+        }
+    }
     ++impl_->stats.statements;
     PyObject* result =
         PyRun_String(cs(unix_lines(source).c_str()), Py_single_input, impl_->main_dict, impl_->main_dict);

@@ -2838,6 +2838,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
             }
             const std::size_t families = std::max<std::size_t>(1, mdl->skin_families.size());
             model->skins.resize(families);
+            detail::ModelMaterials material_name(assets_, *mdl);
             for (std::size_t f = 0; f < families; ++f) {
                 for (const MeshRange& r : ranges) {
                     Mesh mesh;
@@ -2850,7 +2851,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     mesh.part = r.part;
                     mesh.choice = r.choice;
                     mesh.material =
-                        &materials_.material(detail::model_material_name(assets_, *mdl, mdl->texture_for(r.material, f)));
+                        &materials_.material(material_name(mdl->texture_for(r.material, f)));
                     if (mesh.material->skip) {
                         continue;
                     }

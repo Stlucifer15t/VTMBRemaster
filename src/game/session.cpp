@@ -49,9 +49,13 @@ Session::Session(const vfs::GameFileSystem& files, SessionOptions options)
     scripts_ = std::make_unique<script::PythonHost>(script::read_from(files_), options_.output,
                                                     files_.played_folder(),
                                                     options_.script_files ? options_.script_files() : nullptr);
+    // BLSE mods' Python scripts, at start-up as the extender runs them
+    // (only enabled mods' files are listed).
+    scripts_->load_blse_scripts(files_.blse_scripts());
 }
 
 Session::~Session() {
+    shutdown_level();
     scripts_->bind(nullptr);
 }
 
@@ -140,6 +144,23 @@ void Session::enter(Map& map) {
     }
 }
 
+void Session::shutdown_level() {
+    if (std::exchange(announced_, false)) {
+        scripts_->blse_publish("blse.level_shutdown", "");
+    }
+}
+
+void Session::announce_level(bool loaded, std::string_view old_map, std::string_view landmark) {
+    announced_ = true;
+    std::string data = current_->name + '\0';
+    data += old_map;
+    data += '\0';
+    data += landmark;
+    data += '\0';
+    data += loaded ? '1' : '0';
+    scripts_->blse_publish("blse.level_init", data);
+}
+
 void Session::patch(const Map& map) {
     if (map.world->entity(0)->value("levelscript").empty()) {
         return;
@@ -157,6 +178,7 @@ void Session::start(std::string_view name) {
 
 void Session::start(std::string_view name, sim::Character character) {
     play_time_ = 0;
+    shutdown_level();
     scripts_->bind(nullptr);
     current_ = nullptr;
     maps_.clear();
@@ -172,6 +194,7 @@ void Session::start(std::string_view name, sim::Character character) {
         sim::auto_level(*c);
     }
     patch(map);
+    announce_level(false);
 }
 
 void Session::give_player_character(sim::Character character) {
@@ -833,6 +856,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
 
+    shutdown_level();
     scripts_->bind(nullptr);
     current_ = nullptr;
     dialogue_.reset();
@@ -861,6 +885,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
     patch(m);
+    announce_level(true);
     return view;
 }
 
@@ -912,6 +937,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     if (!maps || current.empty()) {
         throw std::runtime_error("OpenBL save without maps");
     }
+    shutdown_level();
     scripts_->bind(nullptr);
     current_ = nullptr;
     dialogue_.reset();
@@ -951,6 +977,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     // Restored as a loaded game, not a level change: logic_auto fires
     // OnMapLoad only with spawnflag 2, switches keep their state.
     now->world->revisit(false);
+    announce_level(true);
     return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
 }
 
@@ -1307,6 +1334,9 @@ bool Session::change_level() {
             return false;
         }
     }
+    const std::string previous = current_->name;
+    scripts_->blse_publish("blse.level_change", to->name + '\0' + change->landmark);
+    shutdown_level();
     enter(*to);
     // A map first entered since an original save was loaded comes back as
     // the save has it (load_save), its queued events once the player is in.
@@ -1333,6 +1363,7 @@ bool Session::change_level() {
         queue_saved_events(*to->world, *state, ids, loaded_);
     }
     patch(*to);
+    announce_level(false, previous, change->landmark);
     ++level_changes_;
     return true;
 }

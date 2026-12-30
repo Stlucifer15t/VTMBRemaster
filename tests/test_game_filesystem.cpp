@@ -156,3 +156,19 @@ TEST_CASE("GameFileSystem: a mod's saves, settings and native code") {
     CHECK(gfs.native_code()[0].filename() == "vampire.dll");
     CHECK(gfs.native_code()[1].filename() == "fix.VTM");
 }
+
+TEST_CASE("BLSE: only enabled mods contribute startup scripts in mount order") {
+    TempDir tmp;
+    const auto root = tmp.path();
+    std::filesystem::create_directories(root / "Vampire");
+    formats::write_vpk(root / "Vampire" / "pack000.vpk", {});
+    for (const char* file : {"Vampire/blse/scripts/base.py", "One/blse/scripts/Z.py", "One/blse/scripts/a.py",
+                             "One/blse/scripts/nested/ignored.py", "Two/blse/scripts/a.py", "Off/blse/scripts/off.py"}) {
+        write_raw(root / file, bytes(file));
+    }
+    CHECK(vfs::GameFileSystem(root).blse_scripts().empty());
+    const vfs::GameFileSystem fs(root, {"One", "Two"});
+    const std::vector<std::string> expected{"blse/scripts/z.py", "blse/scripts/a.py"};
+    CHECK(fs.blse_scripts() == expected);
+    CHECK(fs.read(expected.back()) == bytes("Two/blse/scripts/a.py"));
+}

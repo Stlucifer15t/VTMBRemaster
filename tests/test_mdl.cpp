@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <future>
+#include "../src/render/model_materials.hpp"
 
 using namespace openbl;
 using namespace openbl::formats;
@@ -1094,4 +1096,35 @@ TEST_CASE("MDL integration: every model in the real install loads") {
     CHECK(non_unit == 0);
     CHECK(models > 4000);
     CHECK(vtx_files >= 2 * models - 1);
+}
+
+TEST_CASE("BLSE: concurrent model requests share a result across trim and material searches") {
+    test::TempDir tmp;
+    const auto dir = tmp.path() / "Vampire";
+    std::filesystem::create_directories(dir);
+    write_vpk(dir / "pack000.vpk", {});
+    test::write_raw(dir / "models/tri.mdl", build_mdl(MdlVertexFormat::Float));
+    vfs::GameFileSystem fs(tmp.path());
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    std::vector<std::future<std::shared_ptr<const MdlFile>>> loads;
+    for (int i = 0; i < 6; ++i) {
+        loads.push_back(std::async(std::launch::async, [&, gate] {
+            gate.wait();
+            return fs.model("MODELS/tri.mdl");
+        }));
+    }
+    start.set_value();
+    auto model = loads.front().get();
+    REQUIRE(model);
+    fs.trim_models();
+    for (std::size_t i = 1; i < loads.size(); ++i) {
+        CHECK(loads[i].get() == model);
+    }
+    const render::AssetSource assets(fs);
+    render::detail::ModelMaterials names(assets, *model);
+    CHECK(names(0) == "models/test/tri_skin");
+    CHECK(names(-1).empty());
+    CHECK(names(1).empty());
+    CHECK(names(0) == "models/test/tri_skin");
 }

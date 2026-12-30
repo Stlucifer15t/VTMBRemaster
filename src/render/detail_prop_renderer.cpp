@@ -68,6 +68,7 @@ std::optional<ModelData> load(const AssetSource& assets, const std::string& path
         throw formats::FormatError("mdl/vtx mismatch");
     }
     ModelData out;
+    detail::ModelMaterials material_name(assets, mdl);
     for (std::size_t b = 0; b < mdl.body_parts.size(); ++b) {
         const auto& part = mdl.body_parts[b];
         if (part.models.empty() || vtx.body_parts[b].models.empty() || vtx.body_parts[b].models[0].lods.empty()) {
@@ -87,7 +88,7 @@ std::optional<ModelData> load(const AssetSource& assets, const std::string& path
                 mesh.indices.push_back(base + mo.meshes[me].vertex_offset + t);
             }
             if (!mesh.indices.empty()) {
-                out.materials.push_back(detail::model_material_name(assets, mdl, mesh.texture));
+                out.materials.push_back(material_name(mesh.texture));
                 out.meshes.push_back(std::move(mesh));
             }
         }

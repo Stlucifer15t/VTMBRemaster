@@ -5,6 +5,7 @@
 #include "openbl/vfs/mods.hpp"
 
 #include <atomic>
+#include <future>
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -92,6 +93,7 @@ public:
 
     // All resolvable file paths (normalized), sorted.
     std::vector<std::string> list_files() const;
+    std::vector<std::string> blse_scripts() const;
     bool is_directory(std::string_view path) const;
 
     // Number of (path, lower-priority source) pairs hidden by a higher-priority source.
@@ -208,6 +210,12 @@ private:
     mutable std::atomic<bool> any_fresh_ = false;
     mutable std::mutex models_mutex_;
     mutable std::unordered_map<std::string, std::shared_ptr<const formats::MdlFile>> models_;
+    // Models being parsed right now, by key: threads asking for one of these
+    // wait for its parse instead of parsing it again (a map's props are
+    // built by several workers at once, and a parse is not cheap).
+    using Model = std::shared_ptr<const formats::MdlFile>;
+    mutable std::unordered_map<std::string, std::shared_future<Model>> loading_models_;
+    std::map<std::string, std::size_t> blse_paths_;
 };
 
 } // namespace openbl::vfs
