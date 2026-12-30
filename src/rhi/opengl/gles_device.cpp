@@ -2225,6 +2225,7 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     // binding; avoid querying and restoring the last material texture.
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(slot));
+    shader_data_slot_ = slot; // A fresh upload also changes the live binding on unit zero.
     const auto* base = static_cast<const std::uint8_t*>(data);
     if (size != padded) {
         data_scratch_.resize(padded);
