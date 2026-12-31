@@ -453,6 +453,7 @@ public:
     void clear_depth() override;
     void copy_to_cube_face(const RenderTarget& source, const Texture& cube, std::uint32_t face) override;
     void generate_mips(const Texture& texture) override;
+    void gpu_checkpoint(const char* label) override;
 
     // Frame state, set by GlesDevice::begin_frame/end_frame.
     void reset_frame();
@@ -759,7 +760,15 @@ private:
         GLuint id = 0;
         std::uint64_t frame = 0;
         bool active = false;
+        std::uint64_t disjoint_epoch = 0;
+        std::uint64_t frame_disjoint_epoch = 0;
         static constexpr GLenum elapsed = 0x88BF, disjoint = 0x8FBB;
+        GLint check_disjoint() {
+            GLint invalid = 0;
+            glGetIntegerv(disjoint, &invalid);
+            if (invalid) ++disjoint_epoch;
+            return invalid;
+        }
         void init() {
             using platform::GlesContext;
             generate = reinterpret_cast<decltype(generate)>(GlesContext::load("glGenQueriesEXT"));
@@ -779,18 +788,77 @@ private:
                 if (!ready) return;
                 GLuint64 ns = 0;
                 result(id, GL_QUERY_RESULT, &ns);
-                glGetIntegerv(disjoint, &invalid);
-                if (!invalid) std::cout << "gles: gpu frame=" << frame << " elapsed_ms=" << ns / 1e6 << '\n';
+                invalid = check_disjoint();
+                if (!invalid && frame_disjoint_epoch == disjoint_epoch)
+                    std::cout << "gles: gpu frame=" << frame << " elapsed_ms=" << ns / 1e6 << '\n';
                 frame = 0;
             }
             if (!frame && current % 60 == 0) {
-                glGetIntegerv(disjoint, &invalid);
+                invalid = check_disjoint();
+                frame_disjoint_epoch = disjoint_epoch;
                 begin(elapsed, id);
                 frame = current;
                 active = true;
             }
         }
     } gpu_timer_;
+    // Timestamp checkpoints do not nest elapsed queries or wait for results.
+    // One bounded sample in flight, every 300 frames; no explicit flush/finish.
+    struct GpuPassTimer {
+        static constexpr std::size_t capacity = 96;
+        void (*counter)(GLuint, GLenum) = nullptr;
+        std::array<GLuint, capacity> ids{};
+        std::array<std::string, capacity> labels{};
+        std::size_t count = 0;
+        std::uint64_t frame = 0;
+        std::uint64_t disjoint_epoch = 0;
+        bool active = false;
+        static constexpr GLenum timestamp = 0x8E28;
+        void init(GpuTimer& timer) {
+            if (!timer.id) return;
+            using platform::GlesContext;
+            counter = reinterpret_cast<decltype(counter)>(GlesContext::load("glQueryCounterEXT"));
+            auto query = reinterpret_cast<void (*)(GLenum, GLenum, GLint*)>(GlesContext::load("glGetQueryivEXT"));
+            GLint bits = 0;
+            if (counter && query) query(timestamp, 0x8864 /* GL_QUERY_COUNTER_BITS_EXT */, &bits);
+            if (bits <= 0) { counter = nullptr; return; }
+            timer.generate(static_cast<GLsizei>(capacity), ids.data());
+        }
+        void mark(const char* label) {
+            if (!active || count == capacity) return;
+            labels[count] = label;
+            counter(ids[count++], timestamp);
+        }
+        void sample(GpuTimer& timer, std::uint64_t current) {
+            if (!counter) return;
+            if (frame && current >= frame + 3) {
+                GLuint ready = 0;
+                timer.get(ids[count - 1], GL_QUERY_RESULT_AVAILABLE, &ready);
+                if (!ready) return;
+                timer.check_disjoint();
+                std::array<GLuint64, capacity> times{};
+                for (std::size_t i = 0; i < count; ++i) timer.result(ids[i], GL_QUERY_RESULT, &times[i]);
+                timer.check_disjoint();
+                if (disjoint_epoch == timer.disjoint_epoch) {
+                    for (std::size_t i = 1; i < count; ++i) {
+                        if (times[i] >= times[i - 1])
+                            std::cout << "gles: gpu pass frame=" << frame << " label=" << labels[i]
+                                      << " elapsed_ms=" << (times[i] - times[i - 1]) / 1e6 << '\n';
+                    }
+                }
+                frame = 0;
+                count = 0;
+            }
+            if (!frame && current % 300 == 0) {
+                timer.check_disjoint();
+                disjoint_epoch = timer.disjoint_epoch;
+                frame = current;
+                active = true;
+                mark("frame begin");
+            }
+        }
+    } gpu_pass_timer_;
+    friend class GlesCommandList;
     static constexpr std::uint32_t kShaderDataRows = 16; // 1024 texels x 16 B x 16 rows = 256 KB.
     std::array<GLuint, kShaderDataSlots> shader_data_texs_{};
     GLuint shader_data_ubo_ = 0;
@@ -1075,6 +1143,8 @@ GlesDevice::GlesDevice(platform::Window& window, const GlesOptions& options) : c
 GlesDevice::~GlesDevice() {
     if (gpu_timer_.active) gpu_timer_.end(GpuTimer::elapsed);
     if (gpu_timer_.id) gpu_timer_.destroy(1, &gpu_timer_.id);
+    if (gpu_pass_timer_.counter)
+        gpu_timer_.destroy(static_cast<GLsizei>(GpuPassTimer::capacity), gpu_pass_timer_.ids.data());
     glFinish();
     gamma_pipeline_.reset();
     gamma_sampler_.reset();
@@ -1106,7 +1176,10 @@ void GlesDevice::query_capabilities() {
     has_s3tc_ = has("GL_EXT_texture_compression_s3tc");
     has_astc_ldr_ = has("GL_KHR_texture_compression_astc_ldr") || has("GL_OES_texture_compression_astc");
     has_anisotropic_ = has("GL_EXT_texture_filter_anisotropic");
-    if (has("GL_EXT_disjoint_timer_query")) gpu_timer_.init();
+    if (has("GL_EXT_disjoint_timer_query")) {
+        gpu_timer_.init();
+        gpu_pass_timer_.init(gpu_timer_);
+    }
     std::cout << "gles has GL_EXT_texture_format_BGRA8888: " << (has_bgra_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_color_buffer_float: " << (has_color_buffer_float_ ? "yes" : "no") << "\n";
     std::cout << "gles has GL_EXT_texture_compression_s3tc: " << (has_s3tc_ ? "yes" : "no") << "\n";
@@ -1650,6 +1723,7 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
     }
     list_.reset_frame();
     gpu_timer_.sample(frames_ + 1);
+    gpu_pass_timer_.sample(gpu_timer_, frames_ + 1);
     list_.set_window_target(draw_fbo, width_, height_, window_samples_);
     list_.bind_shader_data_texture();
     list_.in_frame_ = true;
@@ -1918,6 +1992,8 @@ void GlesDevice::end_frame() {
         // offscreen frame had the menu in it).
         present(final_texture, width_, height_);
     }
+    gpu_pass_timer_.mark("frame tail and present");
+    gpu_pass_timer_.active = false;
     if (gpu_timer_.active) {
         gpu_timer_.end(GpuTimer::elapsed);
         gpu_timer_.active = false;
@@ -2002,6 +2078,10 @@ void GlesCommandList::reset_frame() {
     reused_bytes_ = reused_blocks_ = 0;
     push_cursor_ = 0;
     fresh_push_store_ = true;
+}
+
+void GlesCommandList::gpu_checkpoint(const char* label) {
+    device_.gpu_pass_timer_.mark(label);
 }
 
 void GlesCommandList::report_frame() {

@@ -234,6 +234,10 @@ public:
     // each half the one before.
     virtual void generate_mips(const Texture& texture) = 0;
 
+    // Optional, non-blocking GPU diagnostic checkpoint. Backends without
+    // timestamp queries ignore it; labels name the work since the last mark.
+    virtual void gpu_checkpoint(const char* label) { (void)label; }
+
     // Records `count` parts of what is being drawn, each into commands of
     // its own on the job pool's threads (docs/ARCHITECTURE.md, decision 7),
     // and returns once all are recorded; the GPU runs them in index order,

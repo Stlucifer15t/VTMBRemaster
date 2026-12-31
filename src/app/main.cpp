@@ -4608,6 +4608,7 @@ public:
     }
 
     void record_frame(rhi::CommandList& cmd) {
+        cmd.gpu_checkpoint("before scene recording");
         const auto now = std::chrono::steady_clock::now();
         last_frame_ms_ = static_cast<float>(std::chrono::duration<double, std::milli>(now - last_record_).count());
         last_record_ = now;
@@ -4627,6 +4628,7 @@ public:
             characters_->draw_shadow_textures(cmd, shadow_settings);
         }
         lap("draw: shadow textures");
+        cmd.gpu_checkpoint("character shadow textures");
         settings_.smooth_lightmaps = r.smooth_lighting;
         // Monitor pictures first: each camera's view into its monitor's render
         // target, without monitor screens (a target is never drawn while sampled).
@@ -4690,6 +4692,7 @@ public:
             }
         }
         lap("draw: monitors");
+        cmd.gpu_checkpoint("monitor pictures");
         // Lamp shadows (OpenBL's; docs/RENDERING.md#lamp-shadows): the
         // lamps' depth maps of the props, before anything reads them (each
         // map drawn once even with the option off, so every bind group's
@@ -4711,6 +4714,7 @@ public:
             }
         }
         lap("draw: lamp shadows");
+        cmd.gpu_checkpoint("lamp shadow maps");
         draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
         if (r.feeding > 0.0f) {
             // Into its own target first; record() puts it over the window.
@@ -4730,10 +4734,12 @@ public:
             }
         }
         lap("draw: panel");
+        cmd.gpu_checkpoint("model panel and feeding view");
         settings_.enhanced_water = r.enhanced_water;
         settings_.water_targets =
             water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint, r.time);
         lap("draw: water");
+        cmd.gpu_checkpoint("water targets complete");
         View main{r.projection, r.projection, r.view, r.viewpoint};
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
         main.occlusion = r.occlusion;
@@ -4773,6 +4779,7 @@ public:
             cmd.end_render_target();
             particles_refracting_ = particles_->has_refracting();
             feedback_lap("feedback: scene");
+            cmd.gpu_checkpoint("feedback scene resolve");
             // What refracts the frame: it is copied, and they are drawn on
             // into the scene (which keeps its depth) from the copy, in the
             // original's order (CViewRender, client.dll 0x1019a31f): the
@@ -4823,6 +4830,7 @@ public:
                 cmd.end_render_target();
             }
             feedback_lap("feedback: bodies");
+            cmd.gpu_checkpoint("feedback refracting bodies and particles");
             // Nothing blends the last frame over this one (only refracting
             // particles, shielded NPCs or the red brought us here): showing
             // the scene itself is the same picture without combine()'s
@@ -4844,6 +4852,7 @@ public:
                 }
             }
             feedback_lap("feedback: combine");
+            cmd.gpu_checkpoint("feedback combine");
             if (r.bloom) {
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
@@ -4863,6 +4872,7 @@ public:
                 bloom().add_glow(cmd, kBloomStrength);
             }
             lap("draw: main view");
+            cmd.gpu_checkpoint("feedback bloom and presentation");
             return;
         }
         if (feedback_) {
@@ -4882,6 +4892,7 @@ public:
             draw_view(cmd, main);
             cmd.end_color_target();
             particles_refracting_ = particles_->has_refracting();
+            cmd.gpu_checkpoint("main scene resolve");
             if (r.bloom) {
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
             }
@@ -4890,6 +4901,7 @@ public:
                 bloom().add_glow(cmd, kBloomStrength);
             }
             lap("draw: main view");
+            cmd.gpu_checkpoint("main bloom and presentation");
             return;
         }
         draw_view(cmd, main);
@@ -5115,6 +5127,7 @@ private:
         }
         cmd.end_color_target();
         water_lap("water: reflection");
+        cmd.gpu_checkpoint("water reflection resolve");
 
         cmd.begin_render_target(*world_->water_refraction(), black);
         // What lies past the surface: below it from above, above it from below.
@@ -5132,6 +5145,7 @@ private:
         draw_view(cmd, v);
         cmd.end_render_target();
         water_lap("water: refraction");
+        cmd.gpu_checkpoint("water refraction resolve");
         if (settings_.enhanced_water) {
             // Enhanced water (OpenBL's; docs/RENDERING.md#enhanced-water):
             // the refraction's depth row, so the water knows how deep it is,
@@ -5387,6 +5401,7 @@ private:
         // summed from it, added once the rest is drawn.
         const bool shafts = v.shafts && v.depth_target && v.depth_target->depth_texture();
         view_lap("view phases: geometry");
+        cmd.gpu_checkpoint("view opaque geometry and sky");
         const bool soft = v.soft && v.depth_target && v.depth_target->depth_texture();
         if (v.depth_target && v.depth_target->depth_texture() && (v.occlusion || shafts || soft)) {
             cmd.end_render_target();
@@ -5410,6 +5425,7 @@ private:
             }
         }
         view_lap("view phases: depth effects");
+        cmd.gpu_checkpoint("view ambient occlusion and light shafts");
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
@@ -5439,6 +5455,7 @@ private:
                          glass ? v.depth_target : nullptr);
         settings_.glass = nullptr;
         view_lap("view phases: translucent and particles");
+        cmd.gpu_checkpoint("view translucent and particles");
         // Wet reflections and puddles (OpenBL's;
         // docs/RENDERING.md#wet-reflections): marched from all of the view
         // drawn so far (the lamps' glows and the signs in it), under the rain.
@@ -5467,6 +5484,7 @@ private:
             wet_reflections_->apply(cmd);
         }
         view_lap("view phases: reflections");
+        cmd.gpu_checkpoint("view wet and floor reflections");
         if (!v.cubemap && !record_.splashes.empty()) {
             footstep_renderer().draw(cmd, m, fog, record_.splashes);
         }
@@ -5479,6 +5497,7 @@ private:
         if (shafts && light_shafts_) {
             light_shafts_->apply(cmd);
         }
+        cmd.gpu_checkpoint("view weather and light shaft composite");
     }
 
     // Draws that share nothing they change, recorded on the job pool's
