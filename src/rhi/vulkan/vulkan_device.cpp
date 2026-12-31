@@ -817,6 +817,7 @@ public:
                     vkDestroyCommandPool(device_, part.pool, nullptr);
                 }
             }
+            vkDestroySemaphore(device_, spare_acquire_, nullptr);
             vkDestroyCommandPool(device_, upload_pool_, nullptr);
             vkDestroyDescriptorPool(device_, shader_data_pool_, nullptr);
             vkDestroyDescriptorSetLayout(device_, shader_data_layout_, nullptr);
@@ -1485,10 +1486,9 @@ public:
         if (swapchain_dirty_ || w != surface_size_.width || h != surface_size_.height) {
             recreate_swapchain();
         }
-        // Acquire first: while the compositor finds this frame an image,
-        // the GPU finishes the frame this slot last drew. Waiting on the
-        // fence first serialized the two (the pier's Vulkan begin_frame).
-        VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, frame.image_available,
+        // Acquire before waiting, but the previous submit may still have a
+        // pending wait on this slot's binary semaphore. Only use the spare.
+        VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, spare_acquire_,
                                                   VK_NULL_HANDLE, &image_index_);
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
             swapchain_dirty_ = true;
@@ -1498,6 +1498,7 @@ public:
             check(acquired, "vkAcquireNextImageKHR");
         }
         check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        std::swap(spare_acquire_, frame.image_available); // The old wait is now complete.
         clear_framebuffers(frame_index_); // This slot's last frame is done: its framebuffers may go.
         run_deletions(false);
         submit_batch(); // A batch's transfers before the frame that may draw with them.
@@ -2124,6 +2125,7 @@ private:
         VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         VkSemaphoreCreateInfo sem_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        check(vkCreateSemaphore(device_, &sem_info, nullptr, &spare_acquire_), "vkCreateSemaphore (acquire)");
         for (Frame& f : frames_) {
             check(vkCreateCommandPool(device_, &pool_info, nullptr, &f.pool), "vkCreateCommandPool");
             VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -2748,6 +2750,7 @@ private:
     bool swapchain_dirty_ = false;
 
     std::array<Frame, kFramesInFlight> frames_{};
+    VkSemaphore spare_acquire_ = VK_NULL_HANDLE;
     std::uint32_t frame_index_ = 0;
     std::uint64_t frame_counter_ = 0;
     std::uint32_t image_index_ = 0;
