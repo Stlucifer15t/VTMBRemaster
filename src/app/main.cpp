@@ -4822,20 +4822,25 @@ public:
                 cmd.end_render_target();
             }
             feedback_lap("feedback: bodies");
-            if (r.hidden > 0.0f) {
-                feedback_->combine(cmd, 0.0f, 0.6f * r.hidden, 0.002f, overlay_mask("obfuscate_overlay"));
-            } else if (r.shielded) {
-                feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
-            } else if (r.trail == 0 && r.insight > 0.0f) {
-                // Auspex's focus (CViewRender::DrawInsightBlur, 0x1019fa30):
-                // effects/insight_blur at the amount (at most 0.99), blurred
-                // by 0.004, after Blood Shield's in the original's order.
-                feedback_->combine(cmd, 0.0f, std::min(r.insight, 0.99f), 0.004f);
-            } else if (r.trail == 0) {
-                feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs or the red: the view as it is.
-            } else {
-                const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
-                feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
+            // Nothing blends the last frame over this one (only refracting
+            // particles, shielded NPCs or the red brought us here): showing
+            // the scene itself is the same picture without combine()'s
+            // full-screen copy into a combined target.
+            const bool identity = r.trail == 0 && r.hidden <= 0.0f && !r.shielded && r.insight <= 0.0f;
+            if (!identity) {
+                if (r.hidden > 0.0f) {
+                    feedback_->combine(cmd, 0.0f, 0.6f * r.hidden, 0.002f, overlay_mask("obfuscate_overlay"));
+                } else if (r.shielded) {
+                    feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
+                } else if (r.trail == 0 && r.insight > 0.0f) {
+                    // Auspex's focus (CViewRender::DrawInsightBlur, 0x1019fa30):
+                    // effects/insight_blur at the amount (at most 0.99), blurred
+                    // by 0.004, after Blood Shield's in the original's order.
+                    feedback_->combine(cmd, 0.0f, std::min(r.insight, 0.99f), 0.004f);
+                } else {
+                    const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
+                    feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
+                }
             }
             feedback_lap("feedback: combine");
             if (r.bloom) {
@@ -4844,8 +4849,14 @@ public:
             // The red after them all (client.dll 0x1019e000-0x1019e069:
             // the first overlay that draws, then DrawRedVision).
             // Tone mapped, the glow goes in before the curve (OpenBL's).
-            feedback_->present(cmd, r.red, r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
-                               kBloomStrengthToneMapped);
+            if (identity) {
+                feedback_->present_frame(cmd, scene.texture(), r.red,
+                                         r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
+                                         kBloomStrengthToneMapped);
+            } else {
+                feedback_->present(cmd, r.red, r.bloom && r.tone_mapping ? bloom().glow() : nullptr,
+                                   kBloomStrengthToneMapped);
+            }
             feedback_lap("feedback: bloom and present");
             if (r.bloom && !r.tone_mapping) {
                 bloom().add_glow(cmd, kBloomStrength);

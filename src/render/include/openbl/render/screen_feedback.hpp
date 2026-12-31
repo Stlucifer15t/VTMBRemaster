@@ -47,6 +47,11 @@ public:
     // (the bloom's, at `glow_strength`) added first.
     void present(rhi::CommandList& cmd, bool red = false, const rhi::Texture* glow = nullptr,
                  float glow_strength = 0.0f);
+    // Draws `frame` itself onto the window (no combined history behind it):
+    // for a frame combine() would only copy unchanged. The next combine()
+    // starts clean, as after reset().
+    void present_frame(rhi::CommandList& cmd, const rhi::Texture& frame, bool red = false,
+                       const rhi::Texture* glow = nullptr, float glow_strength = 0.0f);
     // Forgets the trails (the effect stopped): the next frame starts clean.
     void reset() { fresh_ = true; }
 

@@ -102,10 +102,17 @@ void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, fl
     fresh_ = false;
 }
 
-void ScreenFeedback::present(rhi::CommandList& cmd, bool red, const rhi::Texture* glow, float glow_strength) {
-    const rhi::Texture& t = combined_[current_]->texture();
+void ScreenFeedback::present_frame(rhi::CommandList& cmd, const rhi::Texture& frame, bool red,
+                                   const rhi::Texture* glow, float glow_strength) {
     const bool glowing = scene_float_ && glow && glow_strength > 0.0f;
-    draw(cmd, t, glowing ? *glow : t, *white_, 0.0f, 0.0f, 0.0f, red, scene_float_, glowing ? glow_strength : 0.0f);
+    draw(cmd, frame, glowing ? *glow : frame, *white_, 0.0f, 0.0f, 0.0f, red, scene_float_,
+         glowing ? glow_strength : 0.0f);
+    fresh_ = true; // No combined frame was made: a later trail starts clean.
+}
+
+void ScreenFeedback::present(rhi::CommandList& cmd, bool red, const rhi::Texture* glow, float glow_strength) {
+    present_frame(cmd, combined_[current_]->texture(), red, glow, glow_strength);
+    fresh_ = false; // present_frame() marked it clean for direct presents; a combined frame is history.
 }
 
 } // namespace openbl::render
