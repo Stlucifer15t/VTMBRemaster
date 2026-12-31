@@ -40,7 +40,7 @@ namespace openbl::rhi {
 
 namespace {
 
-constexpr std::uint32_t kFramesInFlight = 2;
+constexpr std::uint32_t kFramesInFlight = 3; // Triple buffering: the fence wait cannot stall on the last-previous frame.
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 constexpr float kFarDepth = 0.0f; // Depth is reversed: 1 near, 0 far, the greater kept (render/projection.hpp).
 // Float render targets (create_render_target: RGBA16_Float), for OpenBL's tone mapping.
@@ -1255,9 +1255,23 @@ public:
         fb.width = info.renderArea.extent.width;
         fb.height = info.renderArea.extent.height;
         fb.layers = 1;
+        // One framebuffer per (pass, attachments, extent) for this frame
+        // slot: a pass resumed several times in a frame (the feedback
+        // scene, the bloom levels) reuses it instead of creating and
+        // destroying driver objects every pass. The slot's are destroyed
+        // when the slot comes round again, after its fence was waited.
+        const FramebufferKey key{fb.renderPass, {views[0], views[1], views[2], views[3]}, fb.width, fb.height};
         VkFramebuffer frame{};
-        check(vkCreateFramebuffer(device_, &fb, nullptr, &frame), "vkCreateFramebuffer");
-        defer([dev = device_, frame] { vkDestroyFramebuffer(dev, frame, nullptr); });
+        {
+            const std::lock_guard lock(mutex_);
+            auto& cache = framebuffers_[frame_index_];
+            if (const auto it = cache.find(key); it != cache.end()) {
+                frame = it->second;
+            } else {
+                check(vkCreateFramebuffer(device_, &fb, nullptr, &frame), "vkCreateFramebuffer");
+                cache.emplace(key, frame);
+            }
+        }
         const VkClearValue clear[] = {c.clearValue, d.clearValue};
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         begin.renderPass = fb.renderPass;
@@ -1464,10 +1478,6 @@ public:
             return nullptr;
         }
         Frame& frame = frames_[frame_index_];
-        check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
-        run_deletions(false);
-        submit_batch(); // A batch's transfers before the frame that may draw with them.
-
         const auto [w, h] = window_.framebuffer_size();
         if (w == 0 || h == 0) {
             return nullptr;
@@ -1475,6 +1485,9 @@ public:
         if (swapchain_dirty_ || w != surface_size_.width || h != surface_size_.height) {
             recreate_swapchain();
         }
+        // Acquire first: while the compositor finds this frame an image,
+        // the GPU finishes the frame this slot last drew. Waiting on the
+        // fence first serialized the two (the pier's Vulkan begin_frame).
         VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, frame.image_available,
                                                   VK_NULL_HANDLE, &image_index_);
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1484,6 +1497,10 @@ public:
         if (acquired != VK_SUBOPTIMAL_KHR) {
             check(acquired, "vkAcquireNextImageKHR");
         }
+        check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        clear_framebuffers(frame_index_); // This slot's last frame is done: its framebuffers may go.
+        run_deletions(false);
+        submit_batch(); // A batch's transfers before the frame that may draw with them.
         check(vkResetFences(device_, 1, &frame.fence), "vkResetFences");
         check(vkResetCommandPool(device_, frame.pool, 0), "vkResetCommandPool");
         frame.segments_used = 0;
@@ -2349,7 +2366,7 @@ private:
 #endif
         extent_.width = std::clamp(extent_.width, caps.minImageExtent.width, caps.maxImageExtent.width);
         extent_.height = std::clamp(extent_.height, caps.minImageExtent.height, caps.maxImageExtent.height);
-        std::uint32_t image_count = caps.minImageCount + 1;
+        std::uint32_t image_count = std::max(caps.minImageCount + 1, kFramesInFlight);
         if (caps.maxImageCount > 0) {
             image_count = std::min(image_count, caps.maxImageCount);
         }
@@ -2415,6 +2432,9 @@ private:
     }
 
     void destroy_swapchain() {
+        for (std::size_t slot = 0; slot < framebuffers_.size(); ++slot) {
+            clear_framebuffers(slot); // Their views die below; the device is idle here.
+        }
         for (VkImageView v : swapchain_views_) {
             vkDestroyImageView(device_, v, nullptr);
         }
@@ -2653,6 +2673,13 @@ private:
         throw std::runtime_error("descriptor set allocation failed");
     }
 
+    void clear_framebuffers(std::size_t slot) {
+        for (const auto& entry : framebuffers_[slot]) {
+            vkDestroyFramebuffer(device_, entry.second, nullptr);
+        }
+        framebuffers_[slot].clear();
+    }
+
     void run_deletions(bool all) {
         auto it = deletions_.begin();
         while (it != deletions_.end()) {
@@ -2679,6 +2706,18 @@ private:
     bool has_13_ = false;
     bool legacy_ = false;
     std::map<std::array<std::uint32_t, 7>, VkRenderPass> passes_;
+    struct FramebufferKey {
+        VkRenderPass pass = VK_NULL_HANDLE;
+        std::array<VkImageView, 4> views{};
+        std::uint32_t width = 0, height = 0;
+        bool operator<(const FramebufferKey& o) const {
+            if (pass != o.pass) return pass < o.pass;
+            if (views != o.views) return views < o.views;
+            if (width != o.width) return width < o.width;
+            return height < o.height;
+        }
+    };
+    std::array<std::map<FramebufferKey, VkFramebuffer>, kFramesInFlight> framebuffers_;
     bool bc_supported_ = false;
     bool astc_ldr_supported_ = false;
     float max_anisotropy_ = 1.0f;
