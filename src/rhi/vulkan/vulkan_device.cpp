@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -779,11 +780,19 @@ public:
         create_allocator();
         create_frame_resources();
         create_swapchain();
+        if (timestamp_bits_) {
+            VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = 2 * kFramesInFlight;
+            if (vkCreateQueryPool(device_, &info, nullptr, &timings_) != VK_SUCCESS) timings_ = VK_NULL_HANDLE;
+        }
+        std::cout << "vulkan: frame timestamps=" << (timings_ ? "enabled" : "unavailable") << '\n';
     }
 
     ~VulkanDevice() override {
         if (device_) {
             vkDeviceWaitIdle(device_);
+            if (timings_) vkDestroyQueryPool(device_, timings_, nullptr);
             flush_uploads();
             gamma_group_.reset();
             gamma_source_.reset();
@@ -930,11 +939,31 @@ public:
                      (desc.usage == BufferUsage::Vertex ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
         VmaAllocationCreateInfo alloc{};
         alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        // On unified memory, initialize new geometry in place before any
+        // draw uses it. Allow VMA to keep non-mappable device memory too.
+        const bool direct = integrated_ && !data.empty();
+        if (direct) alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                  VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT;
         VkBuffer buffer = VK_NULL_HANDLE;
         VmaAllocation allocation = nullptr;
         check(vmaCreateBuffer(allocator_, &info, &alloc, &buffer, &allocation, nullptr), "vmaCreateBuffer");
         auto result = std::make_unique<VulkanBuffer>(*this, buffer, allocation, desc.size);
+        if (direct) {
+            VkMemoryPropertyFlags properties = 0;
+            vmaGetAllocationMemoryProperties(allocator_, allocation, &properties);
+            void* mapped = nullptr;
+            if ((properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+                vmaMapMemory(allocator_, allocation, &mapped) == VK_SUCCESS) {
+                std::memcpy(mapped, data.data(), data.size());
+                const auto flushed = vmaFlushAllocation(allocator_, allocation, 0, data.size());
+                vmaUnmapMemory(allocator_, allocation);
+                check(flushed, "flush initial geometry");
+                ++direct_geometry_;
+                return result;
+            }
+        }
         if (!data.empty()) {
+            ++staged_geometry_;
             Staging staging = create_staging(data.size());
             std::memcpy(staging.mapped, data.data(), data.size());
             const bool done = submit_upload([&](VkCommandBuffer cmd) {
@@ -1475,6 +1504,8 @@ public:
     }
 
     CommandList* begin_frame(const FrameDesc& desc) override {
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
         if (window_.minimized()) {
             return nullptr;
         }
@@ -1488,6 +1519,7 @@ public:
         }
         // Acquire before waiting, but the previous submit may still have a
         // pending wait on this slot's binary semaphore. Only use the spare.
+        const auto before_acquire = Clock::now();
         VkResult acquired = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, spare_acquire_,
                                                   VK_NULL_HANDLE, &image_index_);
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1497,7 +1529,22 @@ public:
         if (acquired != VK_SUBOPTIMAL_KHR) {
             check(acquired, "vkAcquireNextImageKHR");
         }
+        const auto before_fence = Clock::now();
         check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        const auto after_fence = Clock::now();
+        // Only inspect the completed slot. Never wait for a timestamp.
+        const std::uint32_t first = 2 * frame_index_;
+        if (frame.timed) {
+            std::uint64_t ticks[2]{};
+            if (vkGetQueryPoolResults(device_, timings_, first, 2, sizeof(ticks), ticks, sizeof(ticks[0]),
+                                      VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                const auto mask = ~std::uint64_t{0} >> (64 - timestamp_bits_);
+                const auto delta = (ticks[1] - ticks[0]) & mask;
+                std::cout << "vulkan: gpu frame=" << frame_counter_ + 1 - kFramesInFlight
+                          << " elapsed_ms=" << static_cast<double>(delta) * timestamp_ns_ / 1e6 << '\n';
+            }
+        }
+        frame.timed = timings_ && (frame_counter_ + 1) % 31 == 0;
         std::swap(spare_acquire_, frame.image_available); // The old wait is now complete.
         clear_framebuffers(frame_index_); // This slot's last frame is done: its framebuffers may go.
         run_deletions(false);
@@ -1519,6 +1566,10 @@ public:
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
+        if (frame.timed) {
+            vkCmdResetQueryPool(frame.cmd, timings_, first, 2);
+            vkCmdWriteTimestamp(frame.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timings_, first);
+        }
 
         ring_.chunks = &frame.data;
         ring_.chunk_count.store(frame.data_chunks);
@@ -1538,6 +1589,19 @@ public:
         command_list_.image_barrier_fn = image_barrier;
         const FrameDesc frame_desc = desc;
         command_list_.begin_main = [this, frame_desc] { begin_window_pass(frame_desc); };
+        const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        begin_ms_[0] += ms(before_acquire - start);
+        begin_ms_[1] += ms(before_fence - before_acquire);
+        begin_ms_[2] += ms(after_fence - before_fence);
+        begin_ms_[3] += ms(Clock::now() - after_fence);
+        constexpr unsigned period = 30;
+        if ((frame_counter_ + 1) % period == 0) {
+            std::cout << "vulkan: begin mean_ms frames=" << period << " surface=" << begin_ms_[0] / period
+                      << " acquire=" << begin_ms_[1] / period << " fence=" << begin_ms_[2] / period
+                      << " setup=" << begin_ms_[3] / period << " extent=" << extent_.width << 'x' << extent_.height
+                      << " geometry_total_direct=" << direct_geometry_ << " staged=" << staged_geometry_ << '\n';
+            begin_ms_.fill(0);
+        }
         in_frame_ = true;
         return &command_list_;
     }
@@ -1666,6 +1730,8 @@ public:
                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
         }
+        if (frame.timed)
+            vkCmdWriteTimestamp(frame.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timings_, 2 * frame_index_ + 1);
         check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
         const VkDeviceSize used = ring_.cursor.load();
         for (std::size_t k = 0; k < frame.data_chunks && used > k * kShaderDataPerFrame; ++k) {
@@ -1853,6 +1919,7 @@ private:
         std::size_t used = 0;
     };
     struct Frame {
+        bool timed = false;
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
@@ -2037,6 +2104,9 @@ private:
                     physical_ = pd;
                     queue_family_ = q;
                     adapter_name_ = props.deviceName;
+                    integrated_ = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+                    timestamp_bits_ = families[q].timestampValidBits;
+                    timestamp_ns_ = props.limits.timestampPeriod;
                     api_version_ = std::min(props.apiVersion, VK_API_VERSION_1_3);
                     has_13_ = core_13;
                     legacy_ = legacy;
@@ -2707,6 +2777,12 @@ private:
     std::uint32_t instance_version_ = VK_API_VERSION_1_1;
     bool has_13_ = false;
     bool legacy_ = false;
+    bool integrated_ = false;
+    VkQueryPool timings_ = VK_NULL_HANDLE;
+    std::uint32_t timestamp_bits_ = 0;
+    double timestamp_ns_ = 0;
+    std::array<double, 4> begin_ms_{};
+    std::atomic<std::uint64_t> direct_geometry_{0}, staged_geometry_{0};
     std::map<std::array<std::uint32_t, 7>, VkRenderPass> passes_;
     struct FramebufferKey {
         VkRenderPass pass = VK_NULL_HANDLE;

@@ -905,6 +905,7 @@ GlesRenderTarget::GlesRenderTarget(GlesDevice& device, std::uint32_t width, std:
         format_ = Format::RGBA8_UNorm;
     }
     const GlFormat glf = gl_format(format_, device_.has_bgra());
+    if (!check_gl("before render target creation")) fail("GL error before render target creation");
 
     GLint prev_fbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
@@ -985,6 +986,10 @@ GlesRenderTarget::GlesRenderTarget(GlesDevice& device, std::uint32_t width, std:
     clear_fbo(fbo_, true, true);
     if (msaa_fbo_) {
         clear_fbo(msaa_fbo_, true, true);
+    }
+    if (!check_gl("render target setup and initial clear")) {
+        std::cerr << "gles: target=" << width << 'x' << height << " samples=" << samples_ << '\n';
+        fail("render target initialization failed");
     }
 }
 
@@ -1262,8 +1267,10 @@ std::unique_ptr<Buffer> GlesDevice::create_buffer(const BufferDesc& desc, std::s
     if (desc.size == 0 || data.size() > desc.size) {
         fail("bad buffer size");
     }
+    if (!check_gl("before geometry buffer name")) fail("earlier GL error before geometry creation");
     GLuint id = 0;
     glGenBuffers(1, &id);
+    if (!check_gl("glGenBuffers geometry") || !id) fail("geometry buffer name unavailable");
     const GLenum target = desc.usage == BufferUsage::Vertex ? GL_ARRAY_BUFFER : GL_ELEMENT_ARRAY_BUFFER;
     GLint prev_vao = 0;
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
@@ -1273,15 +1280,19 @@ std::unique_ptr<Buffer> GlesDevice::create_buffer(const BufferDesc& desc, std::s
     GLint prev = 0;
     glGetIntegerv(target == GL_ARRAY_BUFFER ? GL_ARRAY_BUFFER_BINDING : GL_ELEMENT_ARRAY_BUFFER_BINDING, &prev);
     glBindBuffer(target, id);
-    if (!check_gl("before geometry buffer allocation")) fail("GL error before geometry upload");
-    glBufferData(target, static_cast<GLsizeiptr>(desc.size), nullptr, GL_STATIC_DRAW);
+    if (!check_gl("geometry buffer bind")) fail("geometry buffer bind failed");
+    // Full immutable geometry needs only one driver call. A partial source
+    // must never be passed to glBufferData with the larger destination size.
+    const bool full = data.size() == desc.size;
+    glBufferData(target, static_cast<GLsizeiptr>(desc.size), full ? data.data() : nullptr, GL_STATIC_DRAW);
     if (!check_gl("geometry buffer allocation")) {
         std::cerr << "gles: geometry target=" << target << " bytes=" << desc.size << '\n';
         glDeleteBuffers(1, &id);
         fail("geometry buffer allocation failed");
     }
-    if (!data.empty()) {
+    if (!full && !data.empty()) {
         glBufferSubData(target, 0, static_cast<GLsizeiptr>(data.size()), data.data());
+        if (!check_gl("partial geometry upload")) fail("partial geometry upload failed");
     }
     glBindBuffer(target, static_cast<GLuint>(prev));
     if (desc.usage == BufferUsage::Index) {

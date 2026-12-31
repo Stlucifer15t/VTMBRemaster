@@ -613,7 +613,7 @@ private:
     // lights it casts them from, each with its depth as that light sees it.
     struct ShadowReceivers {
         std::unique_ptr<rhi::Buffer> vertices; // Position and normal, world space.
-        std::unique_ptr<rhi::Buffer> indices;
+        std::shared_ptr<rhi::Buffer> indices;
         std::uint32_t index_count = 0;
         std::vector<std::uint32_t> leaves; // Around them, for culling.
         formats::Vec3 mins{}, maxs{};
@@ -842,6 +842,7 @@ private:
     // shadow yet.
     bool update_shadow(Instance& inst, float time);
     int shadow_gathers_left_ = 0;
+    std::shared_ptr<rhi::Buffer> receiver_indices_;
     std::size_t shadow_first_ = 0; // Whose turn it is first, the next frame.
     // OpenBL's: each shadow on the other characters near it, over their
     // opaque meshes as drawn (draw_opaque, after them).

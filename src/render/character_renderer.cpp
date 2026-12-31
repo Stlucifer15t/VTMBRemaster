@@ -1196,7 +1196,7 @@ constexpr float kShadowRegather = 48.0f;       // and again once the feet are th
 // OpenBL's: so many characters gather a frame, the others the frames after
 // (one gathering is about 2 ms of looking through the map and making its
 // buffers; a room of NPCs shown at once, all in the frame they appeared,
-// was a hitch of 30 ms and more). The first frame of a map gathers them all.
+// was a hitch of 30 ms and more). Android also budgets the first frame.
 constexpr int kShadowGathersPerFrame = 2;
 constexpr float kShadowLift = 0.25f;           // Receivers are drawn this far off their surfaces.
 constexpr float kCharacterCentre = 36.0f;      // Above the origin; the standing box is 32 x 32 x 72.
@@ -2307,15 +2307,19 @@ std::unique_ptr<CharacterRenderer::ShadowReceivers> CharacterRenderer::gather_re
     if (vertices.empty()) {
         return nullptr;
     }
-    std::vector<std::uint32_t> indices(vertices.size() / 6);
-    for (std::size_t i = 0; i < indices.size(); ++i) {
-        indices[i] = static_cast<std::uint32_t>(i);
+    // Receivers are expanded triangles. Each uses a prefix of the same
+    // sequence; existing receivers retain their buffer if the sequence grows.
+    r->index_count = static_cast<std::uint32_t>(vertices.size() / 6);
+    const std::size_t needed = vertices.size() / 6 * sizeof(std::uint32_t);
+    if (!receiver_indices_ || receiver_indices_->size() < needed) {
+        const auto capacity = std::max(needed, receiver_indices_ ? 2 * receiver_indices_->size() : std::size_t{0});
+        std::vector<std::uint32_t> indices(capacity / sizeof(std::uint32_t));
+        for (std::size_t i = 0; i < indices.size(); ++i) indices[i] = static_cast<std::uint32_t>(i);
+        receiver_indices_ = device_.create_buffer({capacity, rhi::BufferUsage::Index}, std::as_bytes(std::span(indices)));
     }
-    r->index_count = static_cast<std::uint32_t>(indices.size());
+    r->indices = receiver_indices_;
     r->vertices = device_.create_buffer({vertices.size() * sizeof(float), rhi::BufferUsage::Vertex},
                                         std::as_bytes(std::span(vertices)));
-    r->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
-                                       std::as_bytes(std::span(indices)));
     r->leaves = formats::leaves_in_box(bsp_, r->mins, r->maxs);
     return r;
 }
@@ -3378,7 +3382,11 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     if (shadows_on()) {
         // A few gather what theirs fall on each frame (kShadowGathersPerFrame),
         // beginning with the first that had to wait the frame before.
+#if defined(__ANDROID__)
+        shadow_gathers_left_ = kShadowGathersPerFrame;
+#else
         shadow_gathers_left_ = frame_ <= 1 ? std::numeric_limits<int>::max() : kShadowGathersPerFrame;
+#endif
         const std::size_t count = instances_.size();
         std::optional<std::size_t> waited;
         for (std::size_t k = 0; k < count; ++k) {
@@ -4019,7 +4027,15 @@ void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<floa
     while (!retired_decals_.empty() && draws_ - retired_decals_.front().second > 64) {
         retired_decals_.pop_front();
     }
-    while (!retired_shadows_.empty() && draws_ - retired_shadows_.front().second > 64) {
+    // Vulkan defers destruction until the submitting frame's fence, and
+    // GL retains references for pending draws. Avoid another 64 draws of
+    // large, replaced receiver meshes on mobile.
+#if defined(__ANDROID__)
+    constexpr unsigned shadow_retention = 3;
+#else
+    constexpr unsigned shadow_retention = 64;
+#endif
+    while (!retired_shadows_.empty() && draws_ - retired_shadows_.front().second > shadow_retention) {
         retired_shadows_.pop_front();
     }
     draw_pass(cmd, view_projection, settings, false);
