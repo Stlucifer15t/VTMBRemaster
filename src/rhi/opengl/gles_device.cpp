@@ -729,6 +729,12 @@ public:
     void set_vsync(bool on) override;
     void request_capture() override { capture_requested_ = true; }
     std::optional<CapturedImage> take_capture() override;
+    void prepare_target_replacement() override {
+        // Bind groups are CPU-only. GL retains the resources of submitted
+        // draws through deletion on this context. Invalidate the pointer cache
+        // before a new group can reuse an old address; no glFinish required.
+        list_.bind_group_ = nullptr;
+    }
     void wait_idle() override {
         if (!list_.in_frame_) {
             glFinish(); // Includes shutdown; never throw from a destructor.
@@ -2182,7 +2188,12 @@ void GlesDevice::end_frame() {
                   << texture_estimated_bytes_ << "\n";
         std::cout.flush();
     }
-    check_gl("end_frame");
+    const bool clean = check_gl("end_frame");
+    if (list_.check_load_passes_) {
+        std::cout << "gles: scene after uploads frame=" << frames_ << " triangles=" << list_.triangles_
+                  << " swap=" << (swapped ? "ok" : "failed") << " end_gl=" << (clean ? "ok" : "error")
+                  << '\n' << std::flush;
+    }
     list_.report_frame();
 }
 

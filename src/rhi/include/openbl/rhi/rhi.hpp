@@ -383,6 +383,9 @@ public:
     virtual std::optional<CapturedImage> take_capture() = 0;
 
     virtual void wait_idle() = 0;
+    // Before replacing inactive render targets and their sampled bind groups.
+    // Explicit backends must retire descriptors from earlier submissions.
+    virtual void prepare_target_replacement() { wait_idle(); }
 };
 
 // Device::begin_uploads for as long as it lives; end_uploads when it goes.

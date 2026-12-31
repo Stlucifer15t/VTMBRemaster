@@ -1851,16 +1851,16 @@ void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<
 }
 
 void WorldRenderer::create_water_targets(std::uint32_t width, std::uint32_t height) {
-    const bool built = water_.empty() || water_.front().bind_group;
+    if (water_.empty()) return; // No groups to build or retire, even on a resize.
+    const bool built = water_.front().bind_group != nullptr;
     if (built && water_target_size_ == std::array<std::uint32_t, 2>{width, height}) {
         return;
     }
-    if (built) {
-        device_.wait_idle(); // The old targets and bind groups may still be in use.
-    }
-    water_target_size_ = {width, height};
     const bool targets = width > 0 && height > 0 &&
                          std::any_of(water_planes_.begin(), water_planes_.end(), [](const WaterPlane& p) { return !p.skybox; });
+    water_target_size_ = {width, height};
+    if (built && !targets && !water_reflection_) return; // Stand-ins still valid.
+    if (built) device_.prepare_target_replacement();
     water_reflection_ = targets ? device_.create_render_target(width, height) : nullptr;
     // With its depth: enhanced water's shores (docs/RENDERING.md#enhanced-water).
     water_refraction_ = targets ? device_.create_render_target(width, height, 1, true) : nullptr;

@@ -5061,8 +5061,7 @@ private:
                             const glm::vec3& eye, float time) {
         settings_.refraction_depth = {};
         settings_.water_lamps = nullptr;
-        world_->create_water_targets(device_.frame_width(), device_.frame_height());
-        if (!world_->water_reflection()) {
+        if (world_->water_planes().empty()) {
             return false;
         }
         const glm::mat4 view_projection = projection * view;
@@ -5096,6 +5095,10 @@ private:
         if (!nearest) {
             return false;
         }
+        // Keep the constructor's stand-ins until a visible plane actually
+        // requests a reflection. Hidden or disabled water needs no resize.
+        world_->create_water_targets(device_.frame_width(), device_.frame_height());
+        if (!world_->water_reflection()) return false;
         const render::WaterPlane& plane = *nearest;
         const bool above = eye.z >= plane.z;
         Profile::Lap water_lap;
