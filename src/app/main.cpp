@@ -16012,6 +16012,10 @@ int run(const Options& given, Display& kept, Run& state) {
         // A new game's session, the last one ended.
         auto new_session = [&]() {
             end_game();
+            // The menu's skybox and particles are not drawn while a map runs.
+            // Release them before the map allocates its own GPU resources;
+            // opening the pause menu rebuilds the scene lazily.
+            menu_scene.reset();
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
             // Script output (print statements): the console alone, as the
             // original's goes to its console and not onto the screen.
@@ -17753,6 +17757,14 @@ int run(const Options& given, Display& kept, Run& state) {
                 }
             }
 #endif
+            // A screen that is open at frame start owns this frame's click. If
+            // that click closes it, the same press must not become an attack
+            // or use in the game underneath.
+            const bool ui_was_open = menu_open || creating || sheet_open || inventory_open ||
+                                     (travel_map && travel_map->is_open()) ||
+                                     (hotkeys_window && hotkeys_window->is_open()) ||
+                                     (sign_window && sign_window->visible(wall_clock)) ||
+                                     (console_dialog && console_dialog->is_open()) || terminal;
             // Alt+Enter: the whole screen or a window, kept as the options' Fullscreen.
             if (window.fullscreen_toggled() && !fixed_screen) {
                 settings.windowed = !settings.windowed;
@@ -18035,6 +18047,7 @@ int run(const Options& given, Display& kept, Run& state) {
                             then();
                         }
                     }
+                    clicked = false; // Modal dialogs consume the press, even outside its buttons.
                 }
                 // Asks first, then does `then` on OK.
                 auto ask = [&](const char* token, const char* fallback, std::function<void()> then) {
@@ -18108,6 +18121,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         case ui::OptionsDialog::Action::None:
                             break;
                         }
+                        clicked = false; // Do not also click the main menu after OK/Cancel.
                     }
                 }
                 // The load (or save) menu over it: its list and buttons take
@@ -18232,6 +18246,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         case ui::ModsDialog::Action::None:
                             break;
                         }
+                        clicked = false;
                     }
                 }
                 if (load_open && !asking) {
@@ -18310,6 +18325,7 @@ int run(const Options& given, Display& kept, Run& state) {
                         case ui::LoadDialog::Action::None:
                             break;
                         }
+                        clicked = false; // Selecting Load/Save must not click the menu or game underneath.
                     }
                 }
                 const auto before = main_menu->hovered();
@@ -19128,6 +19144,10 @@ int run(const Options& given, Display& kept, Run& state) {
             const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling ||
                                    (hotkeys_window && hotkeys_window->is_open()) ||
                                    (console_dialog && console_dialog->is_open());
+            const bool sign_up = sign_window && sign_window->visible(wall_clock);
+            if (ui_was_open && !screen_up && !sign_up) {
+                held_input.consume_left_click();
+            }
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
                 looking = hide_pointer;

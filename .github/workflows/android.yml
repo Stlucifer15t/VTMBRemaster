@@ -246,18 +246,23 @@ jobs:
             android/game/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
 
-      - name: Version and signature of the APK
+      - name: Version, debuggable flag and signature of the release APK
         run: |
-          apk=android/game/build/outputs/apk/debug/game-debug.apk
+          apk=android/game/build/outputs/apk/release/game-release.apk
           bt="$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           "$bt/apksigner" verify --print-certs "$apk" | head -8 | tee -a ci.log
-          "$bt/aapt2" dump badging "$apk" | grep -E "^package:" | tee -a ci.log
+          badging="$("$bt/aapt2" dump badging "$apk")"
+          printf '%s\n' "$badging" | grep -E "^package:" | tee -a ci.log
+          if printf '%s\n' "$badging" | grep -q "^application-debuggable"; then
+            echo "::error::release APK is debuggable" >&2
+            exit 1
+          fi
 
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VTMBRemastered-arm64-debug
-          path: android/game/build/outputs/apk/debug/game-debug.apk
+          name: VTMBRemastered-arm64-release
+          path: android/game/build/outputs/apk/release/game-release.apk
           if-no-files-found: error
           retention-days: 90
 
@@ -349,8 +354,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: VTMBRemastered-arm64-debug
-      - name: Put the APK where a phone can get it
+          name: VTMBRemastered-arm64-release
+      - name: Put the signed release APK where a phone can get it
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -359,11 +364,13 @@ jobs:
           notes=/tmp/game-notes.md
           cat > "$notes" <<'NOTES'
           The Milestone 3 build of docs/ANDROID_GLES.md: VTMBRemastered on Android with the
-          OpenGL ES backend. Install it, choose the game folder on first launch, then the
-          log is in `Android/data/org.openbl.game/files/log.txt`.
+          OpenGL ES backend. This is the signed, non-debuggable release build. Install it,
+          choose the game folder on first launch, then the log is in
+          `Android/data/org.openbl.game/files/log.txt`.
           NOTES
           sed -i 's/^ *//' "$notes"
           gh release create "$tag" --title "VTMBRemastered for Android (Milestone 3)" --notes-file "$notes" --prerelease 2>/dev/null \
             || echo "the ${tag} release already exists; its asset is replaced below"
-          gh release upload "$tag" game-debug.apk --clobber
-          echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/game-debug.apk"
+          gh release upload "$tag" game-release.apk --clobber
+          gh release delete-asset "$tag" game-debug.apk --yes 2>/dev/null || true
+          echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/game-release.apk"

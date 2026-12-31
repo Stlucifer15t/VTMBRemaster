@@ -112,6 +112,9 @@ public:
         buttons_pressed_[static_cast<std::size_t>(b)] = true;
         name_down(name_of(b), true);
     }
+    // A UI click has been handled: it must not also reach the game (attack,
+    // use) or a menu underneath in the same frame.
+    void consume_left_click();
 
 private:
     friend class Window;

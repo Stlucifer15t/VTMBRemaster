@@ -259,5 +259,29 @@ int main() {
     assert(pad.layout_saved && !pad.editor.active && pad.custom_layout[0].x < .8f);
     step(21.3);
     assert(!pad.layout_saved && !input.down("console:+attack"));
+    // Pause is an edge press: opening the menu must not also trigger an attack,
+    // and keeping the finger down must not toggle the menu again.
+    pad.clear();
+    pad.layout(Controls::Play, 2, 0);
+    const auto pause = std::find_if(pad.buttons.begin(), pad.buttons.end(),
+                                    [](const auto& b) { return b.icon == Pause; });
+    assert(pause != pad.buttons.end());
+    event(51, SDL_EVENT_FINGER_DOWN, pause->x, pause->y);
+    step(22);
+    assert(input.pressed(platform::Key::Escape));
+    assert(!input.pressed(platform::MouseButton::Left) && !input.pressed("console:+attack"));
+    step(22.1);
+    assert(!input.pressed(platform::Key::Escape));
+    event(51, SDL_EVENT_FINGER_UP, pause->x, pause->y);
+    step(22.2);
+    assert(!input.pressed(platform::Key::Escape) && !input.pressed("console:+attack"));
+    // A UI click consumed by a menu cannot remain as +attack for the game.
+    platform::Input click;
+    click.press(platform::MouseButton::Left);
+    click.hold("MOUSE2");
+    assert(click.pressed(platform::MouseButton::Left) && click.pressed("MOUSE1") && click.down("MOUSE1"));
+    click.consume_left_click();
+    assert(!click.pressed(platform::MouseButton::Left) && !click.pressed("MOUSE1") && !click.down("MOUSE1"));
+    assert(click.down("MOUSE2"));
     puts("touch regression passed");
 }

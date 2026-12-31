@@ -124,8 +124,12 @@ case "$phase" in
     if [[ -n "$ndk_version" ]]; then
       args+=("-POPENBL_NDK_VERSION=$ndk_version")
     fi
-    ( cd "$root/android" && "$gradle" --no-daemon --stacktrace "${args[@]}" :game:assembleDebug )
-    apk="$root/android/game/build/outputs/apk/debug/game-debug.apk"
+    ( cd "$root/android" && "$gradle" --no-daemon --stacktrace "${args[@]}" :game:assembleRelease )
+    apk="$root/android/game/build/outputs/apk/release/game-release.apk"
+    if [[ ! -s "$apk" ]]; then
+      echo "android/build.sh: no signed release APK at $apk (release signing is required)" >&2
+      exit 1
+    fi
     ls -l "$apk"
     echo "== APK: $apk"
     ;;

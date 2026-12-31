@@ -151,6 +151,14 @@ void Input::name_up(std::string_view name) {
     std::erase_if(down_names_, [&](const std::string& n) { return same(n, name); });
 }
 
+void Input::consume_left_click() {
+    const auto left = static_cast<std::size_t>(MouseButton::Left);
+    buttons_[left] = false;
+    buttons_pressed_[left] = false;
+    name_up("MOUSE1");
+    std::erase_if(pressed_names_, [](const std::string& n) { return same(n, "MOUSE1"); });
+}
+
 std::string_view Input::name_of(Key k) {
     static constexpr const char* kNames[] = {"w", "a", "s", "d", "q", "e", "c", "f", "i", "l", "p", "r", "v", "z",
                                              "SPACE", "CTRL", "SHIFT", "ESCAPE", "TAB", "F1", "F2", "F3", "F4", "F8",

@@ -59,7 +59,7 @@ android {
         release {
             if (openblHaveSigning) signingConfig signingConfigs.openbl
             minifyEnabled false
-            debuggable true
+            debuggable false
         }
     }
 

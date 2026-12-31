@@ -2392,7 +2392,12 @@ void GlesCommandList::upload_push(const void* bytes, std::size_t size) {
 // Each range is immutable through the end of the frame, even in scenes
 // exceeding the old 64-texture ring. Orphan each page on its first use.
 ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
-    constexpr std::size_t capacity = 2 * 1024 * 1024;
+    // 256 KB is also kMaxShaderDataSize: one block always fits, and a frame
+    // just over a page no longer allocates a second 2 MB buffer at the exact
+    // memory peak of a save load. The high-water mark is proportional to the
+    // frame's actual data instead of doubling.
+    constexpr std::size_t capacity = 256 * 1024;
+    static_assert(capacity >= kMaxShaderDataSize);
     const auto alignment = device_.storage_align();
     if (size % 16) {
         data_scratch_.assign((size + 15) / 16 * 16, 0);
