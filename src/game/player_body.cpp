@@ -59,8 +59,13 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
         moving_ = false;
     }
 
-    // On a ladder the player is off the ground but not in the air.
-    if (!on_ground && ladder == 0) {
+    // A swimmer can be off the bottom indefinitely. Never accumulate air
+    // time or carry a landing pose into the swim or back onto the shore.
+    if (water_level >= 2 && ladder == 0) {
+        airborne_ = landing_ = fall_speed_ = 0.0f;
+        air_ = Air::None;
+        was_on_ladder_ = false;
+    } else if (!on_ground && ladder == 0) {
         if (airborne_ == 0.0f && jumping) {
             // The take-off, as vampire.dll's CheckJumpButton tells them apart.
             air_ = speed > kLeapSpeed ? Air::Leap : Air::HopUp;

@@ -1,5 +1,6 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/game/player_body.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/player.hpp"
@@ -9,6 +10,116 @@
 #include <doctest/doctest.h>
 
 using namespace openbl;
+
+namespace {
+// One leaf with a solid floor and a water brush like Santa Monica's sewer.
+formats::BspFile pool(float depth, bool ledge = false) {
+    formats::BspFile bsp;
+    bsp.models.emplace_back();
+    bsp.nodes.push_back({0, {-1, -1}});
+    bsp.leafs.emplace_back().num_leaf_brushes = 2;
+    bsp.leaf_brushes = {0, 1};
+    auto box = [&](float bottom, float top, int contents) {
+        bsp.brushes.push_back({static_cast<int>(bsp.brush_sides.size()), 6, contents});
+        for (int axis = 0; axis < 3; ++axis) {
+            for (float sign : {-1.f, 1.f}) {
+                formats::Vec3 normal{};
+                normal[axis] = sign;
+                bsp.brush_sides.push_back({static_cast<std::uint16_t>(bsp.planes.size())});
+                bsp.planes.push_back({normal, axis == 2 ? (sign > 0 ? top : -bottom) : 512.f, axis});
+            }
+        }
+    };
+    box(-64, 0, sim::contents::Solid);
+    box(0, depth, sim::contents::Water);
+    if (ledge) {
+        // Near edge 20 units ahead, 40 units above the bottom.
+        const auto first = bsp.planes.size();
+        box(0, 40, sim::contents::Solid);
+        bsp.planes[first].dist = -20;
+        bsp.leaf_brushes.push_back(2);
+        ++bsp.leafs.front().num_leaf_brushes;
+    }
+    return bsp;
+}
+} // namespace
+
+TEST_CASE("Mobile world: crouching in shallow sewer water keeps ground movement and jump") {
+    const auto bsp = pool(20);
+    for (float dt : {1.f / 60, .05f, .1f}) {
+        sim::World w(bsp);
+        auto& player = w.spawn_player();
+        REQUIRE(player.teleport(w, {0, 0, 1}));
+        sim::UserCommand cmd;
+        player.move(w, cmd, dt);
+        REQUIRE(player.water_level() == 1);
+        cmd.crouch = true;
+        for (float t = 0; t < .65f; t += dt) player.move(w, cmd, dt);
+        REQUIRE(player.crouched());
+        CHECK(player.water_level() == 1);
+        cmd.crouch = false;
+        cmd.forward = 1;
+        cmd.pitch = -40;
+        for (float t = 0; t < .5f; t += dt) player.move(w, cmd, dt);
+        CHECK(player.feet()[0] > 10);
+        CHECK(player.feet()[2] < 1);
+        CHECK(player.on_ground());
+        CHECK(player.water_level() == 1);
+        cmd.jump = true;
+        player.move(w, cmd, dt);
+        CHECK(player.jumping());
+        CHECK(player.velocity()[2] > 0);
+    }
+}
+
+TEST_CASE("Mobile world: deep water still supports swimming, sinking and a dry exit") {
+    const auto bsp = pool(96);
+    sim::World w(bsp);
+    auto& player = w.spawn_player();
+    REQUIRE(player.teleport(w, {0, 0, 1}));
+    sim::UserCommand cmd;
+    player.move(w, cmd, .05f);
+    REQUIRE(player.water_level() == 3);
+    cmd.jump = true;
+    for (int i = 0; i < 6; ++i) player.move(w, cmd, .05f);
+    const auto z = player.feet()[2];
+    CHECK(z > 20);
+    cmd.jump = false;
+    for (int i = 0; i < 20; ++i) player.move(w, cmd, .05f);
+    CHECK(player.feet()[2] < z);
+    REQUIRE(player.teleport(w, {0, 0, 120}));
+    player.move(w, cmd, .05f);
+    CHECK(player.water_level() == 0);
+    CHECK(player.velocity()[2] < 0);
+}
+
+TEST_CASE("Mobile world: sustained swimming never turns into falling or a landing pose") {
+    game::BodyAnimator body;
+    CHECK(body.update({0, 0, -350}, 0, false, false, false, 90, 0, .4f).sequence == "falling");
+    for (int i = 0; i < 20; ++i) {
+        CHECK(body.update({100, 0, 0}, 0, false, false, false, 90, 190, .1f, 2).sequence == "swim");
+    }
+    CHECK(body.update({}, 0, false, false, false, 90, 0, .1f, 3).sequence == "treadwater");
+    CHECK(body.update({}, 0, true, false, false, 90, 0, .1f, 1).sequence == "idle01");
+}
+
+TEST_CASE("Mobile world: a swimmer facing a ledge climbs only on forward input") {
+    const auto bsp = pool(39, true);
+    sim::World w(bsp);
+    auto& player = w.spawn_player();
+    REQUIRE(player.teleport(w, {0, 0, 1}));
+    sim::UserCommand cmd;
+    for (int i = 0; i < 12; ++i) player.move(w, cmd, .05f);
+    CHECK(player.water_level() == 2);
+    CHECK(player.on_ground());
+    CHECK(player.feet()[2] < 1);
+    cmd.forward = 1;
+    for (int i = 0; i < 20; ++i) player.move(w, cmd, .05f);
+    CHECK(player.feet()[0] > 20);
+    CHECK(player.feet()[2] >= 40);
+    CHECK(player.water_level() == 0);
+    CHECK(player.on_ground());
+}
 
 TEST_CASE("Mobile world: a full rat and a full pedestrian, only the civilian costs Humanity") {
     auto rules = test::character_rules();

@@ -110,6 +110,7 @@ void Player::save_state(formats::KvNode& out) const {
 
 void Player::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
+    water_jump_time_ = 0;
     feet_ = vec_of(formats::value_of(in, "feet"));
     velocity_ = vec_of(formats::value_of(in, "velocity"));
     on_ground_ = formats::value_of(in, "on_ground") == "1";
@@ -174,6 +175,7 @@ void Player::wolf_tick(World& world) {
 bool Player::teleport(World& world, const Vec3& feet) {
     feet_ = feet;
     velocity_ = {};
+    water_jump_time_ = 0;
     bool room = false;
     const auto stands = [&](const Vec3& p) {
         if (!room && !world.trace(p, p, mins(), maxs(), contents::PlayerSolid, id(), carried(world)).start_solid) {
@@ -256,8 +258,13 @@ void Player::check_water(World& world) {
         return;
     }
     water_level_ = 1;
-    const float waist = (mins()[2] + maxs()[2]) * 0.5f;
-    if (in_water({feet_[0], feet_[1], feet_[2] + waist})) {
+    // The Santa Monica sewer is 20 units deep. The crouched hull's centre
+    // (18) used to start swimming and launch a water jump beside the curb.
+    // Use standing waist depth unless the lowered eyes are submerged.
+    constexpr float waist = 36.0f;
+    if (crouched_) {
+        if (in_water(eye())) water_level_ = 3;
+    } else if (in_water({feet_[0], feet_[1], feet_[2] + waist})) {
         water_level_ = in_water(eye()) ? 3 : 2;
     }
     const formats::BspFile& bsp = world.bsp();
@@ -414,7 +421,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
 // nothing 8 above the eyes, and a floor to land on past it: the player
 // is pushed up at 256 and 50 a second into the edge for two seconds.
 void Player::check_water_jump(World& world, const UserCommand& cmd) {
-    if (velocity_[2] < -180.0f) {
+    if (cmd.forward <= 0 || velocity_[2] < -180.0f) {
         return;
     }
     const float yaw = cmd.yaw * 3.14159265f / 180.0f;
@@ -427,17 +434,17 @@ void Player::check_water_jump(World& world, const UserCommand& cmd) {
     const Vec3 start{feet_[0] + half[0], feet_[1] + half[1], feet_[2] + half[2]};
     const Vec3 end{start[0] + 24.0f * flat_forward[0], start[1] + 24.0f * flat_forward[1], start[2]};
     const Trace waist = world.trace(start, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
-    if (waist.fraction >= 1.0f) {
+    if (waist.start_solid || waist.fraction >= 1.0f || std::abs(waist.normal[2]) >= kFloorNormal) {
         return;
     }
     const Vec3 eyes{feet_[0], feet_[1], eye()[2] + 8.0f};
     const Vec3 past{eyes[0] + 24.0f * flat_forward[0], eyes[1] + 24.0f * flat_forward[1], eyes[2]};
     const Trace above = world.trace(eyes, past, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
-    if (above.fraction < 1.0f) {
+    if (above.start_solid || above.fraction < 1.0f) {
         return;
     }
     const Trace down = world.trace(past, {past[0], past[1], past[2] - 1024.0f}, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
-    if (down.fraction >= 1.0f || down.normal[2] < kFloorNormal) {
+    if (down.start_solid || down.fraction >= 1.0f || down.normal[2] < kFloorNormal || down.end[2] <= feet_[2]) {
         return;
     }
     water_jump_velocity_ = {-50.0f * waist.normal[0], -50.0f * waist.normal[1], 0};
@@ -1006,7 +1013,9 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     if (water_level_ < 2) {
         velocity_[2] += base[2] * dt;
     }
-    if (water_level_ == 2 && water_jump_time_ <= 0) {
+    if (water_jump_time_ > 0 && (water_level_ == 0 || on_ground_ || velocity_[2] <= 0 || cmd.forward < 0)) {
+        water_jump_time_ = 0;
+    } else if (water_level_ == 2 && water_jump_time_ <= 0) {
         check_water_jump(world, cmd);
     }
     if (water_jump_time_ > 0) {
@@ -1018,9 +1027,6 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         velocity_[2] -= s.gravity * s.gravity_scale * dt;
         on_ground_ = false;
         slide(world, dt);
-        if (water_jump_time_ <= 0 || water_level_ == 0) {
-            water_jump_time_ = 0;
-        }
     } else if (water_level_ >= 2) {
         swim(world, cmd, dt);
     } else if (on_ground_) {
