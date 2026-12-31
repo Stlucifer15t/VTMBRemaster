@@ -35,3 +35,21 @@ clear the flag and accidentally make the other's invalid sample appear valid.
 These diagnostics do not lower resolution, alter presets, or change simulation
 or input routing. They are intended to select a separately testable rendering
 optimization, not to establish an FPS improvement on their own.
+
+## Comparing Asylum save loads
+
+Use the same quicksave, keep the camera still for 30 seconds after loading,
+and compare the three `performance: map=sm_asylum_1` and `frame pacing:`
+windows. Check `options: video` for the shadow setting (0 off, 1 simple,
+2 complex, 3 soft). Separate the first frame's resource creation from steady
+play. In the older logs, only slow frames had `CPU call timings`; these
+samples cannot establish an average for the whole run.
+
+The GLES log now includes a sample every 61 frames to cover both shader
+buffers and avoid always coinciding with the 60-frame GPU timer. Within
+`shader_upload`, `shader_map` measures mapping, copying and unmapping,
+`shader_subdata` measures synchronized fallback writes, and `shader_view`
+measures texture view setup. Each is milliseconds/count. A busy bank can
+use the fallback for the entire frame. Compare `shadow_receiver_triangles`
+with total `triangles` to separate extra geometry from upload overhead.
+Shadow receiver draws also upload shader data, so their CPU timings overlap.

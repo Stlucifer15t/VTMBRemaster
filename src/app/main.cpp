@@ -5376,7 +5376,9 @@ private:
                               [&](rhi::CommandList& c) {
                                   const Profile::Scope profile("view CPU: character shadows");
                                   if (characters_ && !v.cubemap) {
+                                      c.gpu_checkpoint("before character shadow receivers");
                                       characters_->draw_shadows(c, m, character_settings);
+                                      c.gpu_checkpoint("character shadow receivers");
                                   }
                               },
                               [&](rhi::CommandList& c) {
@@ -15844,7 +15846,9 @@ int run(const Options& given, Display& kept, Run& state) {
             // and capture runs keep it on, as they were made.
             device->set_vsync(options.vsync && (settings.vsync || options.screenshot || options.shots));
             std::cout << "options: video resolution=" << settings.screen_width << "x" << settings.screen_height
-                      << " show_fps=" << settings.show_fps << " preset=" << settings.graphics_preset << "\n";
+                      << " show_fps=" << settings.show_fps << " preset=" << settings.graphics_preset
+                      << " shadows=" << settings.shadows << " lamp_shadows=" << settings.lamp_shadows
+                      << " bloom=" << settings.bloom << " ao=" << settings.ambient_occlusion << "\n";
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
             // --fov and capture runs keep theirs. A shot's and a track's
             // lenses are their own: the view they give back gets it.

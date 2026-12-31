@@ -513,11 +513,16 @@ public:
     struct Range { GLuint buffer; GLintptr offset; GLsizeiptr size; };
     std::vector<GLuint> views_;
     std::size_t view_count_ = 0;
-    // Alternate stores to give the previous frame time to finish. GLES
-    // synchronizes subdata writes even if the GPU is further behind.
+    // A bank is safe to map without waiting only after its last draw retires.
     static constexpr std::size_t page_capacity = 2 * 1024 * 1024;
     static_assert(page_capacity >= kMaxShaderDataSize);
     std::array<std::vector<GLuint>, 2> pages_;
+    std::array<GLsync, 2> shader_fences_{};
+    bool shader_map_safe_ = false;
+    bool shader_fences_ok_ = true;
+    std::size_t shader_bank() const { return diagnostic_frame_ % pages_.size(); }
+    void begin_shader_writes();
+    void end_shader_writes();
     void add_shader_page(std::vector<GLuint>& bank);
     std::size_t page_ = 0, page_cursor_ = 0;
     std::uint64_t bound_range_ = ~std::uint64_t{0};
@@ -539,7 +544,7 @@ public:
     // CPU time inside GLES calls, not GPU elapsed time. No glFinish or
     // synchronous GPU query is added: distinguish uploads/driver stalls from
     // CPU scene preparation without forcing the behaviour being measured.
-    enum Call { PipelineCall, TexturesCall, VertexCall, PushCall, UploadCall, RangeCall, DataCall, BindDataCall, DrawCall, CallCount };
+    enum Call { PipelineCall, TexturesCall, VertexCall, PushCall, UploadCall, RangeCall, DataCall, BindDataCall, DrawCall, ShaderMap, ShaderSubdata, ShaderView, CallCount };
     struct CallStats { double ms = 0; std::uint64_t calls = 0; };
     struct CallTimer {
         CallStats* stats;
@@ -558,6 +563,7 @@ public:
     std::chrono::steady_clock::time_point frame_start_;
     std::uint64_t diagnostic_frame_ = 0, slow_reports_ = 0, data_bytes_ = 0, data_upload_rows_ = 0;
     std::uint64_t triangles_ = 0, push_wraps_ = 0;
+    std::uint64_t shadow_start_ = 0, shadow_triangles_ = 0;
     std::uint32_t largest_target_w_ = 0, largest_target_h_ = 0;
     bool measure_calls_ = true;
 };
@@ -1509,6 +1515,7 @@ void GlesDevice::create_shader_data_resources() {
 }
 
 void GlesDevice::destroy_shader_data_resources() {
+    for (auto fence : list_.shader_fences_) if (fence) glDeleteSync(fence);
     for (GLuint id : list_.views_) glDeleteTextures(1, &id);
     for (const auto& bank : list_.pages_)
         for (GLuint id : bank) glDeleteBuffers(1, &id);
@@ -2014,6 +2021,7 @@ void GlesDevice::end_frame() {
     if (frames_ == 0) {
         log_first_frame_readback("final", final_fbo, width_, height_);
     }
+    list_.end_shader_writes();
     list_.in_frame_ = false;
     const auto before = std::chrono::steady_clock::now();
     const bool swapped = context_.swap_buffers();
@@ -2056,7 +2064,9 @@ void GlesDevice::end_frame() {
 
 void GlesCommandList::reset_frame() {
     ++diagnostic_frame_;
-    measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 15 == 0;
+    shadow_triangles_ = shadow_start_ = 0;
+    // A prime interval visits both banks and avoids sampling only GPU timer frames.
+    measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 61 == 0;
     call_stats_ = {};
     upload_calls_ = data_bytes_ = data_upload_rows_ = triangles_ = push_wraps_ = 0;
     skipped_pipeline_ = skipped_textures_ = skipped_vertex_ = skipped_index_ = skipped_shader_bind_ = skipped_vao_ = 0;
@@ -2087,18 +2097,22 @@ void GlesCommandList::reset_frame() {
 }
 
 void GlesCommandList::gpu_checkpoint(const char* label) {
+    if (std::strcmp(label, "before character shadow receivers") == 0) shadow_start_ = triangles_;
+    if (std::strcmp(label, "character shadow receivers") == 0) shadow_triangles_ += triangles_ - shadow_start_;
     device_.gpu_pass_timer_.mark(label);
 }
 
 void GlesCommandList::report_frame() {
     const double elapsed = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - frame_start_).count();
-    if (!measure_calls_ || elapsed < 48.0 || (slow_reports_ >= 12 && diagnostic_frame_ % 60 != 0)) return;
-    ++slow_reports_;
-    std::cout << "gles: slow frame " << diagnostic_frame_ << " " << window_width_ << "x" << window_height_
+    // Keep periodic samples even when the frame is fast, to avoid selection bias.
+    if (!measure_calls_ || ((elapsed < 48.0 || slow_reports_ >= 12) && diagnostic_frame_ % 61 != 0)) return;
+    if (elapsed >= 48.0) ++slow_reports_;
+    std::cout << "gles: sampled frame " << diagnostic_frame_ << " " << window_width_ << "x" << window_height_
               << " samples=" << window_samples_ << " elapsed_ms=" << elapsed
               << " largest_target=" << largest_target_w_ << "x" << largest_target_h_ << "\n";
-    static constexpr const char* names[] = {"pipeline", "textures", "vertex", "push", "push_upload", "push_range", "shader_upload", "shader_bind", "draw"};
+    static constexpr const char* names[] = {"pipeline", "textures", "vertex", "push", "push_upload", "push_range", "shader_upload", "shader_bind", "draw", "shader_map", "shader_subdata", "shader_view"};
+    static_assert(std::size(names) == CallCount);
     std::cout << "gles: CPU call timings (ms/count):";
     for (std::size_t i = 0; i < call_stats_.size(); ++i) {
         std::cout << " " << names[i] << "=" << call_stats_[i].ms << "/" << call_stats_[i].calls;
@@ -2110,7 +2124,8 @@ void GlesCommandList::report_frame() {
               << " state_skips=pipeline/" << skipped_pipeline_ << ",textures/" << skipped_textures_
               << ",vertex/" << skipped_vertex_ << ",index/" << skipped_index_ << ",shader/" << skipped_shader_bind_
               << ",vao/" << skipped_vao_
-              << " push_path=" << (map_push_ ? "mapped" : "subdata") << " triangles=" << triangles_ << " push_wraps=" << push_wraps_ << "\n";
+              << " push_path=" << (map_push_ ? "mapped" : "subdata") << " triangles=" << triangles_
+              << " shadow_receiver_triangles=" << shadow_triangles_ << " push_wraps=" << push_wraps_ << "\n";
 }
 
 void GlesCommandList::set_window_target(GLuint fbo, std::uint32_t width, std::uint32_t height,
@@ -2395,6 +2410,27 @@ void GlesCommandList::upload_push(const void* bytes, std::size_t size) {
     glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), offset, length);
 }
 
+void GlesCommandList::begin_shader_writes() {
+    auto& fence = shader_fences_[shader_bank()];
+    shader_map_safe_ = shader_fences_ok_;
+    if (!fence) return;
+    const GLenum status = glClientWaitSync(fence, 0, 0);
+    glDeleteSync(fence);
+    fence = nullptr;
+    shader_map_safe_ = status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED;
+    if (status == GL_WAIT_FAILED) check_gl("shader bank fence poll");
+}
+
+void GlesCommandList::end_shader_writes() {
+    if (!view_count_ || !shader_fences_ok_) return;
+    auto& fence = shader_fences_[shader_bank()];
+    fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) {
+        shader_fences_ok_ = false;
+        check_gl("shader bank fence creation");
+    }
+}
+
 void GlesCommandList::add_shader_page(std::vector<GLuint>& bank) {
     if (!check_gl("before shader buffer creation")) fail("GL error before shader buffer creation");
     GLuint id = 0;
@@ -2411,7 +2447,8 @@ void GlesCommandList::add_shader_page(std::vector<GLuint>& bank) {
 // Each range stays immutable through the end of the frame. Keep overflow
 // pages for later frames, too: never orphan a buffer with live texture views.
 ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
-    auto& bank = pages_[diagnostic_frame_ % pages_.size()];
+    if (!view_count_) begin_shader_writes();
+    auto& bank = pages_[shader_bank()];
     const auto alignment = device_.storage_align();
     if (size % 16) {
         data_scratch_.assign((size + 15) / 16 * 16, 0);
@@ -2427,9 +2464,27 @@ ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
     const Range r{bank[page_], static_cast<GLintptr>(page_cursor_), static_cast<GLsizeiptr>(size)};
     if (!page_cursor_ && !check_gl("before shader upload")) fail("GL error before shader upload");
     glBindBuffer(GL_TEXTURE_BUFFER, r.buffer);
-    glBufferSubData(GL_TEXTURE_BUFFER, r.offset, r.size, data);
+    // The cursor advances monotonically. Earlier draws in this frame can
+    // only read disjoint ranges; a pending older frame requires GL ordering.
+    if (shader_map_safe_) {
+        const CallTimer map(measured(ShaderMap));
+        void* dst = glMapBufferRange(GL_TEXTURE_BUFFER, r.offset, r.size,
+                                     GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+        if (dst) {
+            std::memcpy(dst, data, size);
+            if (!glUnmapBuffer(GL_TEXTURE_BUFFER)) fail("shader buffer invalidated");
+        } else {
+            check_gl("shader range map");
+            shader_map_safe_ = false;
+        }
+    }
+    if (!shader_map_safe_) {
+        const CallTimer subdata(measured(ShaderSubdata));
+        glBufferSubData(GL_TEXTURE_BUFFER, r.offset, r.size, data);
+    }
     if (!page_cursor_ && !check_gl("first shader range upload")) fail("shader range upload failed");
     page_cursor_ = (page_cursor_ + size + alignment - 1) / alignment * alignment;
+    const CallTimer view(measured(ShaderView));
     if (view_count_ == views_.size()) {
         GLuint id = 0;
         glGenTextures(1, &id);
