@@ -513,7 +513,12 @@ public:
     struct Range { GLuint buffer; GLintptr offset; GLsizeiptr size; };
     std::vector<GLuint> views_;
     std::size_t view_count_ = 0;
-    std::vector<GLuint> pages_;
+    // Alternate stores to give the previous frame time to finish. GLES
+    // synchronizes subdata writes even if the GPU is further behind.
+    static constexpr std::size_t page_capacity = 2 * 1024 * 1024;
+    static_assert(page_capacity >= kMaxShaderDataSize);
+    std::array<std::vector<GLuint>, 2> pages_;
+    void add_shader_page(std::vector<GLuint>& bank);
     std::size_t page_ = 0, page_cursor_ = 0;
     std::uint64_t bound_range_ = ~std::uint64_t{0};
     ShaderDataRef stream_data(const void* data, std::size_t size);
@@ -660,7 +665,6 @@ public:
     GLuint shader_data_sampler() const { return shader_data_sampler_; }
     static constexpr int shader_data_slots() { return kShaderDataSlots; }
     std::size_t push_capacity() const { return push_capacity_; }
-    void ensure_push_capacity(std::size_t bytes);
 
     // Frame helpers used by the command list.
     void resolve_window();
@@ -1134,9 +1138,11 @@ GlesDevice::GlesDevice(platform::Window& window, const GlesOptions& options) : c
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     create_shader_data_resources();
     glGenBuffers(1, &push_ubo_);
-    push_capacity_ = 4 * 1024 * 1024;
+    // 2048 typical 256-byte records. upload_push orphans on wrap.
+    push_capacity_ = 512 * 1024;
     glBindBuffer(GL_UNIFORM_BUFFER, push_ubo_);
     glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(push_capacity_), nullptr, GL_STREAM_DRAW);
+    if (!check_gl("initial push buffer")) fail("push buffer allocation failed");
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
@@ -1261,7 +1267,13 @@ std::unique_ptr<Buffer> GlesDevice::create_buffer(const BufferDesc& desc, std::s
     GLint prev = 0;
     glGetIntegerv(target == GL_ARRAY_BUFFER ? GL_ARRAY_BUFFER_BINDING : GL_ELEMENT_ARRAY_BUFFER_BINDING, &prev);
     glBindBuffer(target, id);
+    if (!check_gl("before geometry buffer allocation")) fail("GL error before geometry upload");
     glBufferData(target, static_cast<GLsizeiptr>(desc.size), nullptr, GL_STATIC_DRAW);
+    if (!check_gl("geometry buffer allocation")) {
+        std::cerr << "gles: geometry target=" << target << " bytes=" << desc.size << '\n';
+        glDeleteBuffers(1, &id);
+        fail("geometry buffer allocation failed");
+    }
     if (!data.empty()) {
         glBufferSubData(target, 0, static_cast<GLsizeiptr>(data.size()), data.data());
     }
@@ -1459,7 +1471,14 @@ std::optional<CapturedImage> GlesDevice::take_capture() {
 }
 
 void GlesDevice::create_shader_data_resources() {
-    if (storage_align_) return;
+    if (storage_align_) {
+        // Reserve before loading map textures, not on the first scene draw.
+        for (auto& bank : list_.pages_) list_.add_shader_page(bank);
+        glBindBuffer(GL_TEXTURE_BUFFER, 0);
+        std::cout << "gles: retained shader stores=" << list_.pages_.size()
+                  << " bytes_each=" << list_.page_capacity << '\n';
+        return;
+    }
     // One 256 KB texture per ring slot (see the member note), plus the one
     // constant block-start UBO (every block begins at texel 0) and the
     // sampler the shaders read the data through.
@@ -1491,26 +1510,13 @@ void GlesDevice::create_shader_data_resources() {
 
 void GlesDevice::destroy_shader_data_resources() {
     for (GLuint id : list_.views_) glDeleteTextures(1, &id);
-    for (GLuint id : list_.pages_) glDeleteBuffers(1, &id);
+    for (const auto& bank : list_.pages_)
+        for (GLuint id : bank) glDeleteBuffers(1, &id);
     glDeleteTextures(kShaderDataSlots, shader_data_texs_.data());
     if (shader_data_ubo_) glDeleteBuffers(1, &shader_data_ubo_);
     if (shader_data_sampler_) glDeleteSamplers(1, &shader_data_sampler_);
     shader_data_texs_.fill(0);
     shader_data_ubo_ = shader_data_sampler_ = 0;
-}
-
-void GlesDevice::ensure_push_capacity(std::size_t bytes) {
-    if (bytes <= push_capacity_) {
-        return;
-    }
-    std::size_t capacity = push_capacity_ ? push_capacity_ : 4 * 1024 * 1024;
-    while (capacity < bytes) {
-        capacity *= 2;
-    }
-    glBindBuffer(GL_UNIFORM_BUFFER, push_ubo_);
-    glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
-    glBindBuffer(GL_UNIFORM_BUFFER, 0);
-    push_capacity_ = capacity;
 }
 
 void GlesDevice::destroy_window_resources() {
@@ -2389,15 +2395,23 @@ void GlesCommandList::upload_push(const void* bytes, std::size_t size) {
     glBindBufferRange(GL_UNIFORM_BUFFER, 0, device_.push_ubo(), offset, length);
 }
 
-// Each range is immutable through the end of the frame, even in scenes
-// exceeding the old 64-texture ring. Orphan each page on its first use.
+void GlesCommandList::add_shader_page(std::vector<GLuint>& bank) {
+    if (!check_gl("before shader buffer creation")) fail("GL error before shader buffer creation");
+    GLuint id = 0;
+    glGenBuffers(1, &id);
+    glBindBuffer(GL_TEXTURE_BUFFER, id);
+    glBufferData(GL_TEXTURE_BUFFER, page_capacity, nullptr, GL_DYNAMIC_DRAW);
+    if (!check_gl("new shader buffer")) {
+        glDeleteBuffers(1, &id);
+        fail("could not reserve shader buffer");
+    }
+    bank.push_back(id);
+}
+
+// Each range stays immutable through the end of the frame. Keep overflow
+// pages for later frames, too: never orphan a buffer with live texture views.
 ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
-    // 256 KB is also kMaxShaderDataSize: one block always fits, and a frame
-    // just over a page no longer allocates a second 2 MB buffer at the exact
-    // memory peak of a save load. The high-water mark is proportional to the
-    // frame's actual data instead of doubling.
-    constexpr std::size_t capacity = 256 * 1024;
-    static_assert(capacity >= kMaxShaderDataSize);
+    auto& bank = pages_[diagnostic_frame_ % pages_.size()];
     const auto alignment = device_.storage_align();
     if (size % 16) {
         data_scratch_.assign((size + 15) / 16 * 16, 0);
@@ -2405,30 +2419,16 @@ ShaderDataRef GlesCommandList::stream_data(const void* data, std::size_t size) {
         data = data_scratch_.data();
         size = data_scratch_.size();
     }
-    if (page_cursor_ + size > capacity) {
+    if (page_cursor_ + size > page_capacity) {
         ++page_;
         page_cursor_ = 0;
     }
-    if (page_ == pages_.size()) {
-        GLuint id = 0;
-        glGenBuffers(1, &id);
-        pages_.push_back(id);
-    }
-    const Range r{pages_[page_], static_cast<GLintptr>(page_cursor_), static_cast<GLsizeiptr>(size)};
+    if (page_ == bank.size()) add_shader_page(bank);
+    const Range r{bank[page_], static_cast<GLintptr>(page_cursor_), static_cast<GLsizeiptr>(size)};
+    if (!page_cursor_ && !check_gl("before shader upload")) fail("GL error before shader upload");
     glBindBuffer(GL_TEXTURE_BUFFER, r.buffer);
-    if (!page_cursor_) {
-        glBufferData(GL_TEXTURE_BUFFER, capacity, nullptr, GL_STREAM_DRAW);
-        if (!check_gl("shader storage page")) fail("shader storage allocation failed");
-    }
-    void* dst = glMapBufferRange(GL_TEXTURE_BUFFER, r.offset, r.size,
-                                 GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
-    if (dst) {
-        std::memcpy(dst, data, size);
-        if (!glUnmapBuffer(GL_TEXTURE_BUFFER)) fail("shader storage page invalidated");
-    } else {
-        check_gl("shader storage map");
-        glBufferSubData(GL_TEXTURE_BUFFER, r.offset, r.size, data);
-    }
+    glBufferSubData(GL_TEXTURE_BUFFER, r.offset, r.size, data);
+    if (!page_cursor_ && !check_gl("first shader range upload")) fail("shader range upload failed");
     page_cursor_ = (page_cursor_ + size + alignment - 1) / alignment * alignment;
     if (view_count_ == views_.size()) {
         GLuint id = 0;
