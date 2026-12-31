@@ -7,8 +7,9 @@ is unavailable before a session, during creation/dialogue and after death.
 
 Android settings use native Android widgets in a landscape dialog: a category
 rail, scrollable setting rows, switches, sliders and choice dialogs. Charcoal,
-muted silver and a small oxblood accent keep it consistent with the game without
-adding decorative gothic frames. The SDL/game surface is not replaced or resized
+aged pewter, engraved frames and crimson selection highlights follow the gothic
+button reference. This skin is scoped to Settings and its choice pop-ups; the
+main menu, pause menu and gameplay controls are unchanged. The SDL/game surface is not replaced or resized
 by a second activity.
 
 **Touch controls** adds a touch-only swipe sensitivity multiplier (0.25–4x,

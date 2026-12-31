@@ -1,0 +1,11 @@
+<resources>
+    <!-- Scoped to settings choice pop-ups, never the main or pause menu. -->
+    <style name="SettingsChoiceTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#b92d35</item>
+        <item name="android:textColorPrimary">#e4dbca</item>
+        <item name="android:textColorSecondary">#b0a397</item>
+        <item name="android:fontFamily">serif</item>
+        <item name="android:colorBackground">#100b0b</item>
+        <item name="android:windowBackground">#100b0b</item>
+    </style>
+</resources>

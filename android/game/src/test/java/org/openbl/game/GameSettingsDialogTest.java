@@ -115,6 +115,44 @@ public class GameSettingsDialogTest {
         assertEquals(1, value(result.get(), 301), 0);
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void settingsOnlyPlateHasDistinctStatesAndUnchangedBounds() {
+        SettingsSkin.Plate skin = new SettingsSkin.Plate(1, false, false);
+        skin.setBounds(0, 0, 160, 48);
+        Bitmap image = Bitmap.createBitmap(160, 48, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(image);
+        skin.setState(new int[]{android.R.attr.state_enabled});
+        skin.draw(canvas);
+        int normal = image.getPixel(80, 24);
+        skin.setState(new int[]{android.R.attr.state_enabled, android.R.attr.state_selected});
+        skin.draw(canvas);
+        int selected = image.getPixel(80, 24);
+        assertNotEquals(normal, selected);
+        skin.setState(new int[]{android.R.attr.state_enabled, android.R.attr.state_pressed});
+        skin.draw(canvas);
+        assertNotEquals(normal, image.getPixel(80, 24));
+        assertNotEquals(selected, image.getPixel(80, 24));
+        skin.setState(new int[]{});
+        skin.draw(canvas);
+        assertNotEquals(selected, image.getPixel(80, 24));
+        assertEquals(new android.graphics.Rect(0, 0, 160, 48), skin.getBounds());
+        assertTrue(skin.isStateful());
+        assertEquals(0, android.graphics.Color.alpha(image.getPixel(0, 0)));
+    }
+
+    @Test public void choiceCancelKeepsDraftAndResultPending() throws Exception {
+        AtomicReference<float[]> result = new AtomicReference<>();
+        GameSettingsDialog dialog = open(result);
+        get(dialog, "OpenGL ES").performClick();
+        AlertDialog choices = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(choices.getWindow().getDecorView().getBackground() instanceof SettingsSkin.Plate);
+        choices.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        assertNull(result.get());
+        get(dialog, "OpenGL ES");
+        get(dialog, "Apply").performClick();
+        assertEquals(0, value(result.get(), 301), 0);
+    }
+
     @Test public void presetUpdatesOtherCategoryAndManualChangesWin() throws Exception {
         AtomicReference<float[]> result = new AtomicReference<>();
         GameSettingsDialog dialog = open(result);

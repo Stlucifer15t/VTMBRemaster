@@ -29,9 +29,9 @@ import java.util.Locale;
 /** Android widgets over an engine-supplied schema, never a second settings file. */
 final class GameSettingsDialog extends Dialog {
     interface Result { void finish(float[] values); }
-    private static final int BASE = GothicControls.BASE, SURFACE = GothicControls.SURFACE, TEXT = GothicControls.TEXT;
-    private static final int MUTED = GothicControls.MUTED, ACCENT = GothicControls.ACCENT,
-            LINE = GothicControls.LINE, GOLD = 0xffb6afa4; // Aged pewter, not bright gold.
+    private static final int TEXT = SettingsSkin.TEXT;
+    private static final int MUTED = SettingsSkin.MUTED, ACCENT = SettingsSkin.ACCENT,
+            LINE = SettingsSkin.LINE, GOLD = 0xffb6afa4;
     private static final String[] NAMES = {"", "Input", "Audio", "Video", "Visual effects", "Gameplay", "Touch controls"};
     private final Result result;
     private final JSONArray fields, presets, layoutButtons;
@@ -60,7 +60,7 @@ final class GameSettingsDialog extends Dialog {
         window.setBackgroundDrawableResource(android.R.color.transparent);
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout root = column();
-        root.setBackgroundColor(BASE);
+        root.setBackground(new SettingsSkin.Plate(getContext().getResources().getDisplayMetrics().density, false, true));
         root.setPadding(dp(12), dp(8), dp(12), dp(8));
         // Respect notches and gesture/navigation areas without resizing the game surface.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -132,8 +132,7 @@ final class GameSettingsDialog extends Dialog {
         for (Button item : categories) {
             boolean active = (Integer)item.getTag() == selected;
             item.setSelected(active);
-            item.setBackground(ripple(active ? 0xff21191f : SURFACE, LINE));
-            item.setTextColor(GothicControls.textColors());
+            item.setTextColor(SettingsSkin.textColors());
             item.setTypeface(Typeface.SERIF, active ? Typeface.BOLD : Typeface.NORMAL);
         }
         content.removeAllViews();
@@ -157,6 +156,7 @@ final class GameSettingsDialog extends Dialog {
                 toggle.setText(label);
                 toggle.setTextSize(16);
                 toggle.setTextColor(TEXT);
+                toggle.setTypeface(Typeface.SERIF);
                 toggle.setMinHeight(dp(48));
                 toggle.setSwitchPadding(dp(20));
                 toggle.setSingleLine(false);
@@ -195,7 +195,6 @@ final class GameSettingsDialog extends Dialog {
                 if (choices == null) continue;
                 int current = field.optInt("value");
                 Button choice = button(choices.optString(current, "Choose"), false);
-                choice.setBackground(ripple(SURFACE, LINE));
                 choice.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0);
                 choice.setCompoundDrawableTintList(ColorStateList.valueOf(GOLD));
                 choice.setCompoundDrawablePadding(dp(8));
@@ -205,7 +204,7 @@ final class GameSettingsDialog extends Dialog {
                 final String name = label;
                 choice.setContentDescription(label + ": " + choice.getText());
                 choice.setEnabled(labels.length > 0);
-                choice.setOnClickListener(v -> new AlertDialog.Builder(getContext())
+                choice.setOnClickListener(v -> styleChoices(new AlertDialog.Builder(getContext(), R.style.SettingsChoiceTheme)
                         .setTitle(name).setSingleChoiceItems(labels, field.optInt("value"), (dialog, index) -> {
                             value(field, index);
                             if (field.optBoolean("preset")) {
@@ -226,7 +225,7 @@ final class GameSettingsDialog extends Dialog {
                                 choice.setContentDescription(name + ": " + labels[index]);
                             }
                             dialog.dismiss();
-                        }).setNegativeButton("Cancel", null).show());
+                         }).setNegativeButton("Cancel", null).show()));
                 row.addView(choice, new LinearLayout.LayoutParams(-1, -2));
             }
             content.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -236,7 +235,6 @@ final class GameSettingsDialog extends Dialog {
         }
         if (selected == 6 && layoutButtons != null) {
             Button edit = button("Edit button layout", false);
-            edit.setBackground(ripple(SURFACE, GOLD));
             edit.setOnClickListener(v -> {
                 layoutEditor = new TouchLayoutEditor(getContext(), fields, layoutButtons, aspect);
                 layoutEditor.show();
@@ -281,6 +279,7 @@ final class GameSettingsDialog extends Dialog {
     private TextView text(String label, int size, int color) {
         TextView view = new TextView(getContext());
         view.setText(label); view.setTextSize(size); view.setTextColor(color);
+        view.setTypeface(Typeface.SERIF);
         view.setSingleLine(false);
         view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         return view;
@@ -297,23 +296,35 @@ final class GameSettingsDialog extends Dialog {
             @Override protected void onDraw(Canvas canvas) {
                 float x = getWidth() * .5f, y = getHeight() * .5f, r = dp(4);
                 if (x < 3 * r) return;
-                ink.setColor(GOLD);
+                ink.setColor(ACCENT);
                 ink.setStrokeWidth(dp(1));
                 canvas.drawLine(0, y, x - 2*r, y, ink);
                 canvas.drawLine(x + 2*r, y, getWidth(), y, ink);
-                canvas.save();
-                canvas.rotate(45, x, y);
-                canvas.drawRect(x-r, y-r, x+r, y+r, ink);
-                canvas.restore();
+                ink.setStyle(Paint.Style.STROKE);
+                canvas.drawOval(x-r*.65f,y-r*1.6f,x+r*.65f,y-r*.1f,ink);
+                canvas.drawLine(x,y-r*.1f,x,y+r*1.7f,ink);
+                canvas.drawLine(x-r,y+r*.35f,x+r,y+r*.35f,ink);
             }
         };
     }
-    private android.graphics.drawable.RippleDrawable ripple(int color, int edge) {
-        return GothicControls.background(getContext(), color, edge);
+    private android.graphics.drawable.Drawable plate(boolean primary) {
+        return new SettingsSkin.Plate(getContext().getResources().getDisplayMetrics().density,
+                primary, false);
+    }
+    private void styleChoices(AlertDialog dialog) {
+        dialog.getWindow().setBackgroundDrawable(new SettingsSkin.Plate(
+                getContext().getResources().getDisplayMetrics().density, false, true));
+        dialog.getListView().setSelector(new SettingsSkin.Plate(
+                getContext().getResources().getDisplayMetrics().density, true, false));
+        Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        cancel.setTextColor(SettingsSkin.textColors());
+        cancel.setTypeface(Typeface.SERIF);
+        cancel.setBackground(plate(false));
     }
     private Button button(String label, boolean primary) {
         Button view = new Button(getContext());
-        view.setText(label); view.setAllCaps(false); view.setTextSize(16); view.setTextColor(GothicControls.textColors());
+        view.setText(label); view.setAllCaps(false); view.setTextSize(16); view.setTextColor(SettingsSkin.textColors());
+        view.setTypeface(Typeface.SERIF);
         view.setSingleLine(false);
         view.setMaxLines(Integer.MAX_VALUE);
         view.setHorizontallyScrolling(false);
@@ -321,7 +332,7 @@ final class GameSettingsDialog extends Dialog {
         view.setPadding(dp(12), dp(8), dp(12), dp(8));
         view.setMinHeight(dp(48)); view.setMinimumHeight(dp(48));
         view.setBackgroundTintList(null);
-        view.setBackground(ripple(primary ? 0xff291a21 : SURFACE, LINE));
+        view.setBackground(plate(primary));
         return view;
     }
 }
