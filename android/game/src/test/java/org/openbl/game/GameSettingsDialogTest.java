@@ -92,9 +92,14 @@ public class GameSettingsDialogTest {
     @Test public void presetUpdatesOtherCategoryAndManualChangesWin() throws Exception {
         AtomicReference<float[]> result = new AtomicReference<>();
         GameSettingsDialog dialog = open(result);
+        assertTrue(get(dialog, "Video").isSelected());
+        get(dialog, "Settings  /  Video");
         get(dialog, "Low").performClick();
         ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null, 1, 1);
         get(dialog, "Visual effects").performClick();
+        assertFalse(get(dialog, "Video").isSelected());
+        assertTrue(get(dialog, "Visual effects").isSelected());
+        get(dialog, "Settings  /  Visual effects");
         Switch bloom = (Switch)get(dialog, "Bloom");
         assertTrue(bloom.isChecked());
         bloom.setChecked(false);

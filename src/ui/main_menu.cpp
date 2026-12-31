@@ -52,25 +52,6 @@ std::string MainMenu::label(Button button) const {
 }
 
 std::vector<MainMenu::Placed> MainMenu::layout() const {
-#ifdef __ANDROID__
-    // Landscape phones cannot fit eight finger-sized rows under the old logo.
-    // Pair actions in a quiet two-column panel instead of shrinking the labels.
-    const auto* font = ui_.font("Dlg_Base");
-    const float h = ui_.height(), gap = h * .025f;
-    const float width = std::min(ui_.width() - h * .12f, h * 1.55f);
-    const float cell = (width - gap) * .5f;
-    const float left = (ui_.width() - width) * .5f;
-    std::vector<Placed> out;
-    for (const auto b : buttons(mode_, mods_)) {
-        const auto i = out.size();
-        Placed p{b, label(b), {left + float(i % 2) * (cell + gap), h * .32f + float(i / 2) * h * .155f, cell, h * .135f}, {}};
-        const float tw = font ? ui_.text_width(*font, p.label) : 0;
-        const float tall = font ? font->ascent() + font->descent() : 0;
-        p.label_rect = {p.rect.x + (cell - tw) * .5f, p.rect.y + (p.rect.h - tall) * .5f, tw, tall};
-        out.push_back(std::move(p));
-    }
-    return out;
-#else
     // CVMainMenu works in 1024x768 units scaled to the screen's height (a 4:3
     // screen as tall as this one): the title 636x256 at y 35, centred; under
     // it the buttons, each as wide as the widest label plus 20 and as tall as
@@ -85,17 +66,25 @@ std::vector<MainMenu::Placed> MainMenu::layout() const {
         out.push_back(std::move(p));
     }
     const float title_y = std::floor(35 * s), title_h = std::floor(256 * s);
+    float y = title_y + title_h + 2;
+#ifdef __ANDROID__
+    // Keep the original artwork, type and particles. Use the free space
+    // below the logo for non-overlapping touch rows, including Quick Save.
+    const float room = (ui_.height() - y - 16 * s) / static_cast<float>(out.size());
+    const float pitch = std::floor(std::min(room, std::max(tallest + 6 * s, 76 * s)));
+    const float h = pitch, w = std::max(widest + 32 * s, 360 * s);
+    const float x = std::floor(ui_.width() / 2 - widest / 2);
+#else
     const float w = std::floor(widest + 20 * s), h = std::floor(tallest + 4 * s), pitch = std::floor(h + 2 * s);
     const float x = std::floor(ui_.width() / 2 - w / 2);
-    float y = title_y + title_h + 2;
+#endif
     for (Placed& p : out) {
-        p.rect = {x, y, w, h};
+        p.rect = {std::floor(ui_.width() / 2 - w / 2), y, w, h};
         const float tw = font ? ui_.text_width(*font, p.label) : 0.0f;
         p.label_rect = {x + std::floor((widest - tw) / 2), y + std::floor((h - tallest) / 2), tw, tallest};
         y += pitch;
     }
     return out;
-#endif
 }
 
 std::optional<MainMenu::Button> MainMenu::at(float x, float y) const {
@@ -124,20 +113,6 @@ std::optional<render::UiRect> MainMenu::hovered_label() const {
 }
 
 void MainMenu::draw(bool buttons) {
-#ifdef __ANDROID__
-    const float h = ui_.height(), tw = h * .60f;
-    ui_.fill({0, 0, ui_.width(), h}, {.035f, .035f, .045f, .84f});
-    ui_.image("interface/mainmenu/vtm_title", {(ui_.width() - tw) * .5f, h * .035f, tw, tw * 256 / 636});
-    const auto* font = ui_.font("Dlg_Base");
-    if (!font || !buttons) return;
-    for (const auto& p : layout()) {
-        const bool selected = hovered_ == p.button;
-        ui_.fill(p.rect, selected ? render::UiColor{.28f, .10f, .15f, .98f} : render::UiColor{.10f, .105f, .12f, .97f});
-        if (p.button == Button::QuickSave || p.button == Button::QuickLoad)
-            ui_.fill({p.rect.x, p.rect.y, std::max(2.f, h * .003f), p.rect.h}, {.56f, .22f, .30f, 1});
-        ui_.text(*font, p.label_rect.x, p.label_rect.y + font->ascent(), p.label, {.90f, .88f, .86f, 1});
-    }
-#else
     const float s = ui_.height() / 768.0f;
     const float tw = std::floor(636 * s), th = std::floor(256 * s);
     ui_.image("interface/mainmenu/vtm_title", {std::floor(ui_.width() / 2 - tw / 2), std::floor(35 * s), tw, th});
@@ -155,7 +130,6 @@ void MainMenu::draw(bool buttons) {
         }
         ui_.text(*font, x, y, p.label, kText);
     }
-#endif
 }
 
 } // namespace openbl::ui
