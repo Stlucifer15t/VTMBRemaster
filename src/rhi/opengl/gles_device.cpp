@@ -2019,6 +2019,7 @@ void GlesCommandList::report_frame() {
     }
     std::cout << " shader_bytes=" << data_bytes_ << " upload_rows=" << data_upload_rows_ << " upload_calls=" << upload_calls_
               << " reused_blocks=" << reused_blocks_ << " reused_bytes=" << reused_bytes_
+              << " uploaded_bytes=" << data_bytes_ - reused_bytes_
               << " storage_blocks=" << view_count_ << " storage_pages=" << (!view_count_ ? 0 : page_ + 1)
               << " state_skips=pipeline/" << skipped_pipeline_ << ",textures/" << skipped_textures_
               << ",vertex/" << skipped_vertex_ << ",index/" << skipped_index_ << ",shader/" << skipped_shader_bind_
@@ -2368,22 +2369,33 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     if (size == 0 || size > kMaxShaderDataSize) {
         fail("bad shader data size");
     }
-    if (device_.storage_align()) return stream_data(data, size);
     // Opaque and translucent passes may submit identical material tables.
-    // Compare every byte, including camera and light values. A slot is live
-    // until the next write to it, even if the ring wrapped this frame.
+    // Compare every byte, including camera and light values. Buffer views
+    // live for the frame; legacy texture slots expire on ring wrap.
     constexpr std::size_t cache_limit = 2 * 1024 * 1024;
-    if (size >= 1024) {
+    const bool streamed = device_.storage_align() != 0;
+    const bool cacheable = size >= (streamed ? 16384u : 1024u);
+    if (cacheable) {
         for (auto it = cached_blocks_.rbegin(); it != cached_blocks_.rend(); ++it) {
-            if (shader_data_block_ - it->block > static_cast<std::size_t>(device_.shader_data_slots())) break;
+            if (!streamed && shader_data_block_ - it->block > static_cast<std::size_t>(device_.shader_data_slots())) break;
             if (it->size != size || std::memcmp(cached_bytes_.data() + it->offset, data, size) != 0) continue;
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, device_.shader_data_texture(static_cast<int>(it->block % device_.shader_data_slots())));
-            shader_data_slot_ = static_cast<int>(it->block % device_.shader_data_slots());
+            bind_shader_data({it->block});
             ++reused_blocks_;
             reused_bytes_ += size;
             return {it->block};
         }
+    }
+    const auto remember = [&](std::size_t block) {
+        if (!cacheable || cached_blocks_.size() >= 96 || size > cache_limit - cached_bytes_.size()) return;
+        const auto offset = cached_bytes_.size();
+        cached_blocks_.push_back({block, offset, size});
+        const auto* src = static_cast<const std::uint8_t*>(data);
+        cached_bytes_.insert(cached_bytes_.end(), src, src + size);
+    };
+    if (streamed) {
+        const ShaderDataRef ref = stream_data(data, size);
+        remember(ref.offset);
+        return ref;
     }
     // One ring slot per block, at texel 0 (the device's member note tells
     // why): the upload lands in a texture whose previous reader was
@@ -2420,12 +2432,7 @@ ShaderDataRef GlesCommandList::set_shader_data(const void* data, std::size_t siz
     }
     data_upload_rows_ += (padded + row - 1) / row;
     shader_data_blocks_.emplace(block, slot);
-    if (size >= 1024 && cached_blocks_.size() < 96 && size <= cache_limit - cached_bytes_.size()) {
-        const auto offset = cached_bytes_.size();
-        cached_blocks_.push_back({block, offset, size});
-        cached_bytes_.resize(offset + size);
-        std::memcpy(cached_bytes_.data() + offset, data, size);
-    }
+    remember(block);
     return {block};
 }
 
