@@ -50,6 +50,20 @@ TEST_CASE("ASTC cache: persistent, bounded, content keyed and safe on failed sto
     cache.configure(dir, 64, true);
     CHECK_FALSE(cache.read(8, sizes, output));
     CHECK(fs::exists(dir / "keep.txt"));
+    // Three 22-byte items fit; the fourth evicts one. Give the entries
+    // deterministic ages so this works on coarse timestamp filesystems.
+    cache.configure(dir, 80);
+    for (int i = 1; i <= 3; ++i) {
+        cache.write(i, input);
+        fs::last_write_time(dir / ("v1-" + std::to_string(i) + ".astc"),
+                            fs::file_time_type::clock::now() - std::chrono::hours(4 - i));
+    }
+    REQUIRE(cache.read(1, sizes, output));
+    cache.write(4, input);
+    CHECK(cache.read(1, sizes, output));
+    CHECK_FALSE(cache.read(2, sizes, output));
+    CHECK(cache.read(3, sizes, output));
+    CHECK(cache.read(4, sizes, output));
     cache.configure(dir / "keep.txt" / "cache", 64);
     CHECK_FALSE(cache.enabled());
     cache.write(key, input);

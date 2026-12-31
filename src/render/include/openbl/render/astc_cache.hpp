@@ -72,6 +72,10 @@ public:
             sum = hash(std::as_bytes(std::span(block)), sum);
         }
         if (sum != check) return false;
+        // A return visit must protect reused map textures from eviction by
+        // the next batch of misses. The cache owns these files; touching a
+        // timestamp is best effort and never invalidates a verified hit.
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ec);
         out = std::move(blocks);
         --stats_.misses;
         ++stats_.hits;
@@ -120,7 +124,7 @@ private:
         ~Timer() { stats.io_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count(); }
     };
     std::filesystem::path file(std::uint64_t key) const { return dir_ / ("v1-" + std::to_string(key) + ".astc"); }
-    // Scan only at startup and at the high-water mark. Evict oldest writes in groups.
+    // Scan only at startup and at the high-water mark. Evict least recently used entries in groups.
     bool trim(std::uintmax_t incoming, std::uintmax_t target) {
         namespace fs = std::filesystem;
         struct Entry { fs::file_time_type time; fs::path path; std::uintmax_t size; };
