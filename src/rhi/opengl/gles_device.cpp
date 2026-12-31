@@ -29,9 +29,12 @@
 #include <iostream>
 
 #if defined(__ANDROID__)
+#include <dirent.h>
 #include <dlfcn.h>
+#include <sys/resource.h>
 #endif
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -103,12 +106,58 @@ void log_string(const char* label, GLenum name) {
     std::cout << "gles: " << label << ": " << str_or_none(glGetString(name)) << "\n";
 }
 
+// GL objects are created and destroyed on the context thread. These are
+// live payload estimates, excluding driver copies, renderbuffers and streams.
+thread_local std::uint64_t live_texture_bytes = 0, live_geometry_bytes = 0;
+
+// A driver callback may run on a worker. Only the context thread writes
+// the saved message to the game's log, at its next error check.
+std::mutex driver_message_mutex;
+char driver_message[1024]{};
+
+void log_load_memory(const char* stage) {
+    std::cout << "gles: " << stage << " live_texture_bytes=" << live_texture_bytes
+              << " live_geometry_bytes=" << live_geometry_bytes;
+#if defined(__ANDROID__)
+    if (auto* dir = opendir("/proc/self/fd")) {
+        int count = 0;
+        while (const auto* entry = readdir(dir)) {
+            if (entry->d_name[0] != '.') ++count;
+        }
+        closedir(dir);
+        std::cout << " open_fds=" << count - 1;
+    }
+    rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0) std::cout << " fd_limit=" << limit.rlim_cur;
+    for (const char* path : {"/proc/self/status", "/proc/meminfo"}) {
+        if (auto* file = std::fopen(path, "r")) {
+            char line[256];
+            while (std::fgets(line, sizeof(line), file)) {
+                const std::string_view field(line);
+                if (field.starts_with("VmRSS:") || field.starts_with("VmHWM:") ||
+                    field.starts_with("MemAvailable:") || field.starts_with("SwapFree:")) {
+                    std::cout << ' ' << field.substr(0, field.find('\n'));
+                }
+            }
+            std::fclose(file);
+        }
+    }
+#endif
+    std::cout << '\n' << std::flush;
+}
+
 // Reports a driver refusal instead of letting it show up as a black frame two
 // milestones later: on a phone the log is all there is.
 bool check_gl(const char* where) {
     bool ok = true;
     for (GLenum error = glGetError(); error != GL_NO_ERROR; error = glGetError()) {
+        {
+            const std::lock_guard lock(driver_message_mutex);
+            if (driver_message[0]) std::cout << driver_message << '\n';
+            driver_message[0] = 0;
+        }
         std::cout << "gles error " << std::hex << "0x" << error << std::dec << " at " << where << "\n";
+        if (error == GL_OUT_OF_MEMORY) log_load_memory("out of memory");
         ok = false;
     }
     return ok;
@@ -326,7 +375,9 @@ class GlesDevice;
 // into it. The RHI's Texture is the color texture of a render target too.
 class GlesTexture final : public Texture {
 public:
-    GlesTexture(const TextureDesc& desc, GLuint id) : desc_(desc), id_(id) {}
+    GlesTexture(const TextureDesc& desc, GLuint id) : desc_(desc), id_(id) {
+        live_texture_bytes += estimated_texture_bytes(desc_);
+    }
     ~GlesTexture() override;
     const TextureDesc& desc() const override { return desc_; }
     GLuint id() const { return id_; }
@@ -337,7 +388,9 @@ public:
         glTexImage2D(GL_TEXTURE_2D, 0, depth ? GL_DEPTH_COMPONENT32F : GL_RGBA8,
                      static_cast<GLsizei>(side), static_cast<GLsizei>(side), 0,
                      depth ? GL_DEPTH_COMPONENT : GL_RGBA, depth ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+        live_texture_bytes -= estimated_texture_bytes(desc_);
         desc_.width = desc_.height = side;
+        live_texture_bytes += estimated_texture_bytes(desc_);
     }
 
 private:
@@ -347,7 +400,9 @@ private:
 
 class GlesBuffer final : public Buffer {
 public:
-    GlesBuffer(GLuint id, std::size_t size, BufferUsage usage) : id_(id), size_(size), usage_(usage) {}
+    GlesBuffer(GLuint id, std::size_t size, BufferUsage usage) : id_(id), size_(size), usage_(usage) {
+        live_geometry_bytes += size_;
+    }
     ~GlesBuffer() override;
     std::size_t size() const override { return size_; }
     GLuint id() const { return id_; }
@@ -616,9 +671,11 @@ void clear_fbo(GLuint fbo, bool color, bool depth) {
 }
 
 GlesTexture::~GlesTexture() {
+    live_texture_bytes -= estimated_texture_bytes(desc_);
     if (id_) glDeleteTextures(1, &id_);
 }
 GlesBuffer::~GlesBuffer() {
+    live_geometry_bytes -= size_;
     if (id_) glDeleteBuffers(1, &id_);
 }
 GlesSampler::~GlesSampler() {
@@ -639,8 +696,8 @@ public:
     bool update_texture(const Texture& texture, std::span<const std::byte> pixels) override;
     bool update_texture_region(const Texture& texture, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                                std::uint32_t height, std::span<const std::byte> pixels) override;
-    void begin_uploads() override {}
-    void end_uploads() override {}
+    void begin_uploads() override { log_load_memory("map uploads begin"); }
+    void end_uploads() override { log_load_memory("map uploads end"); }
     std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) override;
     std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
                                                        std::uint32_t samples = 1, bool sampled_depth = false,
@@ -672,7 +729,20 @@ public:
     void set_vsync(bool on) override;
     void request_capture() override { capture_requested_ = true; }
     std::optional<CapturedImage> take_capture() override;
-    void wait_idle() override { glFinish(); }
+    void wait_idle() override {
+        if (!list_.in_frame_) {
+            glFinish(); // Includes shutdown; never throw from a destructor.
+            return;
+        }
+        if (!check_gl("pending before glFinish")) fail("error pending before GPU wait");
+        std::cout << "gles: wait_idle frame=" << frames_ + 1 << " in_frame=" << list_.in_frame_
+                  << " triangles=" << list_.triangles_ << " shader_views=" << list_.view_count_
+                  << " timer=" << gpu_timer_.active << " timestamps=" << gpu_pass_timer_.active << '\n';
+        log_load_memory("before GPU wait");
+        glFinish();
+        if (!check_gl("glFinish in wait_idle")) fail("GPU wait failed");
+        std::cout << "gles: GPU wait completed\n" << std::flush;
+    }
 
     // What the command list and the GL objects need from the device.
     platform::GlesContext& context() { return context_; }
@@ -1220,6 +1290,22 @@ void GlesDevice::query_capabilities() {
     has_s3tc_ = has("GL_EXT_texture_compression_s3tc");
     has_astc_ldr_ = has("GL_KHR_texture_compression_astc_ldr") || has("GL_OES_texture_compression_astc");
     has_anisotropic_ = has("GL_EXT_texture_filter_anisotropic");
+    if (has("GL_KHR_debug")) {
+        auto install = reinterpret_cast<PFNGLDEBUGMESSAGECALLBACKPROC>(
+            platform::GlesContext::load("glDebugMessageCallbackKHR"));
+        if (install) {
+            glEnable(GL_DEBUG_OUTPUT);
+            install([](GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
+                       const GLchar* message, const void*) {
+                if (type == GL_DEBUG_TYPE_ERROR || severity == GL_DEBUG_SEVERITY_HIGH) {
+                    const std::lock_guard lock(driver_message_mutex);
+                    std::snprintf(driver_message, sizeof(driver_message), "gles driver: source=0x%x type=0x%x id=%u %.*s",
+                                  source, type, id, static_cast<int>(length), message);
+                }
+            }, nullptr);
+            check_gl("driver diagnostics setup");
+        }
+    }
     if (has("GL_EXT_disjoint_timer_query")) {
         gpu_timer_.init();
         gpu_pass_timer_.init(gpu_timer_);
