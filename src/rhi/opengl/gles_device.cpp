@@ -331,6 +331,14 @@ public:
     const TextureDesc& desc() const override { return desc_; }
     GLuint id() const { return id_; }
     GLenum target() const { return texture_target(desc_); }
+    void resize_lamp_attachment(std::uint32_t side) {
+        glBindTexture(GL_TEXTURE_2D, id_);
+        const bool depth = desc_.format == Format::D32_Float;
+        glTexImage2D(GL_TEXTURE_2D, 0, depth ? GL_DEPTH_COMPONENT32F : GL_RGBA8,
+                     static_cast<GLsizei>(side), static_cast<GLsizei>(side), 0,
+                     depth ? GL_DEPTH_COMPONENT : GL_RGBA, depth ? GL_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+        desc_.width = desc_.height = side;
+    }
 
 private:
     TextureDesc desc_;
@@ -381,6 +389,18 @@ public:
     Format format() const { return format_; }
     bool sampled_depth() const { return depth_tex_ != nullptr; }
     GlesTexture& color() { return *color_; }
+    bool needs_initial_clear() const override { return false; } // Constructor clears both attachments.
+    void defer_lamp_storage(std::uint32_t side) { width_ = height_ = side; }
+    void ensure_lamp_storage() const {
+        if (color_->desc().width == width_) return;
+        // Keep both texture names and objects stable: the world's material
+        // groups already reference the depth texture. First use clears it.
+        TextureBindingGuard guard(GL_TEXTURE_2D);
+        color_->resize_lamp_attachment(width_);
+        depth_tex_->resize_lamp_attachment(width_);
+        if (!check_gl("lamp map storage")) fail("lamp map storage failed");
+        check_fbo("lamp map FBO");
+    }
 
 private:
     GlesDevice& device_;
@@ -564,6 +584,8 @@ public:
     std::uint64_t diagnostic_frame_ = 0, slow_reports_ = 0, data_bytes_ = 0, data_upload_rows_ = 0;
     std::uint64_t triangles_ = 0, push_wraps_ = 0;
     std::uint64_t shadow_start_ = 0, shadow_triangles_ = 0;
+    std::uint64_t last_texture_count_ = 0;
+    bool check_load_passes_ = false;
     std::uint32_t largest_target_w_ = 0, largest_target_h_ = 0;
     bool measure_calls_ = true;
 };
@@ -624,6 +646,11 @@ public:
                                                        std::uint32_t samples = 1, bool sampled_depth = false,
                                                        Format format = Format::Undefined) override;
     std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) override;
+    std::unique_ptr<RenderTarget> create_lamp_shadow_target(std::uint32_t side) override {
+        auto map = std::make_unique<GlesRenderTarget>(*this, 1, 1, 1, true, Format::Undefined);
+        map->defer_lamp_storage(side);
+        return map;
+    }
     std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,
                                                  std::span<const Texture* const> textures) override;
 
@@ -2075,6 +2102,7 @@ void GlesDevice::end_frame() {
 
 void GlesCommandList::reset_frame() {
     ++diagnostic_frame_;
+    check_load_passes_ = false;
     shadow_triangles_ = shadow_start_ = 0;
     // A prime interval visits both banks and avoids sampling only GPU timer frames.
     measure_calls_ = slow_reports_ < 12 || diagnostic_frame_ % 61 == 0;
@@ -2108,6 +2136,12 @@ void GlesCommandList::reset_frame() {
 }
 
 void GlesCommandList::gpu_checkpoint(const char* label) {
+    if (std::strcmp(label, "before scene recording") == 0) {
+        // Loading-screen frames can interleave with a map's texture uploads.
+        check_load_passes_ = device_.texture_creations_ - last_texture_count_ >= 16;
+        last_texture_count_ = device_.texture_creations_;
+    }
+    if (check_load_passes_ && !check_gl(label)) fail("GL error during first scene passes");
     if (std::strcmp(label, "before character shadow receivers") == 0) shadow_start_ = triangles_;
     if (std::strcmp(label, "character shadow receivers") == 0) shadow_triangles_ += triangles_ - shadow_start_;
     device_.gpu_pass_timer_.mark(label);
@@ -2695,6 +2729,7 @@ void GlesCommandList::begin_render_target(const RenderTarget& target, const floa
     current_format_ = t.format();
     pipeline_state_dirty_ = true;
     glBindFramebuffer(GL_FRAMEBUFFER, current_fbo_);
+    t.ensure_lamp_storage();
     glViewport(0, 0, static_cast<GLsizei>(current_width_), static_cast<GLsizei>(current_height_));
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, 0, static_cast<GLsizei>(current_width_), static_cast<GLsizei>(current_height_));

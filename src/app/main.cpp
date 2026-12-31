@@ -17482,6 +17482,7 @@ int run(const Options& given, Display& kept, Run& state) {
             return true;
         };
         std::string performance_map;
+        bool performance_dialogue = false;
         double performance_seconds = 0;
         float performance_worst = 0;
         unsigned performance_frames = 0;
@@ -17521,7 +17522,10 @@ int run(const Options& given, Display& kept, Run& state) {
             // not just GLES submission. Keep a bounded summary past the first
             // forty profiling frames, so long cutscenes can be compared.
             if (interactive && session && !menu_open && !paused() && !creating) {
-                if (performance_map != session->map() || (scene && scene->map_changed()) || raw_dt > 1.0f) {
+                const bool in_dialogue = session->dialogue() != nullptr;
+                if (performance_map != session->map() || performance_dialogue != in_dialogue ||
+                    (scene && scene->map_changed()) || raw_dt > 1.0f) {
+                    performance_dialogue = in_dialogue;
                     performance_map = session->map(); // Exclude this map's load.
                     performance_seconds = 0;
                     performance_worst = 0;
@@ -17537,6 +17541,7 @@ int run(const Options& given, Display& kept, Run& state) {
                     if (raw_dt > .050f) ++over_50ms;
                     if (performance_seconds >= 10) {
                         std::cout << "performance: map=" << performance_map << " frames=" << performance_frames
+                                  << " mode=" << (performance_dialogue ? "dialogue" : "gameplay")
                                   << " fps=" << performance_frames / performance_seconds
                                   << " mean_ms=" << 1000 * performance_seconds / performance_frames
                                   << " worst_ms=" << 1000 * performance_worst

@@ -25,6 +25,7 @@ struct NpcWalk {
     std::optional<formats::Vec3> next;
     // A point to the side it goes by first, round something in its way.
     std::optional<formats::Vec3> detour;
+    std::optional<formats::Vec3> pass_exit; // Stay alongside a pedestrian until clear of its hull.
     float detour_until = 0;
     float blocked = 0; // Seconds it has not got on.
     // Its look along the way (npc_walk_to): when it is next taken, and

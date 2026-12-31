@@ -1,5 +1,9 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/vpk.hpp"
+#include "openbl/game/npc_walk.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -43,6 +47,45 @@ formats::BspFile pool(float depth, bool ledge = false) {
     return bsp;
 }
 } // namespace
+
+TEST_CASE("Mobile world: pedestrians commit to a clear side and pass without overlapping") {
+    test::TempDir tmp;
+    std::filesystem::create_directories(tmp.path() / "Vampire");
+    formats::write_vpk(tmp.path() / "Vampire" / "pack000.vpk", {});
+    const vfs::GameFileSystem fs(tmp.path());
+    for (bool both : {false, true}) {
+        auto bsp = pool(0);
+        bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"(
+            { "classname" "worldspawn" }
+            { "classname" "npc_VPedestrian" "origin" "-28 0 1" }
+            { "classname" "npc_VPedestrian" "origin" "28 0 1" "angles" "0 180 0" }
+        )");
+        sim::World world(bsp);
+        world.start();
+        game::NpcActions actions(fs);
+        game::NpcWalk a, b;
+        auto& left = *world.entity(1);
+        auto& right = *world.entity(2);
+        bool avoided = false, arrived = false, returned = !both;
+        for (int i = 0; i < 240 && !(arrived && returned); ++i) {
+            const float t = i * .05f;
+            auto step = [&](sim::Entity& npc, game::NpcWalk& walk, float x) {
+                const auto result = game::npc_walk_to(world, actions, nullptr, npc, walk, {x, 0, 1},
+                                                       "ACT_WALK", 2.f, t, .05f);
+                REQUIRE(result.has_value());
+                return result.value();
+            };
+            if (!arrived) arrived = step(left, a, 100);
+            if (!returned) returned = step(right, b, -100);
+            avoided |= a.pass_exit.has_value();
+            const auto p = left.position(), q = right.position();
+            CHECK(std::max(std::abs(p[0] - q[0]), std::abs(p[1] - q[1])) >= 25.99f);
+        }
+        CHECK(avoided);
+        CHECK(arrived);
+        CHECK(returned);
+    }
+}
 
 TEST_CASE("Mobile world: crouching in shallow sewer water keeps ground movement and jump") {
     const auto bsp = pool(20);

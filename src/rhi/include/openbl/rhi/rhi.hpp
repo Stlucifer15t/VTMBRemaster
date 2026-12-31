@@ -94,6 +94,8 @@ public:
     // depth (0 near to 1 far, in .r) as each pass on it ends, single-sampled
     // (each pixel's first sample when multisampled); else null.
     virtual const Texture* depth_texture() const { return nullptr; }
+    // Some backends initialize a sampleable placeholder for unused lamp maps.
+    virtual bool needs_initial_clear() const { return true; }
 };
 
 enum class Filter : std::uint8_t { Nearest, Linear };
@@ -328,6 +330,9 @@ public:
                                                                std::uint32_t samples = 1,
                                                                bool sampled_depth = false,
                                                                Format format = Format::Undefined) = 0;
+    virtual std::unique_ptr<RenderTarget> create_lamp_shadow_target(std::uint32_t side) {
+        return create_render_target(side, side, 1, true);
+    }
     virtual std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) = 0;
     // `textures.size()` must equal the pipeline's texture_count.
     virtual std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,

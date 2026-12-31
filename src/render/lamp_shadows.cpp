@@ -61,7 +61,7 @@ void LampShadows::draw(rhi::CommandList& cmd, std::span<const Lamp> lamps, const
     for (std::size_t i = 0; i < kMaps; ++i) {
         const Lamp* lamp = i < lamps.size() ? &lamps[i] : nullptr;
         if (!lamp || !lamp->light || lamp->weight <= 0.0f) {
-            if (!cleared_) {
+            if (!cleared_ && maps_[i]->needs_initial_clear()) {
                 cmd.begin_render_target(*maps_[i], clear);
                 cmd.end_render_target();
             }

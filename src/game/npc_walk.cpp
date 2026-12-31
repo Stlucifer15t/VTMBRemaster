@@ -33,6 +33,52 @@ constexpr std::int32_t kWorld = kDoorMask;
 constexpr float kObstructionLookahead = 24.0f, kObstructionScalar = 5.0f, kObstructionZ = 75.0f;
 constexpr float kStepHeight = 18.0f;
 
+// The graph deliberately ignores moving characters. Probe only the next
+// few steps, then commit to a side instead of changing it every frame.
+void pass_walker(sim::World& world, sim::Entity& e, NpcWalk& w, const formats::Vec3& at,
+                 const formats::Vec3& target, float time) {
+    const float dx = target[0] - at[0], dy = target[1] - at[1];
+    const float length = std::hypot(dx, dy);
+    if (length < 32.0f) return;
+    const float fx = dx / length, fy = dy / length;
+    const auto hull = sim::npc_hull(e);
+    const auto sweep = [&](formats::Vec3 a, formats::Vec3 b) {
+        a[2] += 1.0f;
+        b[2] += 1.0f;
+        return world.trace(a, b, hull.mins, hull.maxs, kWorld | sim::contents::Monster, e.id());
+    };
+    const auto hit = sweep(at, {at[0] + fx * 32, at[1] + fy * 32, at[2]});
+    if (hit.entity < 0 || !(hit.contents & sim::contents::Monster)) return;
+    const auto* other = world.entity(static_cast<sim::EntityId>(hit.entity));
+    if (!other || !sim::npc_solid_class(other->classname())) return;
+    const auto pos = other->position();
+    const float ox = pos[0] - at[0], oy = pos[1] - at[1];
+    const float across = ox * fy - oy * fx;
+    const float ahead = ox * fx + oy * fy;
+    // Project the two axis-aligned hulls onto the side of the route.
+    const float radius = (hull.maxs[0] + sim::npc_hull(*other).maxs[0]) * (std::abs(fx) + std::abs(fy));
+    if (ahead >= length || ahead <= 0) return;
+    const float preferred = across > 1.0f ? -1.f : 1.f; // Head-on: both keep their own right.
+    for (float side : {preferred, -preferred}) {
+        const float offset = across + side * (radius + 8.f);
+        const auto point = [&](float forward) -> formats::Vec3 {
+            return {at[0] + fx * forward + fy * offset, at[1] + fy * forward - fx * offset, at[2]};
+        };
+        const auto turn = point(std::max(0.f, ahead - radius - 4.f));
+        const auto exit = point(std::min(length, ahead + radius + 8.f));
+        const auto clear = [&](const formats::Vec3& a, const formats::Vec3& b) {
+            const auto t = sweep(a, b);
+            return !t.start_solid && t.fraction >= 1.f && NavGraph::clear(world, e.id(), a, b);
+        };
+        if (clear(at, turn) && clear(turn, exit)) {
+            w.detour = turn;
+            w.pass_exit = exit;
+            w.detour_until = time + 4.f;
+            return;
+        }
+    }
+}
+
 } // namespace
 
 void npc_push_obstruction(sim::World& world, sim::EntityId id, const formats::Vec3& v, bool steps_over,
@@ -107,6 +153,8 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     const float distance = std::hypot(goal[0] - at[0], goal[1] - at[1]);
     if (distance <= reach + 0.5f) {
         w.path.clear();
+        w.detour.reset();
+        w.pass_exit.reset();
         return true;
     }
     formats::Vec3 next = goal;
@@ -182,13 +230,22 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         w.path.clear();
     }
     const formats::Vec3 target = next;
+    const bool walking = activity == "ACT_WALK" && !w.facing && w.steer == 0.f &&
+                         sim::npc_solid_class(e.classname()) && sim::npc_hull(e).maxs == sim::kNpcHullMaxs;
+    if (look && !w.detour && walking) {
+        pass_walker(world, e, w, at, target, time);
+    }
     // Round something in its way: by the point to its side first.
     if (w.detour) {
-        if (time >= w.detour_until || std::hypot((*w.detour)[0] - at[0], (*w.detour)[1] - at[1]) < 6.0f) {
+        if (time >= w.detour_until) {
             w.detour.reset();
-        } else {
-            next = *w.detour;
+            w.pass_exit.reset();
+        } else if (std::hypot((*w.detour)[0] - at[0], (*w.detour)[1] - at[1]) < 6.0f) {
+            w.detour = w.pass_exit;
+            w.pass_exit.reset();
+            w.detour_until = time + 4.f;
         }
+        if (w.detour) next = *w.detour;
     }
     w.next = next;
     std::string move(activity);
@@ -222,7 +279,10 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     if (step > 0.0f && (w.facing || std::abs(std::remainder(want - e.yaw(), 360.0f)) < 90.0f)) {
         npc_step(world, e, dx / ahead * step, dy / ahead * step);
         const formats::Vec3 now = e.position();
-        if (std::hypot(now[0] - at[0], now[1] - at[1]) >= step * 0.25f) {
+        // A sideways shuffle against another hull is not forward progress.
+        const float progress = walking ? ((now[0] - at[0]) * dx + (now[1] - at[1]) * dy) / ahead
+                                       : std::hypot(now[0] - at[0], now[1] - at[1]);
+        if (progress >= step * 0.25f) {
             w.blocked = 0;
             return false;
         }
@@ -235,6 +295,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         if (w.blocked >= 3.0f) {
             w.blocked = 0;
             w.detour.reset();
+            w.pass_exit.reset();
             w.path.clear();
             return std::nullopt;
         }
@@ -244,6 +305,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
             const float length = std::max(std::hypot(tx, ty), 1e-3f);
             const float fx = tx / length, fy = ty / length;
             w.detour.reset();
+            w.pass_exit.reset();
             for (const float side : {24.0f, -24.0f, 48.0f, -48.0f, 72.0f, -72.0f, 96.0f, -96.0f}) {
                 for (const float forward : {std::min(32.0f, length), 0.0f}) {
                     const formats::Vec3 apex{now[0] + fx * forward - fy * side, now[1] + fy * forward + fx * side, now[2]};
