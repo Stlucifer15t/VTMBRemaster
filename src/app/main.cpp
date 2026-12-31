@@ -5509,29 +5509,36 @@ private:
         draw_order.update({eye.x, eye.y, eye.z});
         translucent_.clear();
         world_->collect_translucent(draw_order, settings_, kWorld, translucent_);
+        const bool world_items = !translucent_.empty();
+        const auto props_start = translucent_.size();
         if (props_) {
             props_->collect_translucent(draw_order, prop_settings, kProps, translucent_);
         }
+        const bool prop_items = translucent_.size() != props_start;
         if (characters_ && character_settings) {
             characters_->collect_translucent(draw_order, *character_settings, kCharacters, translucent_);
         }
+        const auto sprites_start = translucent_.size();
         if (draw_sprites_) {
             sprites_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kSprites, translucent_,
                                           settings_.visibility);
         }
+        const bool sprite_items = translucent_.size() != sprites_start;
         if (!drawing_cubemap_) {
             particles_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
                                             settings_.visibility);
         }
         render::sort_back_to_front(translucent_);
-        world_->begin_translucent(cmd, m, settings_);
-        if (props_) {
+        // Each begin uploads a shader table even when the renderer has no
+        // visible items. Water and sky views often need only one of them.
+        if (world_items) world_->begin_translucent(cmd, m, settings_);
+        if (prop_items) {
             props_->begin_translucent(cmd, m, prop_settings);
         }
         if (characters_ && character_settings) {
             characters_->begin_translucent(m, *character_settings);
         }
-        if (draw_sprites_) {
+        if (sprite_items) {
             sprites_->begin_translucent(cmd, m, view, {eye.x, eye.y, eye.z}, settings_.time, fog, skybox, world_scale);
         }
         // Camera axes in world space are the rows of the view rotation.
@@ -17451,6 +17458,8 @@ int run(const Options& given, Display& kept, Run& state) {
         double performance_seconds = 0;
         float performance_worst = 0;
         unsigned performance_frames = 0;
+        std::array<unsigned, 1001> frame_ms{}; // Wall-time histogram, rounded up to milliseconds.
+        unsigned over_50ms = 0;
         auto performance_totals = Profile::snapshot();
         while (next_frame()) {
             if (gfs && (changes_asked || (change_line && std::chrono::steady_clock::now() - changes_looked > std::chrono::milliseconds(300)))) {
@@ -17490,11 +17499,15 @@ int run(const Options& given, Display& kept, Run& state) {
                     performance_seconds = 0;
                     performance_worst = 0;
                     performance_frames = 0;
+                    frame_ms.fill(0);
+                    over_50ms = 0;
                     performance_totals = Profile::snapshot();
                 } else if (raw_dt > 0) {
                     performance_seconds += raw_dt;
                     performance_worst = std::max(performance_worst, raw_dt);
                     ++performance_frames;
+                    ++frame_ms[static_cast<unsigned>(std::ceil(raw_dt * 1000.0f))];
+                    if (raw_dt > .050f) ++over_50ms;
                     if (performance_seconds >= 10) {
                         std::cout << "performance: map=" << performance_map << " frames=" << performance_frames
                                   << " fps=" << performance_frames / performance_seconds
@@ -17506,6 +17519,20 @@ int run(const Options& given, Display& kept, Run& state) {
                             const double ms = 1000.0 * (seconds - performance_totals[name]) / performance_frames;
                             if (ms >= 1.0) std::cout << "performance phase: " << name << " mean_ms=" << ms << "\n";
                         }
+                        const auto percentile = [&](unsigned percent) {
+                            const unsigned rank = (performance_frames * percent + 99) / 100;
+                            unsigned count = 0;
+                            for (unsigned ms = 0; ms < frame_ms.size(); ++ms) {
+                                count += frame_ms[ms];
+                                if (count >= rank) return ms;
+                            }
+                            return 1000u;
+                        };
+                        std::cout << "frame pacing: p50_ms=" << percentile(50) << " p95_ms=" << percentile(95)
+                                  << " p99_ms=" << percentile(99) << " over_50ms=" << over_50ms << "/"
+                                  << performance_frames << "\n";
+                        frame_ms.fill(0);
+                        over_50ms = 0;
                         performance_totals = totals;
                         performance_seconds = 0;
                         performance_worst = 0;
