@@ -1054,6 +1054,10 @@ Character Character::from_template(const Rules& rules, std::string_view template
             }
         }
     }
+    // Preserve the starting pool independently of damage and saved stats.
+    // Some mods also specify a distinct maximum for a partially full NPC.
+    c.template_blood_ = formats::vdata_field(t.attributes, "BloodPool_Max").empty()
+                            ? c.current("BloodPool") : c.current("BloodPool_Max");
     const auto own = rules.clan_of_template(template_name);
     if (const auto clan = own ? own : rules.clan_number(formats::vdata_field(t.general, "Clan"))) {
         c.set("Clan", *clan);
@@ -1136,6 +1140,10 @@ int Character::own(std::string_view internal_name) const {
 
 int Character::health() const {
     return layout_->health != Rules::StatLayout::kNone ? values_[layout_->health].current : current("Health");
+}
+
+int Character::feed_capacity() const {
+    return std::max({1, template_blood_, current("BloodPool")});
 }
 
 int Character::max_health() const {

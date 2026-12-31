@@ -136,7 +136,9 @@ int humanity_step(const Character& c) {
 
 bool innocent(World& world, EntityId npc) {
     const Entity* e = world.entity(npc);
-    if (!e) {
+    // A rat is prey even in a safe area, where neutral civilians count as
+    // innocents. Its template need not carry a NeverInnocent override.
+    if (!e || rat_victim(world, npc)) {
         return false;
     }
     const formats::CharTemplate t = template_of(world, npc);

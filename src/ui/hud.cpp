@@ -1192,11 +1192,12 @@ void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
         return;
     }
     const int blood = std::max(feed->blood, 0);
-    if (blood == feed_sent_) {
+    const int full = feed->full > 0 ? feed->full : 15;
+    if (blood == feed_sent_ && full == feed_full_) {
         return;
     }
     feed_sent_ = blood;
-    feed_full_ = feed->full > 0 ? feed->full : 15;
+    feed_full_ = full;
     feed_at_ = now;
     if (blood > 0) {
         feed_fill_ = std::min(blood * 100 / feed_full_, 100);

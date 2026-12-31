@@ -12595,7 +12595,7 @@ public:
         if (!victim) {
             return std::nullopt;
         }
-        return ui::Hud::FeedReading{victim->current("BloodPool"), victim->current("BloodPool_Max"), p->feed_interval()};
+        return ui::Hud::FeedReading{victim->current("BloodPool"), victim->feed_capacity(), p->feed_interval()};
     }
     // The frenzy's counter, as the FrenzyBar message sends it (10 to 0).
     int frenzy_count() const override { return simulation_ ? simulation_->frenzy().count() : 0; }

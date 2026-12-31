@@ -295,7 +295,7 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seduct
         f.bonus = std::max(f.bonus, 0);
     }
     // The victim's blood when full, against which its health falls.
-    f.victim_full = std::max(them->stat("BloodPool") ? them->stat("BloodPool")->base : 0, 1);
+    f.victim_full = them->feed_capacity();
     // The first pulse comes after (its blood + 1) x 0.15 + 0.3 seconds.
     f.interval = static_cast<float>(them->current("BloodPool") + 1) * 0.15f + 0.3f;
     f.next_pulse = world.time() + f.interval;

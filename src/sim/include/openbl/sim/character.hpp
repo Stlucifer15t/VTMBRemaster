@@ -290,6 +290,9 @@ public:
     // (dead() asks them of every NPC, many times a frame).
     int health() const;
     int max_health() const;
+    // Full blood for feeding, from the victim's original template. Neither
+    // the generic BloodPool_Max nor the mutable base tracks this reliably.
+    int feed_capacity() const;
     // Whether any ActiveDisciplines stat is above 0 (the discipline effects
     // ask every character each frame).
     bool any_active_discipline() const;
@@ -658,6 +661,7 @@ private:
     Value& stat_entry(std::string_view internal_name);
 
     const Rules* rules_;
+    int template_blood_ = 0;
     // Stats by the rules' layout (dead() and the discipline effects read
     // every character's each frame), and any the rules lack; saves write
     // them all in ILess's order.
