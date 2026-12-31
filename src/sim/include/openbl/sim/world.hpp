@@ -1460,6 +1460,9 @@ private:
         std::size_t cast = 0; // Entities looked at so far.
     };
     mutable std::unordered_map<std::type_index, ClassIds> class_ids_; // ids_of's.
+    // Class names are immutable. Empty slots reserved for saves have no name.
+    std::unordered_map<std::string, std::vector<EntityId>, IHash, IEqual> named_classes_;
+    void index_class(const Entity& entity);
     std::map<int, bool> portals_;
     std::unique_ptr<Collision> collision_;
     Player* player_ = nullptr; // Owned by entities_.

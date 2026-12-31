@@ -70,6 +70,7 @@ World::World(const formats::BspFile& bsp, ScriptHost* scripts)
     entities_.reserve(bsp.entity_pairs.size());
     for (const formats::BspEntityPairs& pairs : bsp.entity_pairs) {
         entities_.push_back(make_entity(static_cast<EntityId>(entities_.size()), pairs));
+        index_class(*entities_.back());
     }
 
     // Switchable styles start on, unless every light using one starts dark
@@ -206,6 +207,7 @@ EntityId World::create(formats::BspEntityPairs pairs) {
     } else {
         entities_.push_back(std::move(made));
     }
+    index_class(*entities_[id]);
     if (iequals(entities_[id]->classname(), "viewmodel")) {
         view_models_.push_back(id); // (A save's come through here too.)
     }
@@ -925,13 +927,7 @@ std::vector<EntityId> World::find(std::string_view name) const {
             out.push_back(e->id());
         }
     }
-    if (out.empty()) {
-        for (const auto& e : entities_) {
-            if (!e->removed() && name_matches(name, e->classname())) {
-                out.push_back(e->id());
-            }
-        }
-    }
+    if (out.empty()) return find_by_class(name);
     return out;
 }
 
@@ -951,10 +947,32 @@ std::vector<EntityId> World::player_events() const {
     return out;
 }
 
+void World::index_class(const Entity& e) {
+    if (e.classname().empty()) return;
+    auto& ids = named_classes_[e.classname()];
+    if (ids.empty() || ids.back() < e.id()) {
+        ids.push_back(e.id());
+    } else {
+        // Restoring a created entity into a reserved slot in map order.
+        ids.insert(std::lower_bound(ids.begin(), ids.end(), e.id()), e.id());
+    }
+}
+
 std::vector<EntityId> World::find_by_class(std::string_view classname) const {
     std::vector<EntityId> out;
+    if (classname.empty()) return out;
+    if (classname.back() != '*') {
+        if (const auto it = named_classes_.find(classname); it != named_classes_.end()) {
+            out.reserve(it->second.size());
+            for (EntityId id : it->second) {
+                if (!entities_[id]->removed()) out.push_back(id);
+            }
+        }
+        return out;
+    }
+    // Wildcards may span several buckets; preserve map order.
     for (const auto& e : entities_) {
-        if (!classname.empty() && !e->removed() && name_matches(classname, e->classname())) {
+        if (!e->removed() && name_matches(classname, e->classname())) {
             out.push_back(e->id());
         }
     }
@@ -1489,6 +1507,7 @@ Player& World::spawn_player() {
     } else {
         entities_.push_back(std::move(player));
     }
+    index_class(*player_);
     stats_.entities = entities_.size();
     player_->teleport(*this, {feet[0], feet[1], feet[2] + 1.0f});
     touch();
@@ -2274,6 +2293,12 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     // looking at.)
     const float limit = best;
     float straightest = -std::numeric_limits<float>::infinity();
+    // The two fallback searches below both test the transformed map origin
+    // against the same box. Collect it while visiting entities for the ray.
+    constexpr float kFarReach = 160.0f;
+    constexpr float kBoundsReach = kReach + 128.0f;
+    static_assert(kBoundsReach == kFarReach + 64.0f);
+    std::vector<const Entity*> nearby;
     for (const auto& e : entities_) {
         if (e->removed() || e->hidden()) {
             continue;
@@ -2285,11 +2310,12 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         // moved from there: both places are looked at.
         const auto moved = render_transform(e->id());
         constexpr float kNear = kReach + 32.0f + 64.0f;
-        const auto far = [&](const formats::Vec3& from) {
-            const formats::Vec3 p = moved ? moved->apply(from) : from;
-            return std::abs(p[0] - eye[0]) > kNear || std::abs(p[1] - eye[1]) > kNear || std::abs(p[2] - eye[2]) > kNear;
+        const auto far = [&](const formats::Vec3& p, float reach) {
+            return std::abs(p[0] - eye[0]) > reach || std::abs(p[1] - eye[1]) > reach || std::abs(p[2] - eye[2]) > reach;
         };
-        if (far(e->origin()) && far(e->position())) {
+        const formats::Vec3 origin = moved ? moved->apply(e->origin()) : e->origin();
+        if (!far(origin, kBoundsReach)) nearby.push_back(e.get());
+        if (far(origin, kNear) && far(moved ? moved->apply(e->position()) : e->position(), kNear)) {
             continue;
         }
         const float radius = e->use_radius();
@@ -2380,16 +2406,11 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     if (const Entity* so_far = target == kNoEntity ? nullptr : entity(target);
         !so_far || so_far->removed() || !so_far->can_use()) {
         float entered = limit;
-        for (const auto& e : entities_) {
-            if (e->removed() || e->hidden() || e->use_radius() <= 0 || !e->can_use() || e->talks()) {
+        for (const Entity* e : nearby) {
+            if (e->use_radius() <= 0 || !e->can_use() || e->talks()) {
                 continue;
             }
             const auto moved = render_transform(e->id());
-            const formats::Vec3 o = moved ? moved->apply(e->origin()) : e->origin();
-            constexpr float kNear = kReach + 128.0f;
-            if (std::abs(o[0] - eye[0]) > kNear || std::abs(o[1] - eye[1]) > kNear || std::abs(o[2] - eye[2]) > kNear) {
-                continue;
-            }
             const auto in = into_bounds(*e, moved, entered, 0.0f);
             if (!in || in->at <= 0.0f) {
                 continue; // (Standing inside them, no point of them is before the eye.)
@@ -2426,7 +2447,6 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     // gives it and goes on to the second trace.
     const Entity* found = target == kNoEntity ? nullptr : entity(target);
     if (!found || found->removed() || !found->can_use()) {
-        constexpr float kFarReach = 160.0f;
         const formats::Vec3 far{eye[0] + direction[0] * kFarReach, eye[1] + direction[1] * kFarReach,
                                 eye[2] + direction[2] * kFarReach};
         const auto talker = [&](const Trace& t) {
@@ -2440,17 +2460,11 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         // The nearest weapon the line passes through before that.
         float weapon_at = first.fraction * kFarReach;
         EntityId weapon = kNoEntity;
-        for (const auto& e : entities_) {
-            if (e->removed() || e->hidden() || !e->classname().starts_with("item_w_") || !e->can_use() ||
-                e->use_radius() <= 0) {
+        for (const Entity* e : nearby) {
+            if (!e->classname().starts_with("item_w_") || !e->can_use() || e->use_radius() <= 0) {
                 continue;
             }
             const auto moved = render_transform(e->id());
-            const formats::Vec3 o = moved ? moved->apply(e->origin()) : e->origin();
-            constexpr float kNear = kFarReach + 64.0f;
-            if (std::abs(o[0] - eye[0]) > kNear || std::abs(o[1] - eye[1]) > kNear || std::abs(o[2] - eye[2]) > kNear) {
-                continue;
-            }
             // (A unit wider each way.)
             if (const auto in = into_bounds(*e, moved, weapon_at, 1.0f); in && in->at < weapon_at) {
                 weapon_at = in->at;
