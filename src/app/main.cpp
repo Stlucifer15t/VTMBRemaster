@@ -4678,7 +4678,7 @@ public:
             View v{monitor_projection, monitor_projection, glm::lookAt(eye, at, glm::vec3(0, 0, 1)), eye};
             v.monitors = v.water = false;
             draw_view(cmd, v);
-            cmd.end_render_target();
+            cmd.end_color_target();
         }
         if (monitor_lods) {
             // The main camera's back for the views after.
@@ -4720,7 +4720,7 @@ public:
             v.monitors = v.water = v.sky = false;
             v.fog = render::Fog::feeding_view(r.feeding_light, r.feeding_feet);
             draw_view(cmd, v);
-            cmd.end_render_target();
+            cmd.end_color_target();
             lap("draw: feeding view");
             if (r.feeding >= 1.0f) {
                 if (feedback_) {
@@ -4729,10 +4729,11 @@ public:
                 return; // Nothing of the ordinary view is left.
             }
         }
+        lap("draw: panel");
         settings_.enhanced_water = r.enhanced_water;
         settings_.water_targets =
             water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint, r.time);
-        lap("draw: panel, water");
+        lap("draw: water");
         View main{r.projection, r.projection, r.view, r.viewpoint};
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
         main.occlusion = r.occlusion;
@@ -4879,7 +4880,7 @@ public:
             main.depth_target = sampled ? &scene : nullptr;
             cmd.begin_render_target(scene, black);
             draw_view(cmd, main);
-            cmd.end_render_target();
+            cmd.end_color_target();
             particles_refracting_ = particles_->has_refracting();
             if (r.bloom) {
                 bloom().prepare(cmd, scene.texture(), kBloomThreshold);
@@ -5085,6 +5086,7 @@ private:
         }
         const render::WaterPlane& plane = *nearest;
         const bool above = eye.z >= plane.z;
+        Profile::Lap water_lap;
         const float black[4] = {0, 0, 0, 1};
         cmd.begin_render_target(*world_->water_reflection(), black);
         {
@@ -5111,7 +5113,8 @@ private:
             }
             draw_view(cmd, v);
         }
-        cmd.end_render_target();
+        cmd.end_color_target();
+        water_lap("water: reflection");
 
         cmd.begin_render_target(*world_->water_refraction(), black);
         // What lies past the surface: below it from above, above it from below.
@@ -5128,6 +5131,7 @@ private:
         }
         draw_view(cmd, v);
         cmd.end_render_target();
+        water_lap("water: refraction");
         if (settings_.enhanced_water) {
             // Enhanced water (OpenBL's; docs/RENDERING.md#enhanced-water):
             // the refraction's depth row, so the water knows how deep it is,

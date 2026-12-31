@@ -448,6 +448,7 @@ public:
     void draw_indexed(std::uint32_t index_count, std::uint32_t first_index, std::int32_t vertex_offset) override;
     void begin_render_target(const RenderTarget& target, const float clear_color[4]) override;
     void end_render_target() override;
+    void end_color_target() override;
     void resume_render_target(const RenderTarget& target) override;
     void clear_depth() override;
     void copy_to_cube_face(const RenderTarget& source, const Texture& cube, std::uint32_t face) override;
@@ -459,6 +460,7 @@ public:
     void upload_push(const void* bytes, std::size_t size);
     void set_window_target(GLuint fbo, std::uint32_t width, std::uint32_t height, std::uint32_t samples);
     void restore_window_target();
+    void clear_window_if_needed();
     void apply_vertex_layout();
     void apply_pipeline_state();
     void bind_texture_unit(std::uint32_t unit, const GlesTexture& texture, const GlesSampler* sampler);
@@ -483,6 +485,8 @@ public:
     const GlesRenderTarget* target_ = nullptr;
     bool target_active_ = false;
     bool window_used_ = false;
+    FrameDesc window_clear_{};
+    bool clear_pending_ = false;
     bool in_frame_ = false;
     bool pipeline_state_dirty_ = true;
     GLuint bound_vao_ = 0;
@@ -1631,11 +1635,10 @@ CommandList* GlesDevice::begin_frame(const FrameDesc& desc) {
     glViewport(0, 0, static_cast<GLsizei>(width_), static_cast<GLsizei>(height_));
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, 0, static_cast<GLsizei>(width_), static_cast<GLsizei>(height_));
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glDepthMask(GL_TRUE);
-    glClearColor(desc.clear_color[0], desc.clear_color[1], desc.clear_color[2], desc.clear_color[3]);
-    glClearDepthf(0.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // A clear before the offscreen passes can make a tile GPU store the
+    // empty window and reload it later. Clear at the first window command.
+    list_.window_clear_ = desc;
+    list_.clear_pending_ = true;
     if (!first_begin_logged_) {
         first_begin_logged_ = true;
         std::cout << "gles: first frame begun " << width_ << "x" << height_ << "\n";
@@ -1871,6 +1874,9 @@ void GlesDevice::end_frame() {
     if (list_.target_active_) {
         list_.end_render_target();
     }
+    list_.clear_window_if_needed(); // Also present a correctly cleared empty frame.
+    constexpr GLenum depth = GL_DEPTH_ATTACHMENT;
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &depth);
     resolve_window();
     GLuint final_fbo = window_resolve_fbo_;
     GLuint final_texture = window_color_tex_;
@@ -2033,6 +2039,17 @@ void GlesCommandList::set_window_target(GLuint fbo, std::uint32_t width, std::ui
     current_format_ = Format::RGBA8_UNorm;
 }
 
+void GlesCommandList::clear_window_if_needed() {
+    if (target_active_ || !clear_pending_) return;
+    const auto& c = window_clear_.clear_color;
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthMask(GL_TRUE);
+    glClearColor(c[0], c[1], c[2], c[3]);
+    glClearDepthf(0.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    clear_pending_ = false;
+}
+
 void GlesCommandList::restore_window_target() {
     glBindFramebuffer(GL_FRAMEBUFFER, window_fbo_);
     current_fbo_ = window_fbo_;
@@ -2159,6 +2176,7 @@ void GlesCommandList::set_pipeline(const Pipeline& pipeline) {
     }
     pipeline_ = next;
     if (!target_active_) {
+        clear_window_if_needed();
         window_used_ = true;
     }
     apply_pipeline_state();
@@ -2459,6 +2477,7 @@ void GlesCommandList::bind_shader_data(ShaderDataRef ref) {
 }
 
 void GlesCommandList::set_scissor(std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height) {
+    clear_window_if_needed();
     // The offscreen target's row 0 is the scene's top (Vulkan's orientation),
     // so a top-left rectangle maps straight onto glScissor.
     (void)current_height_;
@@ -2530,6 +2549,14 @@ void GlesCommandList::begin_render_target(const RenderTarget& target, const floa
     }
 }
 
+void GlesCommandList::end_color_target() {
+    if (target_active_ && !target_->sampled_depth()) {
+        constexpr GLenum depth = GL_DEPTH_ATTACHMENT;
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &depth);
+    }
+    end_render_target();
+}
+
 void GlesCommandList::end_render_target() {
     if (!target_active_ || !target_) {
         fail("no render target active");
@@ -2574,6 +2601,7 @@ void GlesCommandList::resume_render_target(const RenderTarget& target) {
 }
 
 void GlesCommandList::clear_depth() {
+    clear_window_if_needed();
     const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     GLboolean depth_mask = GL_TRUE;
     glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);

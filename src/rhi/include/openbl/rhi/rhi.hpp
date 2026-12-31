@@ -215,6 +215,9 @@ public:
     // anything is drawn to the window.
     virtual void begin_render_target(const RenderTarget& target, const float clear_color[4]) = 0;
     virtual void end_render_target() = 0;
+    // Final use of this pass's depth. Its colour is still needed, but the
+    // target won't be resumed or its depth sampled before the next clear.
+    virtual void end_color_target() { end_render_target(); }
     // Draws on into `target` as its last end_render_target() this frame
     // left it, colour and depth: for a pass that samples a copy of what was
     // drawn so far and still needs the scene's depth.
