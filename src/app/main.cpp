@@ -5522,8 +5522,10 @@ private:
                           const rhi::Texture* depth = nullptr, // For soft particles; null: none.
                           const rhi::RenderTarget* glass = nullptr) { // What glass_view_ is copied from; null: none.
         const Profile::Scope profile("view CPU: translucent");
+        Profile::Lap translucent_lap;
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
+        translucent_lap("translucent CPU: water");
         // The 3-D skybox has an order of its own, and the water's reflection
         // (whose eye is mirrored) its own pair: each is kept while its eye
         // stays put, so one shared by the real and mirrored eyes would be
@@ -5553,6 +5555,7 @@ private:
                                             settings_.visibility);
         }
         render::sort_back_to_front(translucent_);
+        translucent_lap("translucent CPU: collect and sort");
         // Each begin uploads a shader table even when the renderer has no
         // visible items. Water and sky views often need only one of them.
         if (world_items) world_->begin_translucent(cmd, m, settings_);
@@ -5588,6 +5591,9 @@ private:
             }
             debris_renderer_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, glass_view_, record_.glass_debris);
         }
+        static std::uint64_t translucent_pass = 0;
+        const bool measure_sources = ++translucent_pass % 61 == 0;
+        std::array<double, 5> source_seconds{};
         for (const render::TranslucentItem& item : translucent_) {
             // The first pane of realistic glass: what is drawn so far is
             // copied for it and those after.
@@ -5598,23 +5604,36 @@ private:
             }
             const bool rebind = item.source != last;
             last = item.source;
+            const auto started = measure_sources ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             switch (item.source) {
-            case kWorld:
+            case kWorld: {
                 world_->draw_translucent_item(cmd, item.index, rebind);
                 break;
-            case kProps:
+            }
+            case kProps: {
                 props_->draw_translucent_item(cmd, item.index, rebind);
                 break;
-            case kCharacters:
+            }
+            case kCharacters: {
                 characters_->draw_translucent_item(cmd, item.index);
                 break;
-            case kSprites:
+            }
+            case kSprites: {
                 sprites_->draw_translucent_item(cmd, item.index, rebind);
                 break;
-            case kParticles:
+            }
+            case kParticles: {
                 particles_->draw_translucent_item(cmd, item.index);
                 break;
             }
+            }
+            if (measure_sources && item.source < source_seconds.size())
+                source_seconds[item.source] += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        }
+        if (measure_sources) {
+            std::cout << "translucent sample ms: world=" << source_seconds[kWorld] * 1000
+                      << " props=" << source_seconds[kProps] * 1000 << " characters=" << source_seconds[kCharacters] * 1000
+                      << " sprites=" << source_seconds[kSprites] * 1000 << " particles=" << source_seconds[kParticles] * 1000 << '\n';
         }
     }
 

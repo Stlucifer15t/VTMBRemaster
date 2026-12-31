@@ -639,7 +639,18 @@ void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, co
         const float dx = q.position[0] - eye[0], dy = q.position[1] - eye[1], dz = q.position[2] - eye[2];
         return std::sqrt(dx * dx + dy * dy + dz * dz) - q.depth_offset;
     };
-    std::sort(quads.begin(), quads.end(), [&](const auto& a, const auto& b) { return distance(a) > distance(b); });
+    // Most ambient emitters have no depth offset. Squared distance has
+    // exactly the same ordering and avoids two square roots per comparison.
+    const bool no_offset = std::all_of(quads.begin(), quads.end(), [](const auto& q) { return q.depth_offset == 0; });
+    if (no_offset) {
+        const auto squared = [&](const auto& q) {
+            const float dx = q.position[0] - eye[0], dy = q.position[1] - eye[1], dz = q.position[2] - eye[2];
+            return dx * dx + dy * dy + dz * dz;
+        };
+        std::sort(quads.begin(), quads.end(), [&](const auto& a, const auto& b) { return squared(a) > squared(b); });
+    } else {
+        std::sort(quads.begin(), quads.end(), [&](const auto& a, const auto& b) { return distance(a) > distance(b); });
+    }
 
     PushConstants pc{};
     std::memcpy(pc.view_projection, pass_view_projection_.data(), sizeof(pc.view_projection));

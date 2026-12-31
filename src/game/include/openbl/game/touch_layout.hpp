@@ -15,13 +15,13 @@ struct TouchButtonDefinition {
     bool left = false;
 };
 inline constexpr std::array<TouchButtonDefinition, 14> kTouchButtons{{
-    {"attack", "Attack", .224f, .701f, .113f}, {"feed", "Feed", .403f, .635f, .081f},
-    {"disciplines", "Disciplines", .288f, .501f, .089f}, {"interact", "Interact", .105f, .511f, .073f},
-    {"jump", "Jump", .092f, .865f, .073f}, {"crouch", "Crouch", .39f, .843f, .072f},
-    {"weapons", "Weapons", .493f, .423f, .077f}, {"reload", "Reload", .112f, .347f, .064f},
-    {"pause", "Pause", .102f, .088f, .058f}, {"inventory", "Inventory", .239f, .088f, .058f},
-    {"character", "Character", .376f, .088f, .058f}, {"console", "Console", .112f, .165f, .058f, true},
-    {"camera", "Camera", .514f, .088f, .06f}, {"cast", "Cast", .577f, .661f, .079f}
+    {"attack", "Attack", .240f, .854f, .086f}, {"feed", "Feed", .404f, .721f, .055f},
+    {"disciplines", "Disciplines", .257f, .682f, .058f}, {"interact", "Interact", .404f, .862f, .055f},
+    {"jump", "Jump", .084f, .842f, .056f}, {"crouch", "Crouch", .487f, .882f, .056f, true},
+    {"weapons", "Weapons", .110f, .692f, .056f}, {"reload", "Reload", .388f, .062f, .039f},
+    {"pause", "Pause", .159f, .062f, .039f, true}, {"inventory", "Inventory", .177f, .062f, .039f},
+    {"character", "Character", .074f, .062f, .039f}, {"console", "Console", .283f, .062f, .039f},
+    {"camera", "Camera", .370f, .062f, .039f, true}, {"cast", "Cast", .476f, .728f, .062f, true}
 }};
 
 struct TouchButtonLayout {

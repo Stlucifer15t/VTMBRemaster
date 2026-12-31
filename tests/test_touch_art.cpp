@@ -24,7 +24,7 @@ TEST_CASE("Touch art: icon IDs and atlas cells stay stable") {
     static_assert(Claw == 0 && Fangs == 1 && Blood == 2 && Use == 3 && Leap == 4 && Sneak == 5);
     static_assert(Arsenal == 6 && Reload == 7 && Pack == 8 && Sheet == 9 && Console == 10 && Pause == 11);
     static_assert(Terminal == 12 && Stick == 13 && Knob == 14 && Back == 15);
-    static_assert(View == 16 && Cast == 17 && Keyboard == 18 && Submit == 19 && Count == 20);
+    static_assert(View == 16 && Cast == 17 && Keyboard == 18 && Submit == 19 && Edit == 20 && Count == 21);
     CHECK(art().size() == kArtTile * kArtTile * kArtColumns * kArtRows * kArtStates);
     for (unsigned state = 0; state < kArtStates; ++state) {
         for (int id = 0; id < Count; ++id) {
@@ -57,13 +57,13 @@ TEST_CASE("Touch art: analog art never receives the new button skin") {
     CHECK(pixel(Stick, ButtonState::Normal, 48, 48) == Ink{11, 7, 14, 69});
 }
 
-TEST_CASE("Touch art: disabled glyphs are muted and selection is a narrow crimson rule") {
+TEST_CASE("Touch art: disabled glyphs are muted and selection has a crimson rim") {
     const auto normal = pixel(Pause, ButtonState::Normal, 38, 48);
     const auto disabled = pixel(Pause, ButtonState::Disabled, 38, 48);
     CHECK(normal[0] > disabled[0]);
     CHECK(normal[1] > disabled[1]);
     CHECK(normal[2] > disabled[2]);
-    const auto rule = pixel(Pause, ButtonState::Selected, 48, 78);
+    const auto rule = pixel(Pause, ButtonState::Selected, 48, 91);
     CHECK(rule[0] > 2 * rule[1]);
     CHECK(rule[0] > 2 * rule[2]);
 }

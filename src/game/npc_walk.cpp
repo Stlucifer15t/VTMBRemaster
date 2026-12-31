@@ -39,7 +39,7 @@ void pass_walker(sim::World& world, sim::Entity& e, NpcWalk& w, const formats::V
                  const formats::Vec3& target, float time) {
     const float dx = target[0] - at[0], dy = target[1] - at[1];
     const float length = std::hypot(dx, dy);
-    if (length < 32.0f) return;
+    if (length < 1.0f) return;
     const float fx = dx / length, fy = dy / length;
     const auto hull = sim::npc_hull(e);
     const auto sweep = [&](formats::Vec3 a, formats::Vec3 b) {
@@ -47,7 +47,10 @@ void pass_walker(sim::World& world, sim::Entity& e, NpcWalk& w, const formats::V
         b[2] += 1.0f;
         return world.trace(a, b, hull.mins, hull.maxs, kWorld | sim::contents::Monster, e.id());
     };
-    const auto hit = sweep(at, {at[0] + fx * 32, at[1] + fy * 32, at[2]});
+    // Allow two approaching walkers time to turn before their hulls touch,
+    // even if the next think lands two low-FPS frames later.
+    const float probe = std::min(length, 64.f);
+    const auto hit = sweep(at, {at[0] + fx * probe, at[1] + fy * probe, at[2]});
     if (hit.entity < 0 || !(hit.contents & sim::contents::Monster)) return;
     const auto* other = world.entity(static_cast<sim::EntityId>(hit.entity));
     if (!other || !sim::npc_solid_class(other->classname())) return;
@@ -64,7 +67,7 @@ void pass_walker(sim::World& world, sim::Entity& e, NpcWalk& w, const formats::V
         const auto point = [&](float forward) -> formats::Vec3 {
             return {at[0] + fx * forward + fy * offset, at[1] + fy * forward - fx * offset, at[2]};
         };
-        const auto turn = point(std::max(0.f, ahead - radius - 4.f));
+        const auto turn = point(std::max(0.f, (ahead - radius) * .5f));
         const auto exit = point(std::min(length, ahead + radius + 8.f));
         const auto clear = [&](const formats::Vec3& a, const formats::Vec3& b) {
             const auto t = sweep(a, b);
@@ -277,7 +280,9 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
     }
     const float step = std::min(speed * dt, w.detour ? ahead : distance - reach);
     if (step > 0.0f && (w.facing || std::abs(std::remainder(want - e.yaw(), 360.0f)) < 90.0f)) {
-        npc_step(world, e, dx / ahead * step, dy / ahead * step);
+        // A route already owns its passing side. A second, frame-local
+        // sidestep here could undo it on the next step in a crowd.
+        npc_step(world, e, dx / ahead * step, dy / ahead * step, !walking);
         const formats::Vec3 now = e.position();
         // A sideways shuffle against another hull is not forward progress.
         const float progress = walking ? ((now[0] - at[0]) * dx + (now[1] - at[1]) * dy) / ahead
@@ -309,6 +314,15 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
             for (const float side : {24.0f, -24.0f, 48.0f, -48.0f, 72.0f, -72.0f, 96.0f, -96.0f}) {
                 for (const float forward : {std::min(32.0f, length), 0.0f}) {
                     const formats::Vec3 apex{now[0] + fx * forward - fy * side, now[1] + fy * forward + fx * side, now[2]};
+                    if (walking) {
+                        // NavGraph deliberately ignores other pedestrians. Don't
+                        // commit the fallback to a side occupied by a third NPC.
+                        const auto hull = sim::npc_hull(e);
+                        const auto hit = world.trace({now[0], now[1], now[2] + 1.f},
+                                                     {apex[0], apex[1], apex[2] + 1.f}, hull.mins, hull.maxs,
+                                                     sim::contents::Monster, e.id());
+                        if (hit.start_solid || hit.fraction < 1.f) continue;
+                    }
                     if (NavGraph::clear(world, e.id(), now, apex) && NavGraph::clear(world, e.id(), apex, to)) {
                         w.detour = apex;
                         w.detour_until = time + 4.0f;

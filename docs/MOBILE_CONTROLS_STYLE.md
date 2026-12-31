@@ -1,8 +1,11 @@
 # Mobile control skin
 
-This is an appearance-only pass over the touch HUD, terminal toolbar, in-game
-layout editor and Android settings controls. It does not change control IDs,
-positions, layout defaults, saved layout values, hit tests or input dispatch.
+The gameplay HUD uses compact circular controls, with Pause/Edit/Camera at the
+upper left, utility actions at the upper right, and the primary attack at the
+lower right. Defaults follow the supplied landscape reference; existing custom
+positions, sizes and opacity still override them. No saved layout is reset.
+Control IDs, actions and input dispatch are unchanged. Hit circles follow the
+new visual defaults; Settings, the main menu and pause-menu contents are separate.
 The floating analog's background and thumb retain the previous raster artwork.
 
 ## Visual tokens
@@ -16,17 +19,18 @@ The floating analog's background and thumb retain the previous raster artwork.
 | Aged metal | `#55514d` |
 | Crimson | `#8b2736` |
 
-Small clipped corners, directional metal bevels and two restrained corner
-engravings replace the circular button ornaments. Icon silhouettes remain
-recognizable. Typography retains the existing sizes, layout and available game
-fonts: readable compact labels rather than decorative gothic lettering.
+Gameplay controls use smoked translucent circles with narrow aged-metal rims,
+parchment glyphs (`#e8d4bc`) and blood-red accents (`#d91d2a`). The discipline
+selector uses an ankh; weapons use a pistol and character uses a bust. The
+terminal toolbar keeps its plates and existing Hack behaviour. The Edit label
+is replaced by a compact pencil beside Pause. No reference artwork is modified.
 
 ## States
 
 - **Normal:** charcoal with an aged-metal edge and pewter glyph.
 - **Pressed:** a dark wine inset and narrow crimson illumination, with no
   size change, layout shift or animated outer glow.
-- **Selected:** the normal plate with a thin crimson indicator. Existing
+- **Selected:** the normal control with a thin crimson indicator. Existing
   crouch/discipline state, picker selection and editor selection supply it.
 - **Disabled:** a subdued border and muted glyph/text. This only reflects
   existing availability (such as Hack outside a password prompt); it never

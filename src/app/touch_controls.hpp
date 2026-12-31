@@ -188,7 +188,7 @@ struct Controls {
             Id id{t.touchID, t.fingerID};
             float x = t.x * width, y = t.y;
             if (mode == Play && picker == Count && e.type == SDL_EVENT_FINGER_DOWN &&
-                x >= .28f && x < .49f && y >= .025f && y < .12f) {
+                std::hypot(x - .265f, y - .062f) <= .048f) {
                 clear(); editor.open(custom_layout); continue;
             }
             if (picker != Count) {
@@ -495,8 +495,8 @@ struct Controls {
         }
         ui.set_opacity(1);
         if (mode == Play && editor.active) {
-            plate({0, 0, width, .055f});
-            plate({0, .87f, width, .13f});
+            plate({width*.5f-.42f, 0, .84f, .055f});
+            plate({0, .915f, width, .085f});
             label(width*.5f,.027f,"Drag / pinch to resize",.8f);
             label(.13f,.93f,"Reset",.24f);
             label(width-.41f,.93f,"Cancel",.26f);
@@ -515,8 +515,7 @@ struct Controls {
             return;
         }
         if (mode == Play) {
-            plate({.28f,.025f,.21f,.095f});
-            label(.385f,.072f,"Edit",.19f);
+            stamp(Edit, .265f, .062f, .039f);
         }
         if (mode == Play && !quick_label.empty()) {
             auto name = quick_label;

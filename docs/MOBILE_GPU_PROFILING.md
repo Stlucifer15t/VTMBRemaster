@@ -53,3 +53,18 @@ measures texture view setup. Each is milliseconds/count. A busy bank can
 use the fallback for the entire frame. Compare `shadow_receiver_triangles`
 with total `triangles` to separate extra geometry from upload overhead.
 Shadow receiver draws also upload shader data, so their CPU timings overlap.
+
+## Santa Monica after the GLES load fix
+
+The phone log after `61552ce2` reaches both Asylum and Santa Monica with
+`swap=ok end_gl=ok`, with no new GL error. Santa Monica gameplay windows are
+roughly 9–14 FPS at 1200×540. Whole-frame GPU intervals in busy views are about
+67–99 ms; these can include CPU starvation, not just GPU shader execution.
+Translucent submission accounts for roughly 13–19 ms of CPU time in these views.
+
+`translucent sample ms:` now splits submission between world, props,
+characters, sprites and particles once per 61 translucent passes. It neither
+waits for the GPU nor changes rendering. `translucent CPU: collect and sort`
+separates collection from submission. These samples are not FPS improvements.
+Ambient particle sorting avoids square roots when all depth offsets are zero;
+emitters with offsets retain the original distance-minus-offset comparison.

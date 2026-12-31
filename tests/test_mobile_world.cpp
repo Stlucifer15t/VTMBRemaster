@@ -53,7 +53,10 @@ TEST_CASE("Mobile world: pedestrians commit to a clear side and pass without ove
     std::filesystem::create_directories(tmp.path() / "Vampire");
     formats::write_vpk(tmp.path() / "Vampire" / "pack000.vpk", {});
     const vfs::GameFileSystem fs(tmp.path());
-    for (bool both : {false, true}) {
+    for (float dt : {.05f, .1f, .16f}) for (bool both : {false, true}) for (float lane : {0.f, 12.f, -12.f}) {
+        CAPTURE(dt);
+        CAPTURE(both);
+        CAPTURE(lane);
         auto bsp = pool(0);
         bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"(
             { "classname" "worldspawn" }
@@ -66,12 +69,13 @@ TEST_CASE("Mobile world: pedestrians commit to a clear side and pass without ove
         game::NpcWalk a, b;
         auto& left = *world.entity(1);
         auto& right = *world.entity(2);
+        right.place(world, {28, lane, 1}, 180);
         bool avoided = false, arrived = false, returned = !both;
-        for (int i = 0; i < 240 && !(arrived && returned); ++i) {
-            const float t = i * .05f;
+        for (int i = 0; i * dt < 16.f && !(arrived && returned); ++i) {
+            const float t = i * dt;
             auto step = [&](sim::Entity& npc, game::NpcWalk& walk, float x) {
                 const auto result = game::npc_walk_to(world, actions, nullptr, npc, walk, {x, 0, 1},
-                                                       "ACT_WALK", 2.f, t, .05f);
+                                                       "ACT_WALK", 2.f, t, dt);
                 REQUIRE(result.has_value());
                 return result.value();
             };

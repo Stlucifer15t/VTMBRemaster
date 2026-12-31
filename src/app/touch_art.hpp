@@ -28,12 +28,14 @@ enum Icon {
     Cast,
     Keyboard,
     Submit,
+    Edit,
     Count
 };
 
 // Appearance only: these states never enable, disable or dispatch an action.
 enum class ButtonState { Normal, Pressed, Selected, Disabled };
-constexpr unsigned kArtTile = 96, kArtColumns = 4, kArtRows = 5, kArtStates = 4;
+constexpr unsigned kArtTile = 96, kArtColumns = 7, kArtRows = 3, kArtStates = 4;
+static_assert(Count == kArtColumns * kArtRows);
 using Ink = std::array<unsigned char, 4>;
 constexpr unsigned atlas_row(Icon icon, ButtonState state) {
     return static_cast<unsigned>(icon) / kArtColumns + static_cast<unsigned>(state) * kArtRows;
@@ -51,9 +53,9 @@ inline auto atlas_pixels() {
         const bool pressed = !analog && state == ButtonState::Pressed;
         const bool selected = !analog && state == ButtonState::Selected;
         const bool disabled = !analog && state == ButtonState::Disabled;
-        const Ink silver = analog ? Ink{248, 238, 219, 255} : disabled ? Ink{111, 112, 114, 255} : Ink{221, 218, 210, 255};
+        const Ink silver = analog ? Ink{248, 238, 219, 255} : disabled ? Ink{111, 112, 114, 255} : Ink{232, 212, 188, 255};
         const Ink shadow = analog ? Ink{23, 14, 22, 255} : Ink{18, 19, 22, 255};
-        const Ink garnet = analog ? Ink{209, 25, 53, 255} : disabled ? Ink{83, 72, 76, 255} : Ink{139, 39, 54, 255};
+        const Ink garnet = analog ? Ink{209, 25, 53, 255} : disabled ? Ink{83, 72, 76, 255} : Ink{217, 29, 42, 255};
         const Ink glint = analog ? Ink{255, 173, 161, 255} : disabled ? Ink{122, 119, 118, 255} : Ink{183, 132, 126, 255};
         const Ink steel = analog ? Ink{149, 145, 155, 255} : disabled ? Ink{91, 92, 94, 255} : Ink{161, 157, 151, 255};
         constexpr int n = tile * 2;
@@ -63,6 +65,16 @@ inline auto atlas_pixels() {
                 float u = (x + 0.5f) / 3 - 32, v = (y + 0.5f) / 3 - 32;
                 float r = std::hypot(u, v);
                 auto& c = art[y * n + x];
+                if (!analog && id != Back && id != Keyboard && id != Submit && id != Terminal) {
+                    // Smoked glass and a thin, directionally lit metal rim.
+                    if (r > 30) continue;
+                    c = pressed ? Ink{91, 8, 16, 220} : selected ? Ink{55, 5, 10, 210} : Ink{12, 7, 7, 169};
+                    if (r > 28.6f) c = pressed || selected ? garnet : disabled ? steel :
+                        u + v < 0 ? Ink{225, 201, 173, 237} : Ink{150, 105, 87, 226};
+                    else if (r > 27.8f) c = shadow;
+                    else if (r > 25.8f && (id == Claw || pressed)) c = garnet;
+                    continue;
+                }
                 if (!analog) {
                     // A clipped metal plate, inscribed in the unchanged round
                     // hit area. No visible corners outside the touch target.
@@ -132,6 +144,12 @@ inline auto atlas_pixels() {
             }
         };
         switch (id) {
+        case Edit:
+            path(silver,{14,47,17,37,40,14,50,24,27,47,14,50});
+            path(shadow,{17,46,19,40,24,45});
+            path(shadow,{34,20,36,18,46,28,44,30});
+            path(silver,{32,48,51,48,51,50,30,50});
+            break;
         case Cast: // A pointed bat mantle around the quick-use bloodstone.
             path(silver,{9,21, 20,24, 28,31, 27,21, 32,25, 37,21, 36,31, 44,24, 55,21,
                          50,27, 49,35, 44,32, 41,40, 37,37, 32,50, 27,37, 23,40, 20,32, 15,35, 14,27});
@@ -153,11 +171,11 @@ inline auto atlas_pixels() {
             path(glint, {25, 42, 32, 43, 39, 42, 34, 45, 30, 45});
             break;
         case Blood:
-            path(silver,
-                 {32, 10, 37, 21, 45, 33, 46, 39, 43, 46, 37, 51, 29, 52, 21, 48, 17, 40, 19, 32, 28, 20});
-            path(garnet,
-                 {32, 15, 36, 24, 43, 34, 44, 39, 41, 45, 36, 49, 29, 50, 23, 46, 20, 40, 21, 33, 29, 22});
-            path(glint, {23, 38, 25, 32, 30, 26, 26, 37, 27, 44, 24, 42});
+            // Blood-red ankh, with a flared stem and open loop.
+            path(garnet,{29,31,22,23,21,17,24,12,28,10,36,10,40,12,43,17,42,23,35,31,
+                         48,28,48,36,34,33,36,53,28,53,30,33,16,36,16,28});
+            path(shadow,{32,28,26,21,26,17,29,14,35,14,38,17,38,21});
+            path(glint,{23,18,25,13,30,11,26,15});
             break;
         case Use: // antique key
             path(silver, {12, 42, 29, 25, 30, 19, 37, 13, 45, 14, 51, 20, 50, 28, 44, 34,
@@ -178,10 +196,11 @@ inline auto atlas_pixels() {
             }
             break;
         case Arsenal:
-            path(steel, {15, 14, 24, 18, 44, 39, 48, 35, 50, 38, 46, 42, 51,
-                         48, 47, 51, 41, 46, 37, 50, 34, 47, 38, 43, 17, 22});
-            path(silver, {49, 13, 46, 23, 25, 43, 29, 48, 26, 50, 22, 46, 16,
-                          52, 12, 48, 18, 42, 14, 38, 17, 35, 21, 39, 40, 17});
+            path(silver,{12,22,16,22,17,19,20,22,48,22,49,19,52,19,52,30,39,30,36,37,
+                         26,37,23,46,24,49,11,49,17,31,12,29});
+            path(shadow,{28,30,36,30,34,35,27,35});
+            path(shadow,{15,25,51,25,51,27,15,27});
+            path(steel,{18,34,24,34,21,46,14,46});
             break;
         case Reload:
             path(silver, {13, 32, 17, 21, 26, 15, 37, 15, 45, 20, 51, 15, 50,
@@ -196,10 +215,10 @@ inline auto atlas_pixels() {
             path(garnet, {32, 30, 36, 35, 32, 41, 28, 35});
             break;
         case Sheet:
-            path(silver, {15, 19, 29, 15, 32, 19, 35, 15, 49, 19, 47, 44, 36, 46, 32, 50, 28, 46, 17, 44});
-            path(shadow, {19, 22, 30, 20, 31, 44, 20, 41});
-            path(shadow, {34, 20, 45, 22, 44, 41, 34, 44});
-            path(garnet, {36, 20, 40, 21, 40, 34, 38, 31, 36, 34});
+            path(silver,{12,50,14,44,26,38,26,34,22,28,22,19,26,14,32,12,38,14,42,19,
+                         42,28,38,34,38,38,50,44,52,50});
+            path(steel,{32,14,39,19,39,28,35,34,32,35});
+            path(shadow,{25,39,32,43,39,39,32,48});
             break;
         case Console:
         case Terminal:
@@ -248,7 +267,7 @@ inline auto atlas_pixels() {
         }
         for (unsigned y = 0; y < tile; ++y)
             for (unsigned x = 0; x < tile; ++x) {
-                auto& dst = pixels[(atlas_row(static_cast<Icon>(id), state) * tile + y) * side + id % 4 * tile + x];
+                auto& dst = pixels[(atlas_row(static_cast<Icon>(id), state) * tile + y) * side + id % kArtColumns * tile + x];
                 for (int c = 0; c < 4; ++c) {
                     int sum = 0;
                     for (int dy = 0; dy < 2; ++dy)

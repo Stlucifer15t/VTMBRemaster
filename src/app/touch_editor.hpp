@@ -40,7 +40,7 @@ struct LayoutEditor {
         const float x = t.x * width, y = t.y;
         const float left = (width - .80f) * .5f;
         if (e.type == SDL_EVENT_FINGER_DOWN) {
-            if (y > .87f) {
+            if (y > .915f) {
                 if (x >= width - .26f) finish(true);
                 else if (x >= width - .56f) finish(false);
                 else if (x < .27f) { draft = {}; selected = -1; points.clear(); }

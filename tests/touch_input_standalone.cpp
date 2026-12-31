@@ -31,12 +31,21 @@ int main() {
         e.tfinger.y = y;
         pad.event(e);
     };
+    for (float aspect : {1.6f, 16.f/9, 2.f, 20.f/9}) {
+        pad.layout(Controls::Play, aspect, 0);
+        for (const auto& a : pad.buttons) {
+            assert(std::hypot(a.x - .265f, a.y - .062f) > a.r + .048f);
+            assert(std::hypot(a.x - .265f, a.y - .735f) > a.r + .148f);
+            for (const auto& b : pad.buttons)
+                if (&a != &b) assert(std::hypot(a.x-b.x, a.y-b.y) > a.r+b.r);
+        }
+    }
     pad.layout(Controls::Play, 2, 0);
     event(1, SDL_EVENT_FINGER_DOWN, .3, .6);
     event(1, SDL_EVENT_FINGER_MOTION, .3, .45);
     event(2, SDL_EVENT_FINGER_DOWN, 1, .4);
     event(2, SDL_EVENT_FINGER_MOTION, 1.1, .45);
-    event(3, SDL_EVENT_FINGER_DOWN, 1.78, .7);
+    event(3, SDL_EVENT_FINGER_DOWN, 1.760, .854);
     step(1);
     assert(input.down("console:+forward") && input.pressed("console:+attack") && input.mouse_dx() > 120);
     step(1.1);
@@ -45,8 +54,8 @@ int main() {
     step(1.2);
     assert(!input.down("console:+attack") && input.down("console:+forward"));
     for (int i = 0; i < 10; ++i) pad.quick_slots.push_back({"key", "Power", i+1, false, i});
-    event(4, SDL_EVENT_FINGER_DOWN, 1.712, .501);
-    event(4, SDL_EVENT_FINGER_UP, 1.712, .501);
+    event(4, SDL_EVENT_FINGER_DOWN, 1.743, .682);
+    event(4, SDL_EVENT_FINGER_UP, 1.743, .682);
     step(1.3);
     assert(pad.picker == Blood && !input.pressed("console:vdiscipline_last"));
     auto pick = [&](float x, float y) {
@@ -71,19 +80,19 @@ int main() {
     assert(selected == 9 && assigned_slot == 2 && !pad.assigning && pad.picker == Blood);
     pick(1.26f,.93f);
     assert(selected == 3 && pad.picker == Count); // Actual slots supplied by caller.
-    pick(1.507f,.423f);
+    pick(1.890f,.692f);
     assert(pad.picker == Arsenal);
     wheel_pick(1,10);
     pick(1.26f,.93f);
     assert(selected == 2 && pad.picker == Count);
-    pick(1.423f,.661f);
+    pick(.476f,.728f);
     assert(pad.activate);
     step(2.1);
     assert(!pad.activate);
     pad.active = true;
-    pick(1.423f,.661f);
+    pick(.476f,.728f);
     assert(pad.activate);
-    pick(1.712f,.501f);
+    pick(1.743f,.682f);
     pick(.1f,.4f);
     assert(pad.picker == Count && selected == 2);
     pad.layout(Controls::Dialogue, 2, 3);
@@ -94,7 +103,7 @@ int main() {
     step(4);
     assert(pad.fingers.empty());
     pad.layout(Controls::Play, 2, 0);
-    event(6, SDL_EVENT_FINGER_DOWN, 1.6, .63);
+    event(6, SDL_EVENT_FINGER_DOWN, 1.596, .721);
     step(5);
     assert(input.down("console:+feed"));
     event(6, SDL_EVENT_WINDOW_FOCUS_LOST, 0, 0);
@@ -138,7 +147,7 @@ int main() {
     step(14);
     assert(!input.pressed(platform::Key::Num2));
     pad.layout(Controls::Play, 2, 0);
-    event(13, SDL_EVENT_FINGER_DOWN, 1.486, .088);
+    event(13, SDL_EVENT_FINGER_DOWN, .370, .062);
     step(15);
     assert(pad.change_view);
     step(15.1);
@@ -147,7 +156,7 @@ int main() {
     pad.custom_layout[0] = {.5f, .5f, 1.5f, .3f};
     pad.layout(Controls::Play, 2, 0);
     assert(pad.buttons[0].x == 1.f && pad.buttons[0].y == .5f);
-    assert(std::abs(pad.buttons[0].r - .1695f) < .0001f);
+    assert(std::abs(pad.buttons[0].r - .129f) < .0001f);
     assert(pad.buttons[0].opacity == .3f);
     event(21, SDL_EVENT_FINGER_DOWN, 1.12f, .5f);
     step(16);
@@ -233,9 +242,9 @@ int main() {
     // restores all values, Save returns the layout for config persistence.
     pad.custom_layout = {};
     pad.layout(Controls::Play, 2, 0);
-    tap_at(.385f,.07f,20);
+    tap_at(.265f,.062f,20);
     assert(pad.editor.active && !input.down("console:+attack"));
-    event(41,SDL_EVENT_FINGER_DOWN,1.776f,.701f);
+    event(41,SDL_EVENT_FINGER_DOWN,1.760f,.854f);
     event(41,SDL_EVENT_FINGER_MOTION,1.5f,.55f);
     step(20.1);
     assert(pad.editor.selected == 0 && pad.editor.draft[0].x < .8f);
@@ -251,8 +260,8 @@ int main() {
     assert(pad.editor.draft[0].opacity < .4f);
     tap_at(1.59f,.93f,20.5);
     assert(!pad.editor.active && !pad.layout_saved && pad.custom_layout[0] == game::TouchButtonLayout{});
-    tap_at(.385f,.07f,21);
-    event(43,SDL_EVENT_FINGER_DOWN,1.776f,.701f);
+    tap_at(.265f,.062f,21);
+    event(43,SDL_EVENT_FINGER_DOWN,1.760f,.854f);
     event(43,SDL_EVENT_FINGER_MOTION,1.5f,.55f);
     step(21.1);
     tap_at(1.87f,.93f,21.2);
