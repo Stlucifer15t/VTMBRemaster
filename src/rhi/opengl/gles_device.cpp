@@ -599,6 +599,8 @@ public:
     std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                             std::span<const std::span<const std::byte>> mips) override;
     bool update_texture(const Texture& texture, std::span<const std::byte> pixels) override;
+    bool update_texture_region(const Texture& texture, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                               std::uint32_t height, std::span<const std::byte> pixels) override;
     void begin_uploads() override {}
     void end_uploads() override {}
     std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) override;
@@ -1288,6 +1290,25 @@ bool GlesDevice::update_texture(const Texture& texture, std::span<const std::byt
     check_gl("update_texture");
     ++texture_updates_;
     texture_update_bytes_ += pixels.size();
+    return true;
+}
+
+bool GlesDevice::update_texture_region(const Texture& texture, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                                       std::uint32_t height, std::span<const std::byte> pixels) {
+    const auto& t = static_cast<const GlesTexture&>(texture);
+    const TextureDesc& desc = t.desc();
+    if (desc.cube || desc.mip_levels != 1 || desc.format != Format::RGBA8_UNorm || width == 0 || height == 0 ||
+        x > desc.width || y > desc.height || width > desc.width - x || height > desc.height - y ||
+        pixels.size() < static_cast<std::size_t>(width) * height * 4) {
+        return false;
+    }
+    TextureBindingGuard guard(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, t.id());
+    glTexSubImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(x), static_cast<GLint>(y), static_cast<GLsizei>(width),
+                    static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    check_gl("update_texture_region");
+    ++texture_updates_;
+    texture_update_bytes_ += static_cast<std::size_t>(width) * height * 4;
     return true;
 }
 

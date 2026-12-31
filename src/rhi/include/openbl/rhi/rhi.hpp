@@ -290,6 +290,18 @@ public:
         (void)pixels;
         return false;
     }
+    // Replaces one tightly packed RGBA8 rectangle of a single-level 2D
+    // texture. Returns false when the backend cannot do partial updates.
+    virtual bool update_texture_region(const Texture& texture, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                                       std::uint32_t height, std::span<const std::byte> pixels) {
+        (void)texture;
+        (void)x;
+        (void)y;
+        (void)width;
+        (void)height;
+        (void)pixels;
+        return false;
+    }
     // Between begin_uploads and end_uploads (a map's load), buffers and
     // textures made outside a frame are not waited for one by one: what they
     // are made from is kept until a batch of them is in flight, or until

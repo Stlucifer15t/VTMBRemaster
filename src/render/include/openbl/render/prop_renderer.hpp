@@ -369,6 +369,7 @@ private:
     struct Screen {
         std::unique_ptr<rhi::Texture> texture;
         std::unique_ptr<rhi::BindGroup> group;
+        std::vector<std::uint8_t> last; // The picture last uploaded, for partial updates.
     };
     std::unordered_map<std::int32_t, Screen> screens_;
     const RenderMaterial* highlight_material_ = nullptr;

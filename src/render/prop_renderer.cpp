@@ -1598,14 +1598,55 @@ void PropRenderer::set_screen(std::int32_t entity, std::span<const std::uint8_t>
     if (entity < 0 || size == 0 || rgba.size() < static_cast<std::size_t>(size) * size * 4) {
         return;
     }
-    const std::span<const std::byte> mip = std::as_bytes(rgba.first(static_cast<std::size_t>(size) * size * 4));
+    const std::size_t bytes = static_cast<std::size_t>(size) * size * 4;
+    const std::span<const std::byte> mip = std::as_bytes(rgba.first(bytes));
     auto found = screens_.find(entity);
     if (found != screens_.end() && found->second.texture &&
-        found->second.texture->desc().width == size && found->second.texture->desc().height == size &&
-        device_.update_texture(*found->second.texture, mip)) {
-        return;
+        found->second.texture->desc().width == size && found->second.texture->desc().height == size) {
+        Screen& screen = found->second;
+        if (screen.last.size() == bytes) {
+            if (std::memcmp(screen.last.data(), rgba.data(), bytes) == 0) {
+                return; // The same picture again (a blink phase held, a repeat paint).
+            }
+            // A cursor blink or a typed character changes a handful of
+            // texels. Upload only their bounding box when it is not most of
+            // the screen (a screen-saver jump changes two far-apart spots).
+            std::uint32_t x0 = size, y0 = size, x1 = 0, y1 = 0;
+            for (std::uint32_t y = 0; y < size; ++y) {
+                const std::uint8_t* a = screen.last.data() + static_cast<std::size_t>(y) * size * 4;
+                const std::uint8_t* b = rgba.data() + static_cast<std::size_t>(y) * size * 4;
+                for (std::uint32_t x = 0; x < size; ++x) {
+                    if (std::memcmp(a + static_cast<std::size_t>(x) * 4, b + static_cast<std::size_t>(x) * 4, 4) != 0) {
+                        x0 = std::min(x0, x);
+                        y0 = std::min(y0, y);
+                        x1 = std::max(x1, x + 1);
+                        y1 = std::max(y1, y + 1);
+                    }
+                }
+            }
+            const std::uint32_t w = x1 - x0, h = y1 - y0;
+            if (w && static_cast<std::uint64_t>(w) * h * 2 <= static_cast<std::uint64_t>(size) * size) {
+                std::vector<std::uint8_t> patch(static_cast<std::size_t>(w) * h * 4);
+                for (std::uint32_t y = 0; y < h; ++y) {
+                    const std::uint8_t* src = rgba.data() +
+                        (static_cast<std::size_t>(y0 + y) * size + x0) * 4;
+                    std::memcpy(patch.data() + static_cast<std::size_t>(y) * w * 4, src,
+                                static_cast<std::size_t>(w) * 4);
+                }
+                if (device_.update_texture_region(*screen.texture, x0, y0, w, h,
+                                                  std::as_bytes(std::span(patch)))) {
+                    screen.last.assign(rgba.data(), rgba.data() + bytes);
+                    return;
+                }
+            }
+        }
+        if (device_.update_texture(*screen.texture, mip)) {
+            screen.last.assign(rgba.data(), rgba.data() + bytes);
+            return;
+        }
     }
     Screen screen;
+    screen.last.assign(rgba.data(), rgba.data() + bytes);
     screen.texture = device_.create_texture({size, size, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
     const rhi::Texture* textures[] = {screen.texture.get(), screen.texture.get(), materials_.black_cube(),
                                       materials_.white(),   materials_.white(),   materials_.white()};
