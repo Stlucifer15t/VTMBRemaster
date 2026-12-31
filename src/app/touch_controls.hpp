@@ -374,14 +374,14 @@ struct Controls {
         float h = ui.height();
         float old = ui.opacity();
         ui.set_opacity(1);
-        auto stamp = [&](Icon icon, float x, float y, float r, bool lit = false) {
-            if (lit)
-                r *= .93f;
+        auto stamp = [&](Icon icon, float x, float y, float r, ButtonState state = ButtonState::Normal) {
             ui.atlas(*atlas, {(x - r) * h, (y - r) * h, 2 * r * h, 2 * r * h},
-                     {(icon % 4) * .25f, (icon / 4) * .2f, .25f, .2f},
-                     lit ? render::UiColor{1, .27f, .32f, 1} : render::UiColor{1, 1, 1, .87f});
+                     {(icon % kArtColumns) / float(kArtColumns),
+                      atlas_row(icon, state) / float(kArtRows * kArtStates),
+                      1.f / kArtColumns, 1.f / (kArtRows * kArtStates)}, {1, 1, 1, .87f});
         };
-        auto label = [&](float x, float y, std::string text, float max_width = .7f) {
+        auto label = [&](float x, float y, std::string text, float max_width = .7f,
+                         render::UiColor color = render::UiColor{.87f, .85f, .82f, 1}) {
             auto font = ui.face("Tahoma", std::max(10, static_cast<int>(h * .025f)));
             if (!font) font = ui.font("Dlg_Base");
             if (font) {
@@ -390,12 +390,24 @@ struct Controls {
                     text += "...";
                 }
                 auto w = ui.text_width(*font, text);
-                ui.text(*font, x * h - w / 2, y * h + font->ascent() / 2, text, {1, .94f, .84f, 1});
+                ui.text(*font, x * h - w / 2, y * h + font->ascent() / 2, text, color);
             }
+        };
+        // Rectangles here are the existing drawing bounds, never hit geometry.
+        auto plate = [&](render::UiRect r, ButtonState state = ButtonState::Normal) {
+            r = {r.x*h, r.y*h, r.w*h, r.h*h};
+            const float edge = std::max(1.f, h * .0015f);
+            ui.fill(r, {.28f, .27f, .26f, .97f});
+            ui.fill({r.x+edge, r.y+edge, r.w-2*edge, r.h-2*edge},
+                    state == ButtonState::Pressed ? render::UiColor{.17f,.085f,.11f,.98f}
+                                                  : render::UiColor{.065f,.073f,.085f,.97f});
+            ui.fill({r.x+edge, r.y+edge, r.w-2*edge, edge}, {.36f,.34f,.31f,.65f});
+            if (state == ButtonState::Selected || state == ButtonState::Pressed)
+                ui.fill({r.x+r.w*.22f,r.y+r.h-3*edge,r.w*.56f,edge}, {.62f,.15f,.20f,1});
         };
         if (picker != Count) {
             const float cx = width * .5f;
-            ui.fill({0,0,ui.width(),h}, {.01f,0,.01f,.58f});
+            ui.fill({0,0,ui.width(),h}, {.025f,.028f,.035f,.78f});
             stamp(Stick,cx,.47f,.46f);
             label(cx,.04f,assigning ? "Assign to slot " + std::to_string(selected_slot+1) : "Quick slots",.8f);
             label(cx+.52f,.04f,"Close",.2f);
@@ -405,7 +417,8 @@ struct Controls {
                 const int index = assigning ? page*per_page+k : k;
                 if (index >= static_cast<int>(items.size())) break;
                 const auto [x,y] = wheel_point(k,count);
-                stamp(index == selected ? Cast : Knob,x,y,.105f,index == selected);
+                stamp(index == selected ? Cast : Knob,x,y,.105f,
+                      index == selected ? ButtonState::Selected : ButtonState::Normal);
                 if (!assigning) label(x,y-.035f,std::to_string(k+1),.18f);
                 label(x,y+.018f,items[static_cast<std::size_t>(index)].label,.19f);
             }
@@ -436,19 +449,26 @@ struct Controls {
                 const char* name = b.icon == Keyboard ? (keyboard_visible ? "Hide keyboard" : "Keyboard") : b.icon == Submit ? "Enter" :
                                    b.icon == Terminal ? (terminal_hacking ? "Hacking..." : "Hack") : "Exit";
                 const auto r = terminal_button_rect(b);
-                ui.fill({r.x * h, r.y * h, r.w * h, r.h * h}, {.065f,.07f,.085f,.96f});
-                stamp(b.icon, b.x, .072f, .049f, b.icon == Terminal && terminal_hacking);
-                label(b.x, .151f, name);
+                const bool disabled = b.icon == Terminal && !terminal_can_hack && !terminal_hacking;
+                const bool selected = (b.icon == Terminal && terminal_hacking) || (b.icon == Keyboard && keyboard_visible);
+                const bool pressed = (b.icon == Submit && submit_terminal) || (b.icon == Back && exit_terminal) ||
+                                     (b.icon == Terminal && hack_terminal) || (b.icon == Keyboard && (show_keyboard || hide_keyboard));
+                const auto state = disabled ? ButtonState::Disabled : pressed ? ButtonState::Pressed :
+                                   selected ? ButtonState::Selected : ButtonState::Normal;
+                plate(r, state);
+                stamp(b.icon, b.x, .072f, .049f, state);
+                label(b.x, .151f, name, .7f, disabled ? render::UiColor{.46f,.46f,.47f,1}
+                                                                   : render::UiColor{.87f,.85f,.82f,1});
             }
             ui.set_opacity(old);
             return;
         }
         if (mode == Cinema) {
             const float left = (width - .36f) * h;
-            ui.fill({left, .035f * h, .325f * h, .12f * h}, {.05f, .01f, .01f, .82f});
+            plate({left/h, .035f, .325f, .12f});
             const float progress = fingers.empty() ? 0 : static_cast<float>(std::clamp(now - fingers.begin()->second.began, 0., 1.));
-            ui.fill({left, .145f * h, .325f * h, .01f * h}, {.35f, .04f, .04f, 1});
-            ui.fill({left, .145f * h, .325f * h * progress, .01f * h}, {1, .2f, .18f, 1});
+            ui.fill({left, .145f * h, .325f * h, .01f * h}, {.18f, .16f, .17f, 1});
+            ui.fill({left, .145f * h, .325f * h * progress, .01f * h}, {.60f, .13f, .18f, 1});
             label(width - .1975f, .09f, "Hold to skip");
         }
         bool moving = false;
@@ -464,17 +484,19 @@ struct Controls {
             stamp(Stick, .265f, .735f, .148f);
             stamp(Knob, .265f, .735f, .065f);
         }
-        for (auto b : buttons) {
-            bool lit = (b.icon == Cast && active) || (b.icon == Sneak && crouch) ||
-                       std::any_of(fingers.begin(), fingers.end(),
-                                   [&](auto& p) { return p.second.button.icon == b.icon; });
+        for (const auto& b : buttons) {
+            const bool pressed = std::any_of(fingers.begin(), fingers.end(),
+                                             [&](auto& p) { return p.second.button.icon == b.icon; });
+            const bool selected = (b.icon == Cast && active) || (b.icon == Sneak && crouch) ||
+                                  (editor.active && editor.selected >= 0 &&
+                                   static_cast<std::size_t>(editor.selected) == static_cast<std::size_t>(&b - buttons.data()));
             ui.set_opacity(b.opacity);
-            stamp(b.icon, b.x, b.y, b.r, lit);
+            stamp(b.icon, b.x, b.y, b.r, pressed ? ButtonState::Pressed : selected ? ButtonState::Selected : ButtonState::Normal);
         }
         ui.set_opacity(1);
         if (mode == Play && editor.active) {
-            ui.fill({0, 0, ui.width(), .055f*h}, {.035f,.025f,.04f,.96f});
-            ui.fill({0, .87f*h, ui.width(), .13f*h}, {.035f,.025f,.04f,.96f});
+            plate({0, 0, width, .055f});
+            plate({0, .87f, width, .13f});
             label(width*.5f,.027f,"Drag / pinch to resize",.8f);
             label(.13f,.93f,"Reset",.24f);
             label(width-.41f,.93f,"Cancel",.26f);
@@ -484,8 +506,8 @@ struct Controls {
                 const auto& b = buttons[i];
                 label(b.x, std::clamp(b.y + b.r + .025f,.17f,.84f), game::kTouchButtons[i].label, .35f);
                 const float left = (width-.80f)*.5f;
-                ui.fill({left*h,.95f*h,.80f*h,.008f*h},{.4f,.35f,.35f,1});
-                ui.fill({(left+.80f*editor.draft[i].opacity-.008f)*h,.93f*h,.016f*h,.04f*h},{1,.8f,.8f,1});
+                ui.fill({left*h,.95f*h,.80f*h,.008f*h},{.28f,.27f,.27f,1});
+                ui.fill({(left+.80f*editor.draft[i].opacity-.008f)*h,.93f*h,.016f*h,.04f*h},{.64f,.20f,.25f,1});
                 label(width*.5f,.905f,"Opacity " + std::to_string(static_cast<int>(editor.draft[i].opacity*100)) +
                       "% / Size " + std::to_string(static_cast<int>(editor.draft[i].size*100)) + "%",.85f);
             } else label(width*.5f,.93f,"Tap a control to select it",.9f);
@@ -493,7 +515,7 @@ struct Controls {
             return;
         }
         if (mode == Play) {
-            ui.fill({.28f*h,.025f*h,.21f*h,.095f*h},{.04f,.03f,.04f,.8f});
+            plate({.28f,.025f,.21f,.095f});
             label(.385f,.072f,"Edit",.19f);
         }
         if (mode == Play && !quick_label.empty()) {

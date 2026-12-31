@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -25,8 +26,8 @@ import java.util.Locale;
 
 /** A non-gameplay preview: drag controls without firing or moving the player. */
 final class TouchLayoutEditor extends Dialog {
-    private static final int BASE = 0xff17191c, SURFACE = 0xff202328, TEXT = 0xffe4e1dc;
-    private static final int MUTED = 0xffaaa8a6, ACCENT = 0xff983f50;
+    private static final int BASE = GothicControls.BASE, SURFACE = GothicControls.SURFACE, TEXT = GothicControls.TEXT;
+    private static final int MUTED = GothicControls.MUTED, ACCENT = GothicControls.ACCENT;
     private final JSONArray fields, buttons;
     private final float aspect;
     private final float[] original;
@@ -60,7 +61,7 @@ final class TouchLayoutEditor extends Dialog {
         cancel.setOnClickListener(v -> cancel());
         top.addView(cancel, new LinearLayout.LayoutParams(dp(100), dp(48)));
         Button use = button("Use layout");
-        use.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
+        use.setBackground(GothicControls.background(getContext(), 0xff291a21, GothicControls.LINE));
         use.setOnClickListener(v -> { accepted = true; dismiss(); });
         top.addView(use, new LinearLayout.LayoutParams(dp(128), dp(48)));
         root.addView(top, new LinearLayout.LayoutParams(-1, dp(52)));
@@ -159,12 +160,17 @@ final class TouchLayoutEditor extends Dialog {
         TextView view = new TextView(getContext()); view.setText(text); view.setTextSize(size); view.setTextColor(TEXT); return view;
     }
     private Button button(String text) {
-        Button button = new Button(getContext()); button.setText(text); button.setTextColor(TEXT); button.setAllCaps(false);
-        button.setBackgroundTintList(ColorStateList.valueOf(SURFACE)); return button;
+        Button button = new Button(getContext()); button.setText(text); button.setTextColor(GothicControls.textColors()); button.setAllCaps(false);
+        int l = button.getPaddingLeft(), t = button.getPaddingTop(), r = button.getPaddingRight(), b = button.getPaddingBottom();
+        button.setBackgroundTintList(null);
+        button.setBackground(GothicControls.background(getContext(), SURFACE, GothicControls.LINE));
+        button.setPadding(l, t, r, b);
+        return button;
     }
 
     final class Preview extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path outline = new Path();
         private final RectF screen = new RectF();
         private boolean dragging;
         private float offsetX, offsetY;
@@ -191,13 +197,21 @@ final class TouchLayoutEditor extends Dialog {
             for (int b = 0; b < buttons.length(); ++b) {
                 float cx = screen.left + x(b) * screen.width(), cy = screen.top + y(b) * screen.height();
                 float r = radius(b) * screen.height();
-                paint.setStyle(Paint.Style.FILL); paint.setColor(b == selected ? ACCENT : 0xff494b53);
-                paint.setAlpha(Math.round(get(b, 3) * 255)); canvas.drawCircle(cx, cy, r, paint);
-                paint.setAlpha(255);
+                float w = .78f*r, h = .75f*r, cut = .22f*r;
+                outline.reset(); outline.moveTo(cx-w+cut, cy-h); outline.lineTo(cx+w-cut, cy-h);
+                outline.lineTo(cx+w, cy-h+cut); outline.lineTo(cx+w, cy+h-cut);
+                outline.lineTo(cx+w-cut, cy+h); outline.lineTo(cx-w+cut, cy+h);
+                outline.lineTo(cx-w, cy+h-cut); outline.lineTo(cx-w, cy-h+cut); outline.close();
+                paint.setStyle(Paint.Style.FILL); paint.setColor(SURFACE);
+                paint.setAlpha(Math.round(get(b, 3) * 255)); canvas.drawPath(outline, paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(1));
+                paint.setColor(GothicControls.LINE); paint.setAlpha(Math.round(get(b, 3)*255));
+                canvas.drawPath(outline, paint);
                 if (b == selected) {
-                    paint.setColor(TEXT); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
-                    canvas.drawCircle(cx, cy, r + dp(2), paint); paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(ACCENT); paint.setStrokeWidth(dp(2));
+                    canvas.drawLine(cx-w*.45f, cy+h-dp(2), cx+w*.45f, cy+h-dp(2), paint);
                 }
+                paint.setAlpha(255); paint.setStyle(Paint.Style.FILL);
                 String label = buttons.optJSONObject(b).optString("label");
                 if (label.length() > 5) label = label.substring(0, 4);
                 paint.setColor(TEXT); paint.setTextSize(Math.min(dp(11), r*.65f));

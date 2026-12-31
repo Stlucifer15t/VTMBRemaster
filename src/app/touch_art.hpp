@@ -31,15 +31,31 @@ enum Icon {
     Count
 };
 
-// A single RGBA atlas, drawn once at startup. Coordinates in the silhouettes
-// are in a 64-unit engraving; coverage is sampled at twice the output density.
-inline auto make_atlas(rhi::Device& device) {
-    constexpr unsigned tile = 96, side = tile * 4;
-    using Ink = std::array<unsigned char, 4>;
-    constexpr Ink silver{248, 238, 219, 255}, shadow{23, 14, 22, 255}, garnet{209, 25, 53, 255},
-        glint{255, 173, 161, 255}, steel{149, 145, 155, 255};
-    std::vector<Ink> pixels(side * tile * 5);
-    for (int id = 0; id < Count; ++id) {
+// Appearance only: these states never enable, disable or dispatch an action.
+enum class ButtonState { Normal, Pressed, Selected, Disabled };
+constexpr unsigned kArtTile = 96, kArtColumns = 4, kArtRows = 5, kArtStates = 4;
+using Ink = std::array<unsigned char, 4>;
+constexpr unsigned atlas_row(Icon icon, ButtonState state) {
+    return static_cast<unsigned>(icon) / kArtColumns + static_cast<unsigned>(state) * kArtRows;
+}
+
+// One startup atlas, not additional per-frame geometry or textures. The
+// original analog's two tiles are preserved in every state, byte for byte.
+inline auto atlas_pixels() {
+    constexpr unsigned tile = kArtTile, side = tile * kArtColumns;
+    std::vector<Ink> pixels(side * tile * kArtRows * kArtStates);
+    for (unsigned cell = 0; cell < Count * kArtStates; ++cell) {
+        const auto state = static_cast<ButtonState>(cell / Count);
+        const int id = static_cast<int>(cell % Count);
+        const bool analog = id == Stick || id == Knob;
+        const bool pressed = !analog && state == ButtonState::Pressed;
+        const bool selected = !analog && state == ButtonState::Selected;
+        const bool disabled = !analog && state == ButtonState::Disabled;
+        const Ink silver = analog ? Ink{248, 238, 219, 255} : disabled ? Ink{111, 112, 114, 255} : Ink{221, 218, 210, 255};
+        const Ink shadow = analog ? Ink{23, 14, 22, 255} : Ink{18, 19, 22, 255};
+        const Ink garnet = analog ? Ink{209, 25, 53, 255} : disabled ? Ink{83, 72, 76, 255} : Ink{139, 39, 54, 255};
+        const Ink glint = analog ? Ink{255, 173, 161, 255} : disabled ? Ink{122, 119, 118, 255} : Ink{183, 132, 126, 255};
+        const Ink steel = analog ? Ink{149, 145, 155, 255} : disabled ? Ink{91, 92, 94, 255} : Ink{161, 157, 151, 255};
         constexpr int n = tile * 2;
         std::vector<Ink> art(n * n);
         for (int y = 0; y < n; ++y)
@@ -47,6 +63,31 @@ inline auto make_atlas(rhi::Device& device) {
                 float u = (x + 0.5f) / 3 - 32, v = (y + 0.5f) / 3 - 32;
                 float r = std::hypot(u, v);
                 auto& c = art[y * n + x];
+                if (!analog) {
+                    // A clipped metal plate, inscribed in the unchanged round
+                    // hit area. No visible corners outside the touch target.
+                    const auto plate = [](float a, float b, float inset) {
+                        return std::abs(a) <= 25 - inset && std::abs(b) <= 24 - inset &&
+                               std::abs(a) + std::abs(b) <= 42 - 1.4f * inset;
+                    };
+                    if (!plate(u, v, 0)) {
+                        if (plate(u, v - 1.2f, -.4f)) c = {0, 0, 0, 92};
+                        continue;
+                    }
+                    c = disabled ? Ink{22, 23, 26, 225} : pressed ? Ink{42, 23, 29, 245} : Ink{21, 23, 27, 239};
+                    // Directional bevels: a worn top edge, a recessed bottom.
+                    if (!plate(u, v, .8f))
+                        c = disabled ? Ink{62, 63, 66, 235} : v < 0 ? Ink{123, 119, 112, 248} : Ink{64, 63, 64, 245};
+                    else if (!plate(u, v, 1.6f)) c = {9, 10, 13, 255};
+                    else if (!plate(u, v, 2.1f)) c = {47, 46, 47, 245};
+                    if (pressed && plate(u, v, 2.2f) && !plate(u, v, 3.2f)) c = {131, 37, 52, 245};
+                    // A single narrow selection rule, not an all-over tint.
+                    if (selected && v > 20 && v < 21 && std::abs(u) < 12) c = {172, 47, 62, 255};
+                    // Two quiet engraved corner nicks; no filigree around icons.
+                    if (!disabled && v > -20 && v < -19.4f && std::abs(u) > 16 && std::abs(u) < 20)
+                        c = {107, 96, 87, 245};
+                    continue;
+                }
                 if (r > 30)
                     continue;
                 if (id == Stick) {
@@ -86,7 +127,8 @@ inline auto make_atlas(rhi::Device& device) {
                 for (std::size_t k = 1; k < cuts.size(); k += 2)
                     for (int x = std::max(0, int(std::ceil(3 * cuts[k - 1] - 0.5f)));
                          x < n && x + 0.5f < 3 * cuts[k]; ++x)
-                        art[row * n + x] = ink;
+                        if (analog || (std::abs((x + .5f) / 3 - 32) <= 22 && std::abs(y - 32) <= 21))
+                            art[row * n + x] = ink;
             }
         };
         switch (id) {
@@ -206,7 +248,7 @@ inline auto make_atlas(rhi::Device& device) {
         }
         for (unsigned y = 0; y < tile; ++y)
             for (unsigned x = 0; x < tile; ++x) {
-                auto& dst = pixels[(id / 4 * tile + y) * side + id % 4 * tile + x];
+                auto& dst = pixels[(atlas_row(static_cast<Icon>(id), state) * tile + y) * side + id % 4 * tile + x];
                 for (int c = 0; c < 4; ++c) {
                     int sum = 0;
                     for (int dy = 0; dy < 2; ++dy)
@@ -216,7 +258,13 @@ inline auto make_atlas(rhi::Device& device) {
                 }
             }
     }
+    return pixels;
+}
+
+inline auto make_atlas(rhi::Device& device) {
+    const auto pixels = atlas_pixels();
     const auto mip = std::as_bytes(std::span(pixels));
-    return device.create_texture({side, tile * 5, 1, rhi::Format::RGBA8_UNorm, false}, std::span(&mip, 1));
+    return device.create_texture({kArtTile * kArtColumns, kArtTile * kArtRows * kArtStates, 1,
+                                  rhi::Format::RGBA8_UNorm, false}, std::span(&mip, 1));
 }
 } // namespace openbl::app::touch

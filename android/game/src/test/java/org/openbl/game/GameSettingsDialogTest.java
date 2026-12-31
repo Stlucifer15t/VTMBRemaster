@@ -75,6 +75,32 @@ public class GameSettingsDialogTest {
         assertFalse(dialog.isShowing());
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void gothicSkinHasDistinctStatesWithoutChangingBounds() {
+        GothicControls.Plate skin = new GothicControls.Plate(1, GothicControls.SURFACE, GothicControls.LINE);
+        skin.setBounds(0, 0, 100, 48);
+        Bitmap image = Bitmap.createBitmap(100, 48, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(image);
+        skin.setState(new int[]{android.R.attr.state_enabled});
+        skin.draw(canvas);
+        int normal = image.getPixel(50, 24);
+        int normalEdge = image.getPixel(2, 24);
+        assertEquals(GothicControls.SURFACE, normal);
+        skin.setState(new int[]{android.R.attr.state_enabled, android.R.attr.state_pressed});
+        skin.draw(canvas);
+        assertNotEquals(normal, image.getPixel(50, 24));
+        skin.setState(new int[]{android.R.attr.state_enabled, android.R.attr.state_selected});
+        skin.draw(canvas);
+        assertEquals(normal, image.getPixel(50, 24));
+        assertNotEquals(normalEdge, image.getPixel(2, 24));
+        skin.setState(new int[]{});
+        skin.draw(canvas);
+        assertNotEquals(normal, image.getPixel(50, 24));
+        assertEquals(new android.graphics.Rect(0, 0, 100, 48), skin.getBounds());
+        assertTrue(skin.isStateful());
+        assertEquals(0, android.graphics.Color.alpha(image.getPixel(0, 0)));
+    }
+
     @Test public void applyReturnsDraftAndChoice() throws Exception {
         AtomicReference<float[]> result = new AtomicReference<>();
         GameSettingsDialog dialog = open(result);

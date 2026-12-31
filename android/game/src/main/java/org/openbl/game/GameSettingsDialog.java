@@ -7,7 +7,6 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -30,8 +29,9 @@ import java.util.Locale;
 /** Android widgets over an engine-supplied schema, never a second settings file. */
 final class GameSettingsDialog extends Dialog {
     interface Result { void finish(float[] values); }
-    private static final int BASE = 0xff100d10, SURFACE = 0xff241b20, TEXT = 0xfff3e9d9;
-    private static final int MUTED = 0xffc1b1aa, ACCENT = 0xff922a3d, LINE = 0xff51383a, GOLD = 0xffdbb483;
+    private static final int BASE = GothicControls.BASE, SURFACE = GothicControls.SURFACE, TEXT = GothicControls.TEXT;
+    private static final int MUTED = GothicControls.MUTED, ACCENT = GothicControls.ACCENT,
+            LINE = GothicControls.LINE, GOLD = 0xffb6afa4; // Aged pewter, not bright gold.
     private static final String[] NAMES = {"", "Input", "Audio", "Video", "Visual effects", "Gameplay", "Touch controls"};
     private final Result result;
     private final JSONArray fields, presets, layoutButtons;
@@ -60,8 +60,7 @@ final class GameSettingsDialog extends Dialog {
         window.setBackgroundDrawableResource(android.R.color.transparent);
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout root = column();
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff38161f, BASE, 0xff1e1217}));
+        root.setBackgroundColor(BASE);
         root.setPadding(dp(12), dp(8), dp(12), dp(8));
         // Respect notches and gesture/navigation areas without resizing the game surface.
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -133,8 +132,8 @@ final class GameSettingsDialog extends Dialog {
         for (Button item : categories) {
             boolean active = (Integer)item.getTag() == selected;
             item.setSelected(active);
-            item.setBackground(ripple(active ? 0xff481c27 : 0x00000000, active ? GOLD : 0));
-            item.setTextColor(active ? GOLD : TEXT);
+            item.setBackground(ripple(active ? 0xff21191f : SURFACE, LINE));
+            item.setTextColor(GothicControls.textColors());
             item.setTypeface(Typeface.SERIF, active ? Typeface.BOLD : Typeface.NORMAL);
         }
         content.removeAllViews();
@@ -162,7 +161,7 @@ final class GameSettingsDialog extends Dialog {
                 toggle.setSwitchPadding(dp(20));
                 toggle.setSingleLine(false);
                 toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                        new int[]{0xffd6a6ae, MUTED}));
+                        new int[]{0xffc0aba9, MUTED}));
                 toggle.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
                         new int[]{ACCENT, LINE}));
                 toggle.setChecked(field.optDouble("value") != 0);
@@ -310,22 +309,19 @@ final class GameSettingsDialog extends Dialog {
         };
     }
     private android.graphics.drawable.RippleDrawable ripple(int color, int edge) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(color);
-        background.setCornerRadius(dp(3));
-        if (edge != 0) background.setStroke(dp(1), edge);
-        return new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x36ffe7cb), background, null);
+        return GothicControls.background(getContext(), color, edge);
     }
     private Button button(String label, boolean primary) {
         Button view = new Button(getContext());
-        view.setText(label); view.setAllCaps(false); view.setTextSize(16); view.setTextColor(TEXT);
+        view.setText(label); view.setAllCaps(false); view.setTextSize(16); view.setTextColor(GothicControls.textColors());
         view.setSingleLine(false);
         view.setMaxLines(Integer.MAX_VALUE);
         view.setHorizontallyScrolling(false);
         view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         view.setPadding(dp(12), dp(8), dp(12), dp(8));
         view.setMinHeight(dp(48)); view.setMinimumHeight(dp(48));
-        view.setBackground(ripple(primary ? ACCENT : SURFACE, primary ? GOLD : LINE));
+        view.setBackgroundTintList(null);
+        view.setBackground(ripple(primary ? 0xff291a21 : SURFACE, LINE));
         return view;
     }
 }
