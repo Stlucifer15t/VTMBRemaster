@@ -119,6 +119,22 @@ std::vector<Inventory::Category> Inventory::categories(const sim::Character& cha
     return pages;
 }
 
+bool Inventory::inspect_owned(const sim::Character& character, const std::string& name) {
+    if (shopping() || looting()) return false;
+    const auto pages = categories(character);
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+        const auto& items = pages[i].items;
+        const auto found = std::find(items.begin(), items.end(), name);
+        if (found == items.end()) continue;
+        category_ = i;
+        selected_ = static_cast<std::size_t>(found - items.begin());
+        vendor_side_ = false;
+        text_scroll_ = 0;
+        return true;
+    }
+    return false;
+}
+
 void Inventory::scroll(float notches) {
     // Over the other column, when it holds more than shows: a page of it.
     if (other() && mouse_.first >= X(kVendorTileX - (kColumns - 1) * kColumnStep) && vendor_count_ > kPage) {

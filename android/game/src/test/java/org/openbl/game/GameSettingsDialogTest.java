@@ -40,6 +40,8 @@ public class GameSettingsDialogTest {
         + "{\"id\":301,\"tab\":3,\"kind\":2,\"label\":\"Renderer\",\"value\":0,\"choices\":[\"OpenGL ES\",\"Vulkan\"]},"
         + "{\"id\":302,\"tab\":3,\"kind\":2,\"label\":\"Preset\",\"value\":0,\"preset\":true,\"choices\":[\"Low\",\"High\"]},"
         + "{\"id\":400,\"tab\":4,\"kind\":0,\"label\":\"Bloom\",\"value\":0},"
+        + "{\"id\":503,\"tab\":5,\"kind\":2,\"label\":\"Crosshair shape\",\"value\":0,\"choices\":[\"Automatic\",\"Dot\",\"Plus (+)\",\"Dash (-)\",\"Ring\",\"Cross (X)\",\"Off\"]},"
+        + "{\"id\":504,\"tab\":5,\"kind\":2,\"label\":\"Crosshair color\",\"value\":0,\"choices\":[\"Automatic\",\"White\",\"Red\",\"Green\",\"Cyan\",\"Gold\",\"Magenta\"]},"
         + "{\"id\":200,\"tab\":2,\"kind\":1,\"label\":\"Volume\",\"value\":0.5,\"lo\":0,\"hi\":1},"
         + "{\"id\":600,\"tab\":6,\"kind\":1,\"label\":\"Swipe sensitivity\",\"value\":1,\"lo\":0.25,\"hi\":4}"
         + "],\"presets\":[[[400,0]],[[400,1]]]}";
@@ -197,6 +199,30 @@ public class GameSettingsDialogTest {
         assertEquals(1, result.get()[0], 0);
         assertEquals(1, value(result.get(), 300), 0);
         assertEquals(1, value(result.get(), 301), 0);
+    }
+
+    @Test public void crosshairChoicesAreIndependentAndOnlyAppliedOnConfirmation() throws Exception {
+        for (boolean apply : new boolean[]{false, true}) {
+            AtomicReference<float[]> result = new AtomicReference<>();
+            GameSettingsDialog dialog = open(result);
+            get(dialog, "Gameplay").performClick();
+            assertEquals("Crosshair shape: Automatic", get(dialog, "Automatic").getContentDescription());
+            get(dialog, "Automatic").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null, 2, 2);
+            assertEquals("Crosshair color: Automatic", get(dialog, "Automatic").getContentDescription());
+            get(dialog, "Automatic").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null, 4, 4);
+            get(dialog, "Video").performClick();
+            get(dialog, "Gameplay").performClick();
+            get(dialog, "Plus (+)");
+            get(dialog, "Cyan");
+            assertNull(result.get());
+            get(dialog, apply ? "Apply" : "Cancel").performClick();
+            if (apply) {
+                assertEquals(2, value(result.get(), 503), 0);
+                assertEquals(4, value(result.get(), 504), 0);
+            } else assertArrayEquals(new float[]{2}, result.get(), 0);
+        }
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)

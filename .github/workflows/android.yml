@@ -25,6 +25,10 @@ on:
         description: Android ABI to build
         default: arm64-v8a
         required: false
+      publish_probe:
+        description: Also publish the separate diagnostic probe (main only)
+        type: boolean
+        default: false
 
 # contents: write is for one thing: the APK goes on a rolling pre-release so that a
 # phone can download it with a link, without a PC in the loop. The failure report needs
@@ -142,8 +146,8 @@ jobs:
       # The repository is public, so a release asset downloads from a plain link: what a
       # person with only a phone needs is a URL, not an artifact zip to unpack. The tag
       # does not move, so the same link is the newest build every time.
-      - name: Put the APK where a phone can get it
-        if: github.ref == 'refs/heads/main'
+      - name: Publish the diagnostic probe when requested
+        if: github.ref == 'refs/heads/main' && inputs.publish_probe
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -180,6 +184,8 @@ jobs:
     name: VTMBRemastered APK (arm64, GLES and Vulkan)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
     env:
       OPENBL_ANDROID_ABI: ${{ github.event.inputs.abi || 'arm64-v8a' }}
       OPENBL_ANDROID_API: '26'
@@ -255,6 +261,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Version, debuggable flag and signature of the release APK
+        id: verify
         run: |
           apk=android/game/build/outputs/apk/release/game-release.apk
           bt="$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
@@ -262,11 +269,14 @@ jobs:
           python3 android/check-elf-alignment.py "$apk" 2>&1 | tee -a ci.log
           "$bt/apksigner" verify --print-certs "$apk" | head -8 | tee -a ci.log
           badging="$("$bt/aapt2" dump badging "$apk")"
-          printf '%s\n' "$badging" | grep -E "^package:" | tee -a ci.log
-          if printf '%s\n' "$badging" | grep -q "^application-debuggable"; then
+          code=$((2000 + $(git rev-list --count HEAD)))
+          grep -F "package: name='org.openbl.game' versionCode='$code' versionName='0.1.$code'" <<< "$badging" | tee -a ci.log
+          if grep -q "^application-debuggable" <<< "$badging"; then
             echo "::error::release APK is debuggable" >&2
             exit 1
           fi
+          echo "version=0.1.$code" >> "$GITHUB_OUTPUT"
+          sha256sum "$apk" | tee -a ci.log
 
 
       - uses: actions/upload-artifact@v4
@@ -364,6 +374,11 @@ jobs:
     needs: [desktop, probe-apk, game-apk]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: android/RELEASE.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           name: VTMBRemastered-arm64-release
@@ -371,18 +386,18 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.game-apk.outputs.version }}
         run: |
           tag=android-game
-          notes=/tmp/game-notes.md
-          cat > "$notes" <<'NOTES'
-          The Milestone 3 build of docs/ANDROID_GLES.md: VTMBRemastered on Android with the
-          OpenGL ES backend. This is the signed, non-debuggable release build. Install it,
-          choose the game folder on first launch, then the log is in
-          `Android/data/org.openbl.game/files/log.txt`.
-          NOTES
-          sed -i 's/^ *//' "$notes"
-          gh release create "$tag" --title "VTMBRemastered for Android (Milestone 3)" --notes-file "$notes" --prerelease 2>/dev/null \
-            || echo "the ${tag} release already exists; its asset is replaced below"
-          gh release upload "$tag" game-release.apk --clobber
-          gh release delete-asset "$tag" game-debug.apk --yes 2>/dev/null || true
+          title="VTMBRemastered $VERSION for Android (rolling build)"
+          notes="$RUNNER_TEMP/game-notes.md"
+          cp android/RELEASE.md "$notes"
+          printf '\n[Source for this APK](https://github.com/%s/tree/%s) · SHA-256: `%s`\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$(sha256sum game-release.apk | cut -d' ' -f1)" >> "$notes"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" game-release.apk --clobber
+            gh release edit "$tag" --title "$title" --notes-file "$notes"
+          else
+            gh release create "$tag" game-release.apk --target "$GITHUB_SHA" --title "$title" --notes-file "$notes" --prerelease
+          fi
           echo "::notice::download: https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/game-release.apk"

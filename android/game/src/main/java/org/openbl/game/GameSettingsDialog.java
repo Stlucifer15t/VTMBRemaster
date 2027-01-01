@@ -126,6 +126,7 @@ final class GameSettingsDialog extends SettingsPanelDialog {
         scroller.scrollTo(0, 0);
         if (selected == 3) note("Changing resolution or renderer may require a restart. A larger texture cache can speed up return visits.");
         if (selected == 4) note("Choose individual effects here. Selecting a video preset replaces these choices.");
+        if (selected == 5) note("Automatic uses the weapon's sights or a dot when they are missing. Shape and color leave aiming unchanged.");
         if (selected == 1) note("These settings affect mouse input. Touch controls stay available.");
         if (selected == 6) note("Swipe sensitivity changes camera turning only. 1.00 is the original speed; a higher value turns faster.");
         for (int i = 0; i < fields.length(); ++i) {

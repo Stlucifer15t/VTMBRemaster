@@ -12,6 +12,7 @@
 // 1024x768 units).
 
 #include "openbl/render/ui_renderer.hpp"
+#include "openbl/game/crosshair.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <deque>
@@ -114,7 +115,7 @@ public:
     void set_grab(std::optional<float> left) { grab_ = left; }
     // The crosshair (docs/UI.md#crosshair), set each frame from the weapon
     // in hand: a sprite one (item_w_unarmed's ring), a gun's accuracy
-    // crosshair, or none (the fists and melee weapons have none).
+    // crosshair, or no art (the Android HUD supplies a dot in that case).
     struct Crosshair {
         std::string sprite;   // A sprite crosshair; empty: none (unless `accuracy`).
         // Its "crosshair2" (item_w_unarmed's green unarmed_lit), drawn in
@@ -143,8 +144,17 @@ public:
         // them (vampire.dll 0x10174580): 1 friend (green), 2 foe (red),
         // else none (grey).
         int iff = 0;
+        game::CrosshairShape shape = game::CrosshairShape::Automatic;
+        int color = 0;
+        bool fallback_dot = false;
+        bool visible(bool dead, bool talk) const {
+            return !hidden && !dead && !talk && shape != game::CrosshairShape::Off;
+        }
     };
     void set_crosshair(Crosshair c) { crosshair_ = std::move(c); }
+    // Lookup uses the current game's HUD names, including a mod's Gfx_Orb.
+    static std::string discipline_orb(const sim::Rules& rules, std::string_view discipline);
+    static std::string discipline_tile(std::string_view discipline, bool selected);
 private:
     Crosshair crosshair_;
     struct Line {

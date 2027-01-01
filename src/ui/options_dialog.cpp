@@ -346,7 +346,11 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
     case Tab::Gameplay:
         return {check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),
                 check(40, 60, "GameUI_DamageFloaters", "Show Damage Floaters", s.damage_floaters),
-                check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim)}; // OpenBL's.
+                check(40, 88, "", "Aim at the Crosshair in Third Person", s.third_person_crosshair_aim),
+                combo(40, 128, "", "Crosshair shape", s.crosshair_shape,
+                      {game::kCrosshairShapes.begin(), game::kCrosshairShapes.end()}),
+                combo(340, 128, "", "Crosshair color", s.crosshair_color,
+                      {game::kCrosshairColors.begin(), game::kCrosshairColors.end()})};
     case Tab::Touch:
         return {slider(40, 32, 272, "", "Swipe sensitivity", s.swipe_sensitivity, .25f, 4.f, "0.25x", "4.00x")};
     }

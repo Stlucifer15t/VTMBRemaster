@@ -4,6 +4,7 @@
 // original's defaults (cfg/default.cfg), and the key bindings it lists.
 
 #include "openbl/vfs/game_filesystem.hpp"
+#include "openbl/game/crosshair.hpp"
 #include "openbl/game/touch_layout.hpp"
 
 #include <algorithm>
@@ -186,6 +187,8 @@ struct Settings {
     // OpenBL's: in third person a gun aims at what the crosshair covers, not
     // along the eyes' own line (cl_tp_crosshair_aim; docs/CAMERA.md#aiming-in-third-person).
     bool third_person_crosshair_aim = true;
+    int crosshair_shape = 0;
+    int crosshair_color = 0;
 
     bool operator==(const Settings&) const = default;
 };

@@ -4,18 +4,12 @@
 #include "openbl/game/touch_layout.hpp"
 #include "touch_art.hpp"
 #include "touch_editor.hpp"
+#include "touch_wheel.hpp"
 #include <SDL3/SDL.h>
 #include <map>
 #include <string>
 
 namespace openbl::app::touch {
-struct Option {
-    std::string key, label;
-    int level = 0;
-    bool pack = false;
-    int slot = -1;
-    bool assign = false, weapon = false;
-};
 struct Controls {
     enum Mode { Hidden, Play, Dialogue, Computer, Panel, Hint, Cinema } mode = Hidden;
     struct Button {
@@ -32,8 +26,8 @@ struct Controls {
     std::map<Id, Finger> fingers;
     std::vector<SDL_Event> events;
     std::vector<Button> buttons;
-    std::vector<Option> choices;
-    std::vector<Option> quick_slots;
+    Wheel wheel;
+    std::optional<Id> wheel_finger;
     std::unique_ptr<rhi::Texture> atlas;
     float width = 2;
     float swipe_gain = 1;
@@ -43,22 +37,11 @@ struct Controls {
     bool crouch = false, hack = false;
     bool terminal_can_hack = false, terminal_hacking = false, keyboard_visible = false;
     bool show_keyboard = false, hide_keyboard = false, submit_terminal = false, hack_terminal = false, exit_terminal = false;
-    Icon picker = Count;
-    int page = 0, selected = -1;
-    int selected_slot = -1;
-    bool assigning = false;
-    static constexpr int per_page = 6;
     bool activate = false, active = false;
     std::string equipped_pack, quick_label;
-    float half_panel() const { return std::min(.69f, width * .48f); }
-    int pages() const { return std::max(1, (int(choices.size()) + per_page - 1) / per_page); }
     void close_picker() {
-        picker = Count;
-        page = 0;
-        selected = -1;
-        selected_slot = -1;
-        assigning = false;
-        choices.clear();
+        wheel = {};
+        wheel_finger.reset();
     }
     unsigned directions = 0;
     void event(const SDL_Event& e) {
@@ -75,11 +58,11 @@ struct Controls {
     }
     std::vector<render::UiRect> reply_rows;
     bool change_view = false;
-    bool dismiss = false, skip = false;
+    bool dismiss = false, skip = false, hint_ready = true;
     double last_tap = -1;
     float tap_x = 0, tap_y = 0;
     bool inside_skip(float x, float y) const {
-        return x >= width - .36f && x <= width - .035f && y >= .035f && y <= .155f;
+        return x >= width - .51f && x <= width - .035f && y >= .035f && y <= .155f;
     }
     static render::UiRect terminal_button_rect(const Button& b) {
         return {b.x - .135f, .02f, .27f, .17f};
@@ -105,10 +88,6 @@ struct Controls {
             return std::hypot(x - b.x, y - b.y) <= b.r;
         const auto r = terminal_button_rect(b);
         return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-    }
-    std::pair<float,float> wheel_point(int index, int count) const {
-        const float angle = -1.57079633f + static_cast<float>(index) * 6.2831853f / static_cast<float>(count);
-        return {width*.5f + .35f*std::cos(angle), .47f + .35f*std::sin(angle)};
     }
     void clear() {
         last_tap = -1;
@@ -183,6 +162,12 @@ struct Controls {
         layout_saved = false;
         dismiss = skip = false;
         show_keyboard = hide_keyboard = submit_terminal = hack_terminal = exit_terminal = false;
+        if (wheel.icon != Count && input.pressed(Key::Escape)) {
+            close_picker();
+            events.clear();
+            input = {};
+            return;
+        }
         for (const auto& e : events) {
             if (editor.active) {
                 editor.event(e, width);
@@ -203,42 +188,28 @@ struct Controls {
             auto& t = e.tfinger;
             Id id{t.touchID, t.fingerID};
             float x = t.x * width, y = t.y;
-            if (mode == Play && picker == Count && e.type == SDL_EVENT_FINGER_DOWN &&
+            if (mode == Play && wheel.icon == Count && e.type == SDL_EVENT_FINGER_DOWN &&
                 std::hypot(x - .265f, y - .062f) <= .048f) {
                 clear(); editor.open(custom_layout); continue;
             }
-            if (picker != Count) {
-                if (e.type != SDL_EVENT_FINGER_DOWN) continue;
-                const float dx = x - width * .5f;
-                if (std::abs(dx) > .65f || (y < .08f && dx > .4f)) {
-                    close_picker();
-                } else if (y >= .88f && y <= .98f) {
-                    if (assigning) {
-                        if (dx < -.30f || dx > .30f) {
-                            page = std::clamp(page + (dx < 0 ? -1 : 1), 0, pages()-1); selected = -1;
-                        } else if (selected >= 0) {
-                            auto pick = choices[static_cast<std::size_t>(selected)];
-                            pick.slot = selected_slot; pick.assign = true;
-                            select(picker, pick);
-                            assigning = false; selected = selected_slot;
-                        }
-                    } else if (selected >= 0) {
-                        if (dx < 0) {
-                            selected_slot = selected; assigning = true; selected = -1; page = 0;
-                            choices = list(picker);
-                            choices.insert(choices.begin(), {"", "Clear slot"});
-                        } else if (selected < static_cast<int>(quick_slots.size()) && !quick_slots[static_cast<std::size_t>(selected)].key.empty()) {
-                            select(picker, quick_slots[static_cast<std::size_t>(selected)]);
+            if (wheel.icon != Count) {
+                const int hit = wheel.hit(width, x, y);
+                if (e.type == SDL_EVENT_FINGER_DOWN && !wheel_finger) {
+                    wheel_finger = id;
+                    wheel.pressed = hit;
+                } else if (wheel_finger == id) {
+                    if (e.type == SDL_EVENT_FINGER_CANCELED) {
+                        wheel_finger.reset();
+                        wheel.pressed = Wheel::none;
+                    } else if (e.type == SDL_EVENT_FINGER_MOTION && wheel.pressed >= 0 && hit >= 0) {
+                        wheel.pressed = hit;
+                    } else if (e.type == SDL_EVENT_FINGER_UP) {
+                        wheel_finger.reset();
+                        if (auto pick = wheel.release(hit)) {
+                            select(wheel.icon, *pick);
                             close_picker();
                         }
-                    }
-                } else {
-                    const int count = assigning ? per_page : 10;
-                    for (int k = 0; k < count; ++k) {
-                        const auto [wx, wy] = wheel_point(k,count);
-                        const int index = assigning ? page*per_page+k : k;
-                        if (std::hypot(x-wx,y-wy) <= .105f &&
-                            index < static_cast<int>(assigning ? choices.size() : quick_slots.size())) selected = index;
+                        if (wheel.icon == Count) break; // No input from the closing batch reaches gameplay.
                     }
                 }
                 continue;
@@ -256,11 +227,18 @@ struct Controls {
                 if (hit) continue;
             }
             if (mode == Cinema || mode == Hint) {
+                if (mode == Hint && !hint_ready) {
+                    last_tap = -1;
+                    fingers.clear();
+                    continue;
+                }
                 if (e.type == SDL_EVENT_FINGER_DOWN) {
                     if (!fingers.empty()) {
                         clear(); // A pinch is neither a tap nor a hold.
                     } else if (mode == Hint || inside_skip(x, y)) {
                         fingers[id] = {{Count, x, y, 0}, x, y, now};
+                    } else {
+                        last_tap = -1;
                     }
                 } else if (auto it = fingers.find(id); it != fingers.end()) {
                     const auto& f = it->second;
@@ -268,13 +246,16 @@ struct Controls {
                         (mode == Cinema ? !inside_skip(x, y) : std::hypot(x - f.x, y - f.y) > .045f)) {
                         clear();
                     } else if (e.type == SDL_EVENT_FINGER_UP) {
-                        if (mode == Hint && now - f.began <= .28) {
-                            dismiss = now - last_tap <= .35 && std::hypot(x - tap_x, y - tap_y) <= .09f;
-                            last_tap = dismiss ? -1 : now;
+                        if (now - f.began <= .28 && std::hypot(x - f.x, y - f.y) <= .045f) {
+                            const bool twice = last_tap >= 0 && now - last_tap <= .35 && std::hypot(x - tap_x, y - tap_y) <= .09f;
+                            if (twice && mode == Hint) dismiss = true;
+                            if (twice && mode == Cinema) skip = true;
+                            last_tap = twice ? -1 : now;
                             tap_x = x;
                             tap_y = y;
-                        } else if (mode == Cinema && now - f.began >= 1) {
-                            skip = true;
+                        } else {
+                            if (mode == Cinema && now - f.began >= 1) skip = true;
+                            last_tap = -1;
                         }
                         fingers.erase(it);
                     }
@@ -317,8 +298,9 @@ struct Controls {
                 if (b.icon == Blood || b.icon == Arsenal) {
                     fingers.clear();
                     directions = 0;
-                    picker = b.icon;
-                    selected = -1; selected_slot = -1; assigning = false;
+                    input = {};
+                    activate = change_view = false;
+                    wheel.open(b.icon, list(b.icon));
                     continue;
                 }
                 fingers[id] = {b, x, y, now};
@@ -357,8 +339,10 @@ struct Controls {
         }
         if (mode == Cinema && !fingers.empty() && now - fingers.begin()->second.began >= 1) {
             skip = true;
+            last_tap = -1;
             fingers.clear();
         }
+        if (wheel.icon != Count) return;
         unsigned active = 0;
         for (auto& [id, f] : fingers) {
             auto icon = f.button.icon;
@@ -397,8 +381,9 @@ struct Controls {
                       1.f / kArtColumns, 1.f / (kArtRows * kArtStates)}, {1, 1, 1, .87f});
         };
         auto label = [&](float x, float y, std::string text, float max_width = .7f,
-                         render::UiColor color = render::UiColor{.87f, .85f, .82f, 1}) {
-            auto font = ui.face("Tahoma", std::max(10, static_cast<int>(h * .025f)));
+                         render::UiColor color = render::UiColor{.87f, .85f, .82f, 1}, bool heading = false) {
+            auto font = heading ? ui.face("Vamp_Small", std::max(12, static_cast<int>(h * .034f))) : nullptr;
+            if (!font) font = ui.face("Tahoma", std::max(10, static_cast<int>(h * .025f)));
             if (!font) font = ui.font("Dlg_Base");
             if (font) {
                 if (ui.text_width(*font, text) > max_width*h) {
@@ -421,40 +406,8 @@ struct Controls {
             if (state == ButtonState::Selected || state == ButtonState::Pressed)
                 ui.fill({r.x+r.w*.22f,r.y+r.h-3*edge,r.w*.56f,edge}, {.62f,.15f,.20f,1});
         };
-        if (picker != Count) {
-            const float cx = width * .5f;
-            ui.fill({0,0,ui.width(),h}, {.025f,.028f,.035f,.78f});
-            stamp(Stick,cx,.47f,.46f);
-            label(cx,.04f,assigning ? "Assign to slot " + std::to_string(selected_slot+1) : "Quick slots",.8f);
-            label(cx+.52f,.04f,"Close",.2f);
-            const auto& items = assigning ? choices : quick_slots;
-            const int count = assigning ? per_page : 10;
-            for (int k = 0; k < count; ++k) {
-                const int index = assigning ? page*per_page+k : k;
-                if (index >= static_cast<int>(items.size())) break;
-                const auto [x,y] = wheel_point(k,count);
-                stamp(index == selected ? Cast : Knob,x,y,.105f,
-                      index == selected ? ButtonState::Selected : ButtonState::Normal);
-                if (!assigning) label(x,y-.035f,std::to_string(k+1),.18f);
-                label(x,y+.018f,items[static_cast<std::size_t>(index)].label,.19f);
-            }
-            if (selected >= 0 && selected < static_cast<int>(items.size())) {
-                const auto& item = items[static_cast<std::size_t>(selected)];
-                // The centre has room for the full selected name, unlike a
-                // small segment. Ellipsis never spills into another slot.
-                auto name = item.label;
-                const auto split = name.find(' ',name.size()/2);
-                label(cx,.435f,split == std::string::npos ? name : name.substr(0,split),.44f);
-                if (split != std::string::npos) label(cx,.485f,name.substr(split+1),.44f);
-            } else label(cx,.47f,assigning ? "Choose an item" : "Choose a slot",.44f);
-            if (assigning) {
-                if (page) label(cx-.45f,.93f,"Prev",.24f);
-                if (page+1 < pages()) label(cx+.45f,.93f,"Next",.24f);
-                label(cx,.93f,selected >= 0 ? "Assign" : std::to_string(page+1)+" / "+std::to_string(pages()),.5f);
-            } else {
-                label(cx-.26f,.93f,selected >= 0 ? "Assign slot" : "Select a slot",.45f);
-                label(cx+.26f,.93f,selected >= 0 ? "Equip" : "",.45f);
-            }
+        if (wheel.icon != Count) {
+            draw_wheel(ui, wheel, width, stamp, label, plate);
             ui.set_opacity(old);
             return;
         }
@@ -479,13 +432,16 @@ struct Controls {
             ui.set_opacity(old);
             return;
         }
-        if (mode == Cinema) {
-            const float left = (width - .36f) * h;
-            plate({left/h, .035f, .325f, .12f});
+        if (mode == Hint && hint_ready) {
+            plate({width * .5f - .215f, .891f, .43f, .078f});
+            label(width * .5f, .93f, "Double-tap to skip", .40f);
+        } else if (mode == Cinema) {
+            const float left = (width - .51f) * h;
+            plate({left/h, .035f, .475f, .12f});
             const float progress = fingers.empty() ? 0 : static_cast<float>(std::clamp(now - fingers.begin()->second.began, 0., 1.));
-            ui.fill({left, .145f * h, .325f * h, .01f * h}, {.18f, .16f, .17f, 1});
-            ui.fill({left, .145f * h, .325f * h * progress, .01f * h}, {.60f, .13f, .18f, 1});
-            label(width - .1975f, .09f, "Hold to skip");
+            ui.fill({left, .145f * h, .475f * h, .01f * h}, {.18f, .16f, .17f, 1});
+            ui.fill({left, .145f * h, .475f * h * progress, .01f * h}, {.60f, .13f, .18f, 1});
+            label(width - .2725f, .09f, "Double-tap or hold to skip", .45f);
         }
         bool moving = false;
         for (auto& [id, f] : fingers)

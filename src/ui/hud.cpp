@@ -1,4 +1,5 @@
 #include "openbl/ui/hud.hpp"
+#include "openbl/ui/crosshair.hpp"
 
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/damage.hpp"
@@ -342,6 +343,14 @@ void draw_area_icon(render::UiRenderer& ui, int area) {
 }
 
 } // namespace
+
+std::string Hud::discipline_orb(const sim::Rules& rules, std::string_view discipline) {
+    return orb_material(rules, discipline);
+}
+
+std::string Hud::discipline_tile(std::string_view discipline, bool selected) {
+    return tile_material(discipline, selected);
+}
 
 void Hud::message(std::string_view text, double now) {
     partial_ += text;
@@ -700,15 +709,12 @@ void Hud::draw_timers(const sim::World& world, double now) {
 
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
     (void)now;
-    if (world.player() && world.player()->dead()) {
-        return; // The original's death shows none.
-    }
     // m_bDrawCrosshair (vampire.dll's target info, 0x10174580): cleared
     // while the player is busy (crosshair_.hidden) and for the talk icons
     // (14, 15: 0x10174988), so someone to talk to shows their icon alone
     // (the footage, cursor_interaction_with_npcs.mp4).
     const auto icon = world.use_icon(use_target);
-    if (crosshair_.hidden || (icon && icon->talk)) {
+    if (!crosshair_.visible(world.player() && world.player()->dead(), icon && icon->talk)) {
         return;
     }
     // client.dll's ammo element draws it (0x100643e9). A sprite's size
@@ -718,22 +724,6 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     // stretches it on a wider screen (the ring's 16 by 16: 20 by 15 at
     // 1280x720); *OpenBL's:* both by the height, so it keeps its shape (the
     // same at 4:3).
-    const float sw = ui_.width(), sh = ui_.height();
-    const float unit = sh / 768.0f;
-    const auto scaled = [&](std::string_view name) -> std::optional<std::pair<float, float>> {
-        const auto size = ui_.image_size(name);
-        if (!size) {
-            return std::nullopt;
-        }
-        return std::pair{std::round(unit * size->first), std::round(unit * size->second)};
-    };
-    const auto middle = [&](std::string_view name, render::UiColor tint) {
-        if (const auto size = scaled(name)) {
-            ui_.image(name, {std::trunc((sw - size->first) * 0.5f), std::trunc((sh - size->second) * 0.5f),
-                             size->first, size->second},
-                      tint);
-        }
-    };
     if (!crosshair_.accuracy) {
         if (!crosshair_.sprite.empty()) {
             // Lit (0x1005e8f0 sets 0x103eeddc; DrawCrosshair, 0x1009bb81,
@@ -756,7 +746,9 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
             // DrawCrosshair passes (255, 208, 80) with it, yet the footage's
             // ring adds grey (its green and blue over its red near 1): drawn
             // as its art, white or green.
-            middle(lit ? crosshair_.lit : crosshair_.sprite, {1, 1, 1, 1});
+            draw_aim_center(ui_, crosshair_, lit ? crosshair_.lit : crosshair_.sprite, {});
+        } else {
+            draw_aim_center(ui_, crosshair_, {}, {});
         }
         return;
     }
@@ -768,20 +760,23 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     // in the middle's place (0x10064456), tinted as the rest: its art is
     // red, so it shows red over the grey of a prop.
     const float half = 127.0f / 255.0f;
-    const render::UiColor tint = crosshair_.iff == 1   ? render::UiColor{0.0f, half, 0.0f, 1.0f}
-                                 : crosshair_.iff == 2 ? render::UiColor{half, 0.0f, 0.0f, 1.0f}
-                                                       : render::UiColor{half, half, half, 1.0f};
+    const UiColor automatic = crosshair_.iff == 1   ? UiColor{0, half, 0, 1}
+                              : crosshair_.iff == 2 ? UiColor{half, 0, 0, 1}
+                                                    : UiColor{half, half, half, 1};
     const bool alone = crosshair_.zoomed || crosshair_.size <= 5;
     const std::string& centre =
         !crosshair_.interactive.empty() ? crosshair_.interactive : alone ? crosshair_.zero : crosshair_.middle;
-    middle(centre, tint);
-    if (alone) {
+    draw_aim_center(ui_, crosshair_, centre, automatic);
+    if (alone || crosshair_.piece.empty()) {
         return;
     }
-    const auto piece = scaled(crosshair_.piece);
+    const auto piece = ui_.image_size(crosshair_.piece);
     if (!piece) {
         return;
     }
+    const float sw = ui_.width(), sh = ui_.height(), unit = sh / 768.f;
+    const float pw = std::round(unit * piece->first), ph = std::round(unit * piece->second);
+    const UiColor tint = crosshair_color(crosshair_.color, automatic);
     // 0x10064700, for pieces 0 to 3: each a quarter turn on from the top
     // (crosshair_rot, 0, turns them all), 200 layout pixels out at a
     // spread of 99, centred there and turned with it (*OpenBL's:* as far
@@ -794,7 +789,7 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
         const float x = std::round(cx - unit * std::round(-s * out));
         const float y = std::round(cy - unit * std::round(c * out));
         // Turned a quarter turn the art's width and height swap places.
-        const float w = k % 2 == 0 ? piece->first : piece->second, h = k % 2 == 0 ? piece->second : piece->first;
+        const float w = k % 2 == 0 ? pw : ph, h = k % 2 == 0 ? ph : pw;
         ui_.image_turned(crosshair_.piece, {x - w * 0.5f, y - h * 0.5f, w, h}, k, tint);
     }
 }

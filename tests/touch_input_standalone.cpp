@@ -41,22 +41,66 @@ static void check_fps_placement() {
     }
 }
 
+static void check_wheel_layout() {
+    for (float width : {4.f / 3, 1.6f, 16.f / 9, 2.f, 20.f / 9, 2.6f}) {
+        for (int count = 0; count <= 24; ++count) {
+            Wheel wheel;
+            WheelMenu menu;
+            for (int i = 0; i < count; ++i) menu.items.push_back({"test", "Test", Option::Kind::Weapon});
+            wheel.open(Arsenal, std::move(menu));
+            int found = 0;
+            for (int p = 0; p < wheel.pages(); ++p) {
+                assert(wheel.page == p);
+                for (int i = 0; i < wheel.visible(); ++i) {
+                    const auto [x,y] = wheel.point(width, i);
+                    assert(x >= .145f && x + .145f <= width && y >= .1f && y + .118f < .865f);
+                    assert(wheel.hit(width,x,y) == found);
+                    assert(wheel.hit(width,x,y+.095f) == found); // The name is tappable too.
+                    ++found;
+                }
+                if (p+1 < wheel.pages()) {
+                    wheel.pressed = wheel.hit(width, width*.5f+.4f, .928f);
+                    assert(wheel.pressed == Wheel::next && !wheel.release(Wheel::next));
+                }
+            }
+            assert(found == count);
+        }
+    }
+}
+
 int main() {
     check_fps_placement();
+    check_wheel_layout();
+    using Kind = Option::Kind;
     Controls pad;
     platform::Input input;
     int selected = 0;
     int assigned_slot = -1;
+    Icon picked_from = Count;
+    Kind picked_kind = Kind::Empty;
     auto step = [&](double now) {
         input = {};
         pad.update(
             input, now,
             [](Icon) {
-                std::vector<Option> options;
-                for (int i = 1; i <= 9; ++i) options.push_back({"key", "Power", i, i == 9});
-                return options;
+                // Deliberately offer mixed input. Each wheel must filter it.
+                WheelMenu menu;
+                for (int i = 1; i <= 8; ++i) menu.items.push_back({"key", "Power", Kind::Discipline, i});
+                menu.items.push_back({"blood", "Blood pack", Kind::BloodPack});
+                menu.items.push_back({"pill", "Pill bottle", Kind::Pills});
+                menu.items.back().bindable = false;
+                menu.items.push_back({"gun", "Gun", Kind::Weapon});
+                menu.slots = {{"gun", "Gun", Kind::Weapon}, {"key", "Power", Kind::Discipline}};
+                menu.slots[0].slot = 1;
+                menu.slots[1].slot = 7;
+                return menu;
             },
-            [&](Icon, const Option& o) { selected = o.level; if (o.assign) assigned_slot = o.slot; });
+            [&](Icon icon, const Option& o) {
+                picked_from = icon;
+                picked_kind = o.kind;
+                selected = o.level;
+                assigned_slot = o.slot;
+            });
     };
     auto event = [&](int id, Uint32 type, float x, float y) {
         SDL_Event e{};
@@ -88,38 +132,51 @@ int main() {
     event(3, SDL_EVENT_FINGER_CANCELED, 0, 0);
     step(1.2);
     assert(!input.down("console:+attack") && input.down("console:+forward"));
-    for (int i = 0; i < 10; ++i) pad.quick_slots.push_back({"key", "Power", i+1, false, i});
     event(4, SDL_EVENT_FINGER_DOWN, 1.743, .682);
     event(4, SDL_EVENT_FINGER_UP, 1.743, .682);
     step(1.3);
-    assert(pad.picker == Blood && !input.pressed("console:vdiscipline_last"));
+    assert(pad.wheel.icon == Blood && pad.wheel.items().size() == 10 && !input.pressed("console:vdiscipline_last"));
     auto pick = [&](float x, float y) {
         event(4, SDL_EVENT_FINGER_DOWN, x, y);
         event(4, SDL_EVENT_FINGER_UP, x, y);
         step(2);
         assert(!input.down("console:+attack") && !input.down("console:+forward"));
     };
-    auto wheel_pick = [&](int index, int count) {
-        const auto [x,y] = pad.wheel_point(index,count);
+    auto wheel_pick = [&](int index) {
+        const auto [x,y] = pad.wheel.point(pad.width, index);
         pick(x,y);
     };
-    wheel_pick(2,10);
-    assert(pad.selected == 2 && selected == 0); // Selecting never auto-casts.
-    pick(.74f,.93f); // Reassign slot 3.
-    assert(pad.assigning && pad.selected_slot == 2);
-    pick(1.45f,.93f);
-    assert(pad.page == 1);
-    wheel_pick(3,6); // Clear + nine powers: page two's fourth is power 9.
-    assert(pad.selected == 9 && selected == 0);
-    pick(1,.93f);
-    assert(selected == 9 && assigned_slot == 2 && !pad.assigning && pad.picker == Blood);
-    pick(1.26f,.93f);
-    assert(selected == 3 && pad.picker == Count); // Actual slots supplied by caller.
+    wheel_pick(2);
+    assert(pad.wheel.icon == Count && selected == 3 && picked_from == Blood && assigned_slot == -1);
+    assert(!pad.activate && !input.pressed("console:vdiscipline_last")); // Selection never casts.
+    pick(1.743f,.682f);
+    pick(1,.93f); // Shortcuts. Key 8 stays key 8 on a filtered page.
+    assert(pad.wheel.screen == Wheel::Page::Slots && pad.wheel.items().size() == 1);
+    wheel_pick(0);
+    assert(pad.wheel.screen == Wheel::Page::Assign && pad.wheel.slot == 7);
+    for (const auto& o : pad.wheel.items()) assert(o.kind != Kind::Weapon && o.kind != Kind::Pills);
+    pick(1.4f,.93f);
+    assert(pad.wheel.page == 1);
+    wheel_pick(1);
+    assert(selected == 8 && assigned_slot == 7 && pad.wheel.icon == Count && !pad.activate);
+    pick(1.743f,.682f);
+    pick(1.4f,.93f);
+    wheel_pick(3);
+    assert(picked_kind == Kind::Pills && picked_from == Blood && !pad.activate);
     pick(1.890f,.692f);
-    assert(pad.picker == Arsenal);
-    wheel_pick(1,10);
-    pick(1.26f,.93f);
-    assert(selected == 2 && pad.picker == Count);
+    assert(pad.wheel.icon == Arsenal && pad.wheel.items().size() == 1);
+    const auto [wx,wy] = pad.wheel.point(pad.width, 0);
+    event(31, SDL_EVENT_FINGER_DOWN, wx, wy);
+    event(32, SDL_EVENT_FINGER_UP, wx, wy);
+    event(31, SDL_EVENT_FINGER_CANCELED, wx, wy);
+    step(2);
+    assert(pad.wheel.icon == Arsenal && picked_kind == Kind::Pills);
+    event(33, SDL_EVENT_FINGER_DOWN, wx, wy);
+    event(33, SDL_EVENT_FINGER_UP, 1.f, .45f);
+    step(2);
+    assert(pad.wheel.icon == Arsenal && picked_kind == Kind::Pills);
+    wheel_pick(0);
+    assert(picked_kind == Kind::Weapon && picked_from == Arsenal && pad.wheel.icon == Count && !pad.activate);
     pick(.476f,.728f);
     assert(pad.activate);
     step(2.1);
@@ -129,7 +186,7 @@ int main() {
     assert(pad.activate);
     pick(1.743f,.682f);
     pick(.1f,.4f);
-    assert(pad.picker == Count && selected == 2);
+    assert(pad.wheel.icon == Count && picked_from == Arsenal);
     pad.layout(Controls::Dialogue, 2, 3);
     event(5, SDL_EVENT_FINGER_DOWN, 1, .16);
     step(3);
@@ -158,6 +215,20 @@ int main() {
     step(9);
     step(10.1);
     assert(!pad.skip);
+    for (double time : {10.3, 10.5}) {
+        event(8, SDL_EVENT_FINGER_DOWN, 1.8f, .09f);
+        event(8, SDL_EVENT_FINGER_UP, 1.8f, .09f);
+        step(time);
+        assert(pad.skip == (time > 10.4));
+    }
+    step(10.6);
+    assert(!pad.skip);
+    for (float x : {1.8f, .65f, 1.8f}) {
+        event(8, SDL_EVENT_FINGER_DOWN, x, .09f);
+        event(8, SDL_EVENT_FINGER_UP, x, .09f);
+        step(10.7);
+        assert(!pad.skip);
+    }
     pad.layout(Controls::Hint, 2, 0);
     auto tap = [&](double at) {
         event(2, SDL_EVENT_FINGER_DOWN, 1.78, .7);
@@ -165,6 +236,11 @@ int main() {
         step(at);
         assert(!input.down("console:+attack"));
     };
+    pad.hint_ready = false;
+    tap(10.8);
+    tap(10.9);
+    assert(!pad.dismiss);
+    pad.hint_ready = true;
     tap(11);
     assert(!pad.dismiss);
     tap(11.5);

@@ -6,7 +6,7 @@ The goals:
 
 - **Faithful.** Reproduce the original game's behaviour 1:1, verified against the original executable.
 - **Modern.** 64-bit, Vulkan and Direct3D 12 renderers, modern lighting.
-- **Portable.** The same renderer runs on Android through an OpenGL ES 3.0 backend; the Vulkan backend stays and accepts Vulkan 1.1 devices and imported drivers.
+- **Portable.** The Android game uses OpenGL ES 3.1 shaders. Vulkan is also available on supported drivers.
 - **Moddable without limits.** Clans, items, disciplines and other content live in open registries. Mods add new entries instead of overwriting existing ones.
 - **Complete.** Restore Troika's cut multiplayer mode, including hunter abilities and a human faction.
 
@@ -29,11 +29,15 @@ What works today:
 | `openbl-cli` inspection tool | Working |
 | The game, `VTMBRemastered`: window, input, Vulkan backend | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
 | Vulkan 1.1 devices and imported drivers | Accepted: `VK_KHR_dynamic_rendering` + `VK_KHR_synchronization2`, optional BC textures, `--vulkan-driver PATH` |
-| Android port (GLES 3.0 floor) | Milestones 1, 2 and 2.5 done; Milestone 3 (GLES backend + game APK) built and CI-green, first phone run pending — [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md) |
+| Android port | Signed arm64 game APK, landscape touch controls, native Settings and gameplay tested on Mali-G52 — [Android guide](android/RELEASE.md) |
 
 ### Android port
 
-The Android build is a sideloaded APK that runs on the phone itself; the build machine is GitHub Actions, so no PC is needed. APKs are signed with one universal OpenBL key (kept in CI secrets, never in the repository) and get a new `versionCode`/`versionName` on every build, so later builds install over the previous one. The plan, the decisions and every milestone's evidence are in [docs/ANDROID_GLES.md](docs/ANDROID_GLES.md).
+**[Download the community release](https://github.com/Stlucifer15t/VTMBRemaster/releases/latest) · [Installation, controls and known limitations](android/RELEASE.md)**
+
+Choose `game-release.apk` for a 64-bit ARM phone running Android 8 or newer. Supply the game data from your own PC copy. GitHub Actions builds and signs the APK. New commits advance the game version, so builds from the same signing key can update in place. The [rolling build](https://github.com/Stlucifer15t/VTMBRemaster/releases/tag/android-game) follows successful builds on `main`.
+
+**Quick tips:** Set your crosshair in **Options → Gameplay**. Tap **Weapons** to equip a weapon. Choose a skill or blood pack under **Disciplines**, then tap **Cast**. Double-tap to skip a hint when prompted. In supported theatre scenes, double-tap or hold the top-right skip control.
 
 | Milestone | State |
 |---|---|
@@ -41,12 +45,10 @@ The Android build is a sideloaded APK that runs on the phone itself; the build m
 | **2** — finds the game folder and lists what it mounts | Done; in-app folder picker, `gamedir.txt`, `args.txt`; mount log verified on the phone |
 | **2.5** — per-draw tables in an `RGBA32UI` texture (GLES has no SSBOs) | Done; the same shaders run on Vulkan and GLES, desktop guard green |
 | **3** — one textured map with lightmaps on GLES | Launches and loads on the phone; landscape, sampler-limit fix and universal signing/versioning in place |
-| **4** — props, NPCs and sky | Planned |
-| **5** — touch: looking around and walking | Planned |
+| **4** — props, NPCs and sky | Running on the test phone; see [rendering notes](docs/ANDROID_GLES.md) |
+| **5** — touch: looking around and walking | Movement, aiming, customizable controls, inventory, weapons and disciplines |
 
-The latest probe APK is always at
-[releases/download/android-probe/app-debug.apk](https://github.com/Stlucifer15t/VTMBRemaster/releases/download/android-probe/app-debug.apk).
-Install it, open it, pick the Bloodlines folder in the folder picker (it asks for all-files access first), and the log lands in `Download/VTMBProbe/log.txt` or `Android/data/org.openbl.probe/files/VTMBProbe/log.txt`.
+Developers can use the separate [diagnostic probe](android/README.md#diagnostic-probe) to check driver and folder access.
 
 ## Building
 
@@ -72,13 +74,13 @@ On Linux, use the `linux-debug` preset instead.
 
 ### Android
 
-Needs the Android NDK (r26 or newer), CMake ≥ 3.25, Ninja, JDK 17 and Gradle. GitHub Actions runs exactly this in [`.github/workflows/android.yml`](.github/workflows/android.yml) and publishes the APK on the rolling `android-probe` release:
+The [Android workflow](.github/workflows/android.yml) builds the arm64 game with both GLES and Vulkan, checks signing and page alignment, and runs the Android and desktop regression suites. Its game build phases are equivalent to:
 
 ```sh
-ANDROID_NDK_HOME=/path/to/ndk bash android/build.sh
+ANDROID_NDK_HOME=/path/to/ndk bash android/build.sh game-all
 ```
 
-`android/build.sh` configures for `arm64-v8a` with the GLES backend (`-DOPENBL_RHI_VULKAN=OFF -DOPENBL_RHI_OPENGL=ON -DOPENBL_SHADER_DATA_TEXTURE=ON`), builds the native library, copies SDL's own Java out of the fetched SDL source, and lets Gradle pack the APK. See [android/README.md](android/README.md) for what the probe does and where it writes its log.
+The game requires release signing. See [android/README.md](android/README.md) for device testing, signing, versioning and the separate GLES probe.
 
 ### Tests against real game data
 

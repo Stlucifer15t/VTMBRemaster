@@ -39,6 +39,8 @@ public:
         std::vector<std::string> items;
     };
     static std::vector<Category> categories(const sim::Character& character);
+    // Show an owned item's existing information and actions from the touch wheel.
+    bool inspect_owned(const sim::Character& character, const std::string& name);
 
     // Bartering with a vendor (game/barter.hpp: its stock and prices), or
     // not. `world`'s player: whose guns make the vendor's AmmoOnly items

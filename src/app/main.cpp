@@ -27,6 +27,7 @@
 #include "fps_overlay.hpp"
 #ifdef __ANDROID__
 #include "touch_controls.hpp"
+#include "touch_items.hpp"
 #endif
 #include "frame_pacer.hpp"
 #include "render_thread.hpp"
@@ -12671,22 +12672,21 @@ public:
     // none (the fists and melee weapons have their crosshairs commented out).
     ui::Hud::Crosshair crosshair() const override {
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
-        if (!p || !simulation_->rules()) {
-            return {};
-        }
-        const auto& items = simulation_->rules()->item_defs;
-        const auto item = items.find(p->active_weapon());
-        if (item == items.end()) {
-            return {};
-        }
-        const formats::ItemDef& d = item->second;
         ui::Hud::Crosshair c;
+        if (!p || !simulation_->rules()) {
+            c.hidden = true;
+            return c;
+        }
         // m_bDrawCrosshair cleared (vampire.dll 0x10174a89; docs/UI.md#crosshair):
         // the player busy (a lock, a sign or a bomb site in use, the view
         // given to a camera), in a pair (feeding; held by a zombie) or
         // driven by a controller NPC (the frenzy's shadow).
         c.hidden = busy() || (p->character() && p->character()->paired) || p->grabbed_by() != sim::kNoEntity ||
                    simulation_->player_controller() != sim::kNoEntity;
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(p->active_weapon());
+        if (item == items.end()) return c;
+        const formats::ItemDef& d = item->second;
         if (!d.sprite_crosshair.empty()) {
             c.sprite = d.sprite_crosshair;
             c.lit = d.sprite_crosshair_lit;
@@ -17333,7 +17333,7 @@ int run(const Options& given, Display& kept, Run& state) {
             if (name == "cinematic_shot_1") return 3;
             return 0;
         };
-        int skipping = 0;
+        int skipping = 0, skip_part = 0;
         float skip_budget = 0;
         double hint_opened = -1;
         auto touch_mode = [&]() {
@@ -17636,9 +17636,18 @@ int run(const Options& given, Display& kept, Run& state) {
             if (pad.atlas) {
                 const auto [pw, ph] = window.size();
                 const auto mode = touch_mode();
-                if (mode == app::touch::Controls::Hint && hint_opened != sign_window->opened_at()) {
-                    pad.clear();
-                    hint_opened = sign_window->opened_at();
+                if (mode == app::touch::Controls::Hint) {
+                    if (hint_opened != sign_window->opened_at()) {
+                        pad.clear();
+                        hint_opened = sign_window->opened_at();
+                    }
+                    const double shown = wall_clock - hint_opened;
+                    pad.hint_ready = shown >= sign_window->data().min_show_time &&
+                                     (sign_window->closes_on_click() || sign_any_press ||
+                                      (sign_attack_after && shown >= *sign_attack_after));
+                } else if (mode == app::touch::Controls::Cinema && skip_part != theatre_part()) {
+                    skip_part = theatre_part();
+                    pad.clear(); // Two taps must belong to the same scene.
                 }
                 pad.reply_rows.clear();
                 // Camera keeps mouse sensitivity (and scope zoom). Compensate
@@ -17658,112 +17667,56 @@ int run(const Options& given, Display& kept, Run& state) {
                     auto* player = session ? session->world().player() : nullptr;
                     return player ? player->character() : nullptr;
                 };
-                const auto previous_picker = pad.picker;
-                const auto refresh_touch_slots = [&] {
-                  pad.quick_slots.clear();
-                  if (auto* c = character()) {
-                    using T = sim::Character::HotkeyType;
-                    for (std::size_t i = 0; i < c->hotkeys.size(); ++i) {
-                        const auto& key = c->hotkeys[i];
-                        app::touch::Option slot;
-                        slot.slot = static_cast<int>(i); slot.key = key.name; slot.level = key.level;
-                        slot.label = "Empty";
-                        if (key.type == T::Discipline) slot.label = c->power_name(key.name,key.level > 0 ? key.level : c->current(key.name));
-                        else if (key.type == T::Melee || key.type == T::Ranged) {
-                            slot.weapon = true;
-                            const auto it = c->rules().item_defs.find(key.name);
-                            slot.label = it != c->rules().item_defs.end() ? it->second.print_name : key.name;
-                        } else if (key.type != T::None) {
-                            slot.pack = true;
-                            slot.key = key.type == T::Bloodpack ? "item_g_bloodpack" : key.type == T::BlueBloodpack ?
-                                       "item_g_bluebloodpack" : "item_g_eldervitaepack";
-                            slot.label = key.type == T::Bloodpack ? "Blood pack" : key.type == T::BlueBloodpack ?
-                                         "Blue blood" : "Elder vitae";
-                        }
-                        if (slot.label.empty() || slot.label.front() == '#') slot.label = slot.key;
-                        pad.quick_slots.push_back(std::move(slot));
-                    }
-                  }
-                };
-                if (pad.picker != app::touch::Count) refresh_touch_slots();
+                const bool wheel_was_open = pad.wheel.icon != app::touch::Count;
                 pad.update(held_input, wall_clock, [&](app::touch::Icon icon) {
-                    std::vector<app::touch::Option> items;
-                    if (auto* c = character()) {
-                        if (icon == app::touch::Blood) {
-                            for (const auto& key : sim::usable_disciplines(*c)) {
-                                const int levels = c->power_count(key);
-                                if (!levels) items.push_back({key, c->power_name(key, c->current(key)), 0});
-                                for (int level = 1; level <= levels; ++level)
-                                    items.push_back({key, c->power_name(key, level) + " " + std::to_string(level), level});
-                            }
-                            for (const auto& [key, count] : c->items) {
-                                const auto& defs = c->rules().item_defs;
-                                const auto it = defs.find(key);
-                                if (count > 0 && it != defs.end() && it->second.type.starts_with("bloodpack")) {
-                                    auto name = it->second.print_name;
-                                    if (name.empty() || name.front() == '#') name = key.substr(key.starts_with("item_g_") ? 7 : 0);
-                                    items.push_back({key, name + " x" + std::to_string(count), 0, true});
-                                }
-                            }
-                        } else {
-                            for (const auto& key : scene->touch_weapons(*c)) {
-                                const auto& defs = c->rules().item_defs;
-                                const auto it = defs.find(key);
-                                auto name = it == defs.end() ? std::string{} : it->second.print_name;
-                                if (name.empty() || name.front() == '#') name = key.starts_with("item_w_") ? key.substr(7) : key;
-                                std::replace(name.begin(), name.end(), '_', ' ');
-                                app::touch::Option option{key, name};
-                                option.weapon = true;
-                                items.push_back(std::move(option));
-                            }
-                        }
-                    }
-                    return items;
+                    const auto* c = character();
+                    if (!c || !scene) return app::touch::WheelMenu{};
+                    const auto weapons = icon == app::touch::Arsenal ? scene->touch_weapons(*c) : std::vector<std::string>{};
+                    return app::touch::wheel_menu(*c, icon, weapons, session->world().player()->active_weapon(), pad.equipped_pack);
                 }, [&](app::touch::Icon icon, const app::touch::Option& pick) {
-                    (void)icon;
-                    if (auto* c = character()) {
-                        if (pick.assign && pick.slot >= 0 && pick.slot < 10) {
-                            using T = sim::Character::HotkeyType;
-                            auto& key = c->hotkeys[static_cast<std::size_t>(pick.slot)];
-                            key = {};
-                            if (!pick.key.empty()) {
-                                key.name = pick.key; key.level = pick.level;
-                                if (pick.pack) key.type = pick.key == "item_g_bluebloodpack" ? T::BlueBloodpack :
-                                                         pick.key == "item_g_eldervitaepack" ? T::ElderVitae : T::Bloodpack;
-                                else if (pick.weapon) {
-                                    const auto it = c->rules().item_defs.find(pick.key);
-                                    key.type = it != c->rules().item_defs.end() && sim::ranged_item(it->second) ? T::Ranged : T::Melee;
-                                } else key.type = T::Discipline;
-                            }
-                            std::cout << "touch: assigned quick slot " << pick.slot+1 << " to " << pick.key << "\n";
-                        } else if (!pick.weapon) {
-                            pad.equipped_pack = pick.pack ? pick.key : std::string{};
-                            if (!pick.pack) {
-                                c->selected_discipline = pick.key;
-                                c->selected_level = pick.level;
-                            }
-                        } else if (pick.slot >= 0) scene->run_hotkey(pick.slot);
+                    using K = app::touch::Option::Kind;
+                    auto* c = character();
+                    if (!c || !scene || session->world().frenzy().frenzying()) return;
+                    if (pick.slot >= 0) {
+                        if (app::touch::bind_shortcut(*c, icon, pick)) session->world().touch();
+                        return;
+                    }
+                    if (!app::touch::available(*c, icon, pick)) return;
+                    if (pick.kind == K::Weapon) {
+                        if (!formats::iequals(session->world().player()->active_weapon(), pick.key))
+                            scene->inventory_action(ui::Inventory::Request::Equip, pick.key);
+                    } else if (pick.kind == K::Pills) {
+                        // The shipped pill bottles are inventory items, with no blood or healing effect.
+                        if (inventory && inventory->inspect_owned(*c, pick.key)) inventory_open = true;
+                    } else if (pick.kind == K::BloodPack) {
+                        pad.equipped_pack = pick.key;
+                    } else if (pick.kind == K::Discipline) {
+                        pad.equipped_pack.clear();
+                        c->selected_discipline = pick.key;
+                        c->selected_level = pick.level;
                     }
                 });
-                if (previous_picker == app::touch::Count && pad.picker != app::touch::Count) refresh_touch_slots();
                 touch_editing = pad.editor.active;
                 if (pad.layout_saved) {
                     settings.touch_layout = pad.custom_layout;
                     save_config();
                 }
-                if (touch_editing || pad.layout_saved) held_input = {};
+                if (touch_editing || pad.layout_saved || wheel_was_open || pad.wheel.icon != app::touch::Count) held_input = {};
                 if (mode == app::touch::Controls::Play) {
                     pad.active = false;
                     pad.quick_label.clear();
                     if (auto* c = character()) {
                         const bool trigger = pad.activate && !session->world().frenzy().frenzying();
                         if (!pad.equipped_pack.empty()) {
-                            const auto it = c->items.find(pad.equipped_pack);
-                            if (it == c->items.end() || it->second <= 0) pad.equipped_pack.clear();
-                            else {
-                                pad.quick_label = "Pack x" + std::to_string(it->second);
-                                if (trigger) scene->use_item(pad.equipped_pack);
-                            }
+                            // Recheck before use and after drinking the last pack. Never
+                            // let a stale selection fall through to a weapon or a cast.
+                            if (trigger && app::touch::owned_pack(*c, pad.equipped_pack))
+                                scene->inventory_action(ui::Inventory::Request::Use, pad.equipped_pack);
+                            if (app::touch::owned_pack(*c, pad.equipped_pack)) {
+                                const auto& def = c->rules().item_defs.at(pad.equipped_pack);
+                                pad.quick_label = app::touch::item_label(pad.equipped_pack, def) + " x" +
+                                                  std::to_string(c->items.at(pad.equipped_pack));
+                            } else pad.equipped_pack.clear();
                         } else if (const auto power = c->shown_discipline()) {
                             const auto& key = power->discipline;
                             pad.active = !c->has_powers(key) && c->own("Active_" + key) > 0;
@@ -20212,7 +20165,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (!show_fps) return;
 #ifdef __ANDROID__
                 using Pad = app::touch::Controls;
-                if (!menu_open && pad.picker == app::touch::Count && (pad.mode == Pad::Play || pad.mode == Pad::Computer)) {
+                if (!menu_open && pad.wheel.icon == app::touch::Count && (pad.mode == Pad::Play || pad.mode == Pad::Computer)) {
                     const auto controls = pad.fps_exclusions(ui_renderer->height());
                     draw_fps_overlay(*ui_renderer, fps_rate, controls);
                     return;
@@ -20693,6 +20646,13 @@ int run(const Options& given, Display& kept, Run& state) {
                         // find, where World::use_target answers with whatever
                         // its line meets first (an enemy, a crate).
                         ui::Hud::Crosshair ch = scene->crosshair();
+                        ch.shape = static_cast<game::CrosshairShape>(settings.crosshair_shape);
+                        ch.color = settings.crosshair_color;
+#ifdef __ANDROID__
+                        ch.fallback_dot = true;
+                        ch.hidden = ch.hidden || conversation || pad.wheel.icon != app::touch::Count || pad.editor.active ||
+                                    (pad.atlas && pad.mode != app::touch::Controls::Play);
+#endif
                         if (target != sim::kNoEntity && world.player() && world.use_icon(target)) {
                             const glm::vec3 to = camera.position + f * 160.0f;
                             const sim::Trace aim = world.trace(

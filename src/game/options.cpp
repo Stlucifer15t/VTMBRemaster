@@ -225,6 +225,10 @@ void Bindings::run(std::string_view text, Settings* settings) {
                 s.damage_floaters = on;
             } else if (w[0] == "cl_tp_crosshair_aim") {
                 s.third_person_crosshair_aim = on;
+            } else if (w[0] == "openbl_crosshair_shape") {
+                s.crosshair_shape = crosshair_choice(v, kCrosshairShapes.size());
+            } else if (w[0] == "openbl_crosshair_color") {
+                s.crosshair_color = crosshair_choice(v, kCrosshairColors.size());
             }
         }
     }
@@ -298,6 +302,8 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("vdiscipline_allow_renewables", s.auto_renew_disciplines ? "1" : "0");
     cvar("damage_floaters", s.damage_floaters ? "1" : "0");
     cvar("cl_tp_crosshair_aim", s.third_person_crosshair_aim ? "1" : "0"); // OpenBL's.
+    cvar("openbl_crosshair_shape", std::to_string(s.crosshair_shape));
+    cvar("openbl_crosshair_color", std::to_string(s.crosshair_color));
     // OpenBL's: the screen, the field of view, anti-aliasing, the frame rate
     // limit (the original's own cvar, which it does not save), vertical sync,
     // sharp reflections, bloom, ambient occlusion, dialogue ducking and 3D

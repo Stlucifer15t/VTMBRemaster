@@ -1,5 +1,7 @@
 # Android
 
+[Download the community release](https://github.com/Stlucifer15t/VTMBRemaster/releases/latest) · [Install, update and use the touch controls](RELEASE.md)
+
 ## Testing the game APK
 
 The signed `game-release.apk` (`org.openbl.game`) targets 64-bit ARM Android 8.0 and
