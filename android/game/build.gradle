@@ -74,10 +74,9 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
-            // Robolectric fetches Android runtime jars independently of
-            // Gradle repositories. repo1 returned HTTP 429 before any test
-            // could run; use Maven Central's canonical endpoint instead.
-            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            // Robolectric downloads each SDK separately from Gradle. The
+            // shared CI runners hit HTTP 429 for these large runtime jars.
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
         }
     }
 

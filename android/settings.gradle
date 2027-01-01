@@ -16,6 +16,11 @@ dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
         google()
+        // Restrict Google's Maven Central mirror to the large native test runtime.
+        maven {
+            url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+            content { includeModule('org.robolectric', 'nativeruntime-dist-compat') }
+        }
         mavenCentral()
     }
 }

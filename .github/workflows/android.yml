@@ -236,6 +236,12 @@ jobs:
           OPENBL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash android/build.sh game-apk 2>&1 | tee -a ci.log
 
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-26-28-30-34-35-${{ hashFiles('android/game/build.gradle') }}
+
       - name: Test native settings widgets and display cutouts on Android 8 through 15 (host JVM)
         run: gradle --project-dir android :game:testDebugUnitTest --no-daemon --console=plain 2>&1 | tee -a ci.log
 
