@@ -1,7 +1,6 @@
 package org.openbl.game;
 
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -10,8 +9,6 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -27,7 +24,7 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /** Android widgets over an engine-supplied schema, never a second settings file. */
-final class GameSettingsDialog extends Dialog {
+final class GameSettingsDialog extends SettingsPanelDialog {
     interface Result { void finish(float[] values); }
     private static final int TEXT = SettingsSkin.TEXT;
     private static final int MUTED = SettingsSkin.MUTED, ACCENT = SettingsSkin.ACCENT,
@@ -45,7 +42,7 @@ final class GameSettingsDialog extends Dialog {
     private boolean finished;
 
     GameSettingsDialog(Activity activity, String schema, Result result) throws JSONException {
-        super(activity, R.style.GameSettingsTheme);
+        super(activity);
         JSONObject root = new JSONObject(schema);
         fields = root.getJSONArray("fields");
         presets = root.getJSONArray("presets");
@@ -56,18 +53,9 @@ final class GameSettingsDialog extends Dialog {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        Window window = getWindow();
-        window.setBackgroundDrawableResource(android.R.color.transparent);
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout root = column();
         root.setBackground(new SettingsSkin.Plate(getContext().getResources().getDisplayMetrics().density, false, true));
         root.setPadding(dp(12), dp(8), dp(12), dp(8));
-        // Respect notches and gesture/navigation areas without resizing the game surface.
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(dp(12) + insets.getSystemWindowInsetLeft(), dp(8) + insets.getSystemWindowInsetTop(),
-                    dp(12) + insets.getSystemWindowInsetRight(), dp(8) + insets.getSystemWindowInsetBottom());
-            return insets;
-        });
         LinearLayout header = new LinearLayout(getContext());
         header.setGravity(Gravity.CENTER_VERTICAL);
         title = text("", 22, TEXT);
@@ -117,8 +105,7 @@ final class GameSettingsDialog extends Dialog {
         LinearLayout.LayoutParams footerSize = new LinearLayout.LayoutParams(-1, -2);
         footerSize.topMargin = dp(8);
         root.addView(footer, footerSize);
-        setContentView(root);
-        window.setLayout(-1, -1);
+        setPanel(root, SettingsSkin.BASE);
         setOnCancelListener(dialog -> complete(2));
         setOnDismissListener(dialog -> {
             if (layoutEditor != null) layoutEditor.cancel();

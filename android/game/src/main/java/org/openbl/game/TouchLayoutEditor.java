@@ -1,7 +1,6 @@
 package org.openbl.game;
 
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
@@ -13,7 +12,6 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -25,7 +23,7 @@ import org.json.JSONObject;
 import java.util.Locale;
 
 /** A non-gameplay preview: drag controls without firing or moving the player. */
-final class TouchLayoutEditor extends Dialog {
+final class TouchLayoutEditor extends SettingsPanelDialog {
     private static final int BASE = GothicControls.BASE, SURFACE = GothicControls.SURFACE, TEXT = GothicControls.TEXT;
     private static final int MUTED = GothicControls.MUTED, ACCENT = GothicControls.ACCENT;
     private final JSONArray fields, buttons;
@@ -39,7 +37,7 @@ final class TouchLayoutEditor extends Dialog {
     private SeekBar size, opacity;
 
     TouchLayoutEditor(Context context, JSONArray fields, JSONArray buttons, float aspect) {
-        super(context, R.style.GameSettingsTheme);
+        super(context);
         this.fields = fields; this.buttons = buttons; this.aspect = Math.max(1, aspect);
         original = new float[buttons.length() * 4];
         for (int b = 0; b < buttons.length(); ++b)
@@ -48,7 +46,6 @@ final class TouchLayoutEditor extends Dialog {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         LinearLayout root = column();
         root.setBackgroundColor(BASE);
         root.setPadding(dp(20), dp(8), dp(20), dp(12));
@@ -106,8 +103,7 @@ final class TouchLayoutEditor extends Dialog {
         TextView hint = label("Drag a button in the preview. Use layout keeps the draft; Apply saves it. Movement stays floating.", 12);
         hint.setTextColor(MUTED);
         root.addView(hint, new LinearLayout.LayoutParams(-1, -2));
-        setContentView(root);
-        getWindow().setLayout(-1, -1);
+        setPanel(root, BASE);
         setOnDismissListener(dialog -> {
             if (!accepted) for (int b = 0; b < buttons.length(); ++b)
                 for (int p = 0; p < 4; ++p) set(b, p, original[b*4+p]);

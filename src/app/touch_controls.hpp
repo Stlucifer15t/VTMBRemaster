@@ -84,6 +84,22 @@ struct Controls {
     static render::UiRect terminal_button_rect(const Button& b) {
         return {b.x - .135f, .02f, .27f, .17f};
     }
+    // Use the same resolved positions as draw(), including overrides from
+    // saved layouts. The fixed Edit button has a slightly larger touch area.
+    auto fps_exclusions(float h) const {
+        std::array<render::UiRect, game::kTouchButtons.size() + 1> rects{};
+        for (std::size_t i = 0; i < buttons.size() && i < game::kTouchButtons.size(); ++i) {
+            const auto& b = buttons[i];
+            const auto r = mode == Computer ? terminal_button_rect(b)
+                                            : render::UiRect{b.x - b.r, b.y - b.r, 2 * b.r, 2 * b.r};
+            rects[i] = {r.x * h, r.y * h, r.w * h, r.h * h};
+        }
+        if (mode == Play) {
+            rects.back() = editor.active ? render::UiRect{(width * .5f - .42f) * h, 0, .84f * h, .055f * h}
+                                         : render::UiRect{(.265f - .048f) * h, (.062f - .048f) * h, .096f * h, .096f * h};
+        }
+        return rects;
+    }
     bool contains(const Button& b, float x, float y) const {
         if (mode != Computer)
             return std::hypot(x - b.x, y - b.y) <= b.r;

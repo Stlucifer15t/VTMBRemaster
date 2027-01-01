@@ -3,11 +3,46 @@
 #undef NDEBUG
 #endif
 #include "../src/app/touch_controls.hpp"
+#include "../src/app/fps_overlay.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace openbl;
 using namespace openbl::app::touch;
+
+static void check_fps_placement() {
+    Controls pad;
+    for (auto [w, h] : {std::pair{600.f, 270.f}, {800.f, 360.f}, {1200.f, 540.f}, {1280.f, 720.f},
+                        {1440.f, 1080.f}, {2400.f, 1080.f}, {2520.f, 1080.f}}) {
+        for (auto mode : {Controls::Play, Controls::Computer}) {
+            for (bool custom : {false, true}) {
+                pad.custom_layout = {};
+                if (custom) {
+                    pad.custom_layout[8] = {.22f, .06f, 1.8f, 1.f}; // Large, relocated Pause.
+                    pad.custom_layout[0] = {.41f, .06f, 1.6f, .7f};
+                }
+                pad.layout(mode, w / h, 0);
+                const auto obstacles = pad.fps_exclusions(h);
+                float cell = std::max(2.f, std::round(h / 270.f));
+                const auto panel = fps_overlay_bounds(w, h, cell, 10, obstacles);
+                assert(panel.w > 0 && panel.x >= 0 && panel.x + panel.w <= w);
+                assert(panel.y >= 0 && panel.y + panel.h <= h);
+                for (const auto& r : obstacles) {
+                    assert(panel.x >= r.x + r.w || panel.x + panel.w <= r.x ||
+                           panel.y >= r.y + r.h || panel.y + panel.h <= r.y);
+                }
+                if (mode == Controls::Play) {
+                    const auto& pause = pad.buttons[8];
+                    assert(pause.icon == Pause);
+                    assert(panel.x >= (pause.x + pause.r) * h || panel.x + panel.w <= (pause.x - pause.r) * h ||
+                           panel.y >= (pause.y + pause.r) * h || panel.y + panel.h <= (pause.y - pause.r) * h);
+                }
+            }
+        }
+    }
+}
+
 int main() {
+    check_fps_placement();
     Controls pad;
     platform::Input input;
     int selected = 0;

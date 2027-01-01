@@ -236,7 +236,7 @@ jobs:
           OPENBL_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash android/build.sh game-apk 2>&1 | tee -a ci.log
 
-      - name: Test native settings widgets on Android 8 and Android 15 (host JVM)
+      - name: Test native settings widgets and display cutouts on Android 8 through 15 (host JVM)
         run: gradle --project-dir android :game:testDebugUnitTest --no-daemon --console=plain 2>&1 | tee -a ci.log
 
       - uses: actions/upload-artifact@v4

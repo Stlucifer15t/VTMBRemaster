@@ -20204,10 +20204,20 @@ int run(const Options& given, Display& kept, Run& state) {
             bool ui_later = false;     // The HUD's.
             // cl_showfps: the frame rate atop the view, the menu's and the
             // game's alike (recorded into the interface's own draw).
+            bool show_fps = settings.show_fps;
+#ifdef __ANDROID__
+            show_fps = show_fps && !options_open && !native_settings.active();
+#endif
             auto draw_fps = [&]() {
-                if (!settings.show_fps) {
+                if (!show_fps) return;
+#ifdef __ANDROID__
+                using Pad = app::touch::Controls;
+                if (!menu_open && pad.picker == app::touch::Count && (pad.mode == Pad::Play || pad.mode == Pad::Computer)) {
+                    const auto controls = pad.fps_exclusions(ui_renderer->height());
+                    draw_fps_overlay(*ui_renderer, fps_rate, controls);
                     return;
                 }
+#endif
                 draw_fps_overlay(*ui_renderer, fps_rate);
             };
             if (menu_open && menu_scene) {
@@ -20850,7 +20860,7 @@ int run(const Options& given, Display& kept, Run& state) {
 #endif
                 // A cinematic may have no HUD at all. The diagnostic overlay
                 // is independent, and comes after the cutscene's UI/fades.
-                if (settings.show_fps && !(menu_open && menu_scene)) {
+                if (show_fps && !(menu_open && menu_scene)) {
                     if (!ui_later) {
                         ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
                         ui_later = true;

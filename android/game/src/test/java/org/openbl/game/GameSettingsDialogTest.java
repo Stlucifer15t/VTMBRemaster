@@ -4,8 +4,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Insets;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -73,6 +78,78 @@ public class GameSettingsDialogTest {
         get(dialog, "Cancel").performClick();
         assertArrayEquals(new float[]{2}, result.get(), 0);
         assertFalse(dialog.isShowing());
+    }
+
+    @Test @Config(sdk = {26, 28, 30, 34, 35})
+    public void settingsUseTheEntireWindowAfterRegainingFocus() throws Exception {
+        GameSettingsDialog dialog = open(new AtomicReference<>());
+        Window window = dialog.getWindow();
+        dialog.onWindowFocusChanged(false);
+        dialog.onWindowFocusChanged(true);
+        WindowManager.LayoutParams params = window.getAttributes();
+        assertFalse(window.isFloating());
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, params.width);
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, params.height);
+        assertNotEquals(0, params.flags & WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= 30) {
+            assertEquals(0, params.getFitInsetsTypes());
+            assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, params.layoutInDisplayCutoutMode);
+        } else {
+            if (Build.VERSION.SDK_INT >= 28) {
+                assertEquals(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, params.layoutInDisplayCutoutMode);
+            }
+            int flags = window.getDecorView().getSystemUiVisibility();
+            assertNotEquals(0, flags & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+            assertNotEquals(0, flags & View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+        dialog.dismiss();
+    }
+
+    @Test @Config(sdk = {34, 35}, qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void cutoutInsetsMoveControlsWithoutShrinkingThePlate() throws Exception {
+        GameSettingsDialog dialog = open(new AtomicReference<>());
+        Window window = dialog.getWindow();
+        View decor = window.getDecorView();
+        ViewGroup content = window.findViewById(android.R.id.content);
+        View panel = content.getChildAt(0);
+        int width = 2400, height = 1080, cut = 136;
+        int padding = Math.round(12 * panel.getResources().getDisplayMetrics().density);
+        for (int left : new int[]{cut, 0}) {
+            int right = cut - left;
+            WindowInsets insets = new WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.displayCutout(), Insets.of(left, 0, right, 0))
+                    .setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, 12))
+                    .build();
+            panel.dispatchApplyWindowInsets(insets);
+            panel.dispatchApplyWindowInsets(insets); // Repeated dispatch must not accumulate padding.
+            decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            decor.layout(0, 0, width, height);
+            assertEquals(width, panel.getWidth());
+            assertEquals(height, panel.getHeight());
+            assertEquals(padding + left, panel.getPaddingLeft());
+            assertEquals(padding + right, panel.getPaddingRight());
+            int[] location = new int[2];
+            get(dialog, "Video").getLocationInWindow(location);
+            assertTrue(location[0] >= left);
+            View apply = get(dialog, "Apply");
+            apply.getLocationInWindow(location);
+            assertTrue(location[0] + apply.getWidth() <= width - right);
+            assertTrue(location[1] + apply.getHeight() <= height - 12);
+            if (left == cut) {
+                Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                decor.draw(new Canvas(image));
+                assertEquals(255, android.graphics.Color.alpha(image.getPixel(0, height / 2)));
+                assertEquals(255, android.graphics.Color.alpha(image.getPixel(width - 1, height / 2)));
+                File output = new File("build/reports/native-settings-cutout-" + Build.VERSION.SDK_INT + ".png");
+                assertTrue(output.getParentFile().isDirectory() || output.getParentFile().mkdirs());
+                try (FileOutputStream stream = new FileOutputStream(output)) {
+                    assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, stream));
+                }
+            }
+        }
+        dialog.dismiss();
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
