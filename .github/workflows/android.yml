@@ -132,6 +132,7 @@ jobs:
           echo "::notice::APK size: $(stat -c %s "$apk") bytes at $apk"
 
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: VTMBProbe-arm64-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
@@ -142,6 +143,7 @@ jobs:
       # person with only a phone needs is a URL, not an artifact zip to unpack. The tag
       # does not move, so the same link is the newest build every time.
       - name: Put the APK where a phone can get it
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -349,6 +351,7 @@ jobs:
         run: python3 android/report-failure.py ci.log
 
   publish-game:
+    if: github.ref == 'refs/heads/main'
     needs: [desktop, probe-apk, game-apk]
     runs-on: ubuntu-24.04
     steps:

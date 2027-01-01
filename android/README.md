@@ -29,9 +29,10 @@ Java).
 Signing and versions: `android/common.gradle` signs both APKs with the universal OpenBL
 release key when `OPENBL_KEYSTORE_FILE`, `OPENBL_KEYSTORE_PASSWORD`, `OPENBL_KEY_ALIAS` and
 `OPENBL_KEY_PASSWORD` are set (CI reads them from repository secrets; a local copy is picked
-up from `~/.config/openbl/`). The keystore and passwords are never committed. Every build
-gets a `versionCode` from the full Git revision count and a matching compact `versionName`
-(`0.1.<date>.<versionCode>`) from `android/build.gradle`.
+up from `~/.config/openbl/`). The keystore and passwords are never committed. The probe's
+`versionCode` is the full Git revision count. The game adds 2000 to that count so that
+phones running the signed v3002 baseline can keep their data when updating. Both use
+`0.1.<versionCode>` as their `versionName`.
 
 ## What is here
 
