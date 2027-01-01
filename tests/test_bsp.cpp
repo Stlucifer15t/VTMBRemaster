@@ -746,6 +746,52 @@ TEST_CASE("BSP decal projection: a face's own plane faces out of its front, what
     CHECK(struck[0].face == 1);
 }
 
+TEST_CASE("BSP decal projection: wall seams, reversed edges and translated brushes") {
+    BspFile bsp;
+    bsp.planes.push_back({{1, 0, 0}, 0});
+    bsp.texdatas.emplace_back().material = "concrete/wall";
+    bsp.texinfos.emplace_back().texdata = 0;
+    bsp.edges.push_back({0, 0}); // Index 0 cannot be read backwards.
+    for (int i = 0; i < 3; ++i) {
+        // Two abutting wall faces and a distant face on a brush in its own coordinates.
+        const float y = i == 0 ? -64.0f : i == 1 ? 0.0f : 128.0f;
+        const auto start = static_cast<std::uint16_t>(bsp.vertices.size());
+        bsp.vertices.insert(bsp.vertices.end(), {{0, y, -32}, {0, y + 64, -32}, {0, y + 64, 32}, {0, y, 32}});
+        BspFace face;
+        face.first_edge = static_cast<std::int32_t>(bsp.surf_edges.size());
+        face.num_edges = 4;
+        for (int k = 0; k < 4; ++k) {
+            bsp.surf_edges.push_back(-static_cast<std::int32_t>(bsp.edges.size()));
+            bsp.edges.push_back({static_cast<std::uint16_t>(start + (k + 1) % 4), static_cast<std::uint16_t>(start + k)});
+        }
+        bsp.faces.push_back(face);
+    }
+    bsp.models.emplace_back().num_faces = 2;
+    auto& brush = bsp.models.emplace_back();
+    brush.first_face = 2;
+    brush.num_faces = 1;
+    bsp.entities.push_back({{"model", "*1"}, {"origin", "64 -160 0"}});
+
+    const auto seam = project_decal(bsp, {1, 0, 0}, 16, 8);
+    REQUIRE(seam.size() == 2);
+    CHECK(seam[0].face == 0);
+    CHECK(seam[1].face == 1);
+    for (float sign : {-1.f, 1.f}) {
+        CHECK(project_decal(bsp, {1, sign * 73, 0}, 16, 8).empty());
+        CHECK(project_decal(bsp, {1, 0, sign * 37}, 16, 8).empty());
+        CHECK(project_decal(bsp, {1, sign * 71.99f, 0}, 16, 8).size() == 1);
+        CHECK(project_decal(bsp, {1, 0, sign * 35.99f}, 16, 8).size() == 2);
+    }
+    const auto moved = project_decal(bsp, {65, 0, 0}, 16, 8);
+    REQUIRE(moved.size() == 1);
+    CHECK(moved.front().face == 2);
+    for (const auto& p : moved.front().positions) {
+        CHECK(p[0] == 64.f);
+        CHECK(std::abs(p[1]) <= 8.001f);
+        CHECK(std::abs(p[2]) <= 4.001f);
+    }
+}
+
 TEST_CASE("Mesh decal projection") {
     // A 32-unit cube, triangles wound counter-clockwise seen from outside.
     const std::vector<Vec3> p{{0, 0, 0}, {32, 0, 0}, {32, 32, 0}, {0, 32, 0}, {0, 0, 32}, {32, 0, 32}, {32, 32, 32}, {0, 32, 32}};

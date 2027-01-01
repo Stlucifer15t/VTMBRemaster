@@ -904,13 +904,21 @@ std::size_t BspFace::style_count() const {
     return n;
 }
 
+namespace {
+
+const Vec3& face_corner(const BspFile& bsp, const BspFace& face, std::size_t corner) {
+    const std::int32_t se = bsp.surf_edges[static_cast<std::size_t>(face.first_edge) + corner];
+    const auto& edge = bsp.edges[static_cast<std::size_t>(se < 0 ? -static_cast<std::int64_t>(se) : se)];
+    return bsp.vertices[se >= 0 ? edge[0] : edge[1]];
+}
+
+} // namespace
+
 std::vector<Vec3> BspFile::face_polygon(const BspFace& face) const {
     std::vector<Vec3> out;
     out.reserve(face.num_edges);
     for (std::size_t e = 0; e < face.num_edges; ++e) {
-        const std::int32_t se = surf_edges[static_cast<std::size_t>(face.first_edge) + e];
-        const auto& edge = edges[static_cast<std::size_t>(se < 0 ? -static_cast<std::int64_t>(se) : se)];
-        out.push_back(vertices[se >= 0 ? edge[0] : edge[1]]);
+        out.push_back(face_corner(*this, face, e));
     }
     return out;
 }
@@ -1519,12 +1527,26 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
     }
     const Vec3 up = cross3(n, right);
     const Vec3 center{origin[0] - n[0] * d, origin[1] - n[1] * d, origin[2] - n[2] * d};
-    // Clip the face polygon to the decal rectangle.
+    // Most faces on the same wall are far from the impact. Reject one before
+    // allocating a polygon only if every corner is beyond the SAME edge. A
+    // decal can fit entirely inside a face without covering a single corner.
+    const float half_width = width * 0.5f, half_height = height * 0.5f;
+    unsigned outside = 15;
+    for (std::size_t e = 0; e < face.num_edges && outside; ++e) {
+        const Vec3 rel = sub3(face_corner(bsp, face, e), center);
+        const float x = dot3(rel, right), y = dot3(rel, up);
+        outside &= (x > half_width ? 1u : 0u) | (x < -half_width ? 2u : 0u) |
+                   (y > half_height ? 4u : 0u) | (y < -half_height ? 8u : 0u);
+    }
+    if (outside) {
+        return;
+    }
+    // Clip all possible overlaps, including exact edge contacts, as before.
     std::vector<Vec3> poly = bsp.face_polygon(face);
-    const std::array<std::pair<Vec3, float>, 4> edges{{{right, width * 0.5f},
-                                                        {Vec3{-right[0], -right[1], -right[2]}, width * 0.5f},
-                                                        {up, height * 0.5f},
-                                                        {Vec3{-up[0], -up[1], -up[2]}, height * 0.5f}}};
+    const std::array<std::pair<Vec3, float>, 4> edges{{{right, half_width},
+                                                       {Vec3{-right[0], -right[1], -right[2]}, half_width},
+                                                       {up, half_height},
+                                                       {Vec3{-up[0], -up[1], -up[2]}, half_height}}};
     for (const auto& [axis, half] : edges) {
         std::vector<Vec3> clipped;
         for (std::size_t k = 0; k < poly.size(); ++k) {

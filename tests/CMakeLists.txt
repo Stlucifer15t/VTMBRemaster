@@ -150,8 +150,8 @@ add_test(NAME openbl_tests COMMAND openbl_tests)
 
 # Focused host checks for the Android workflow. Reuse the regular test sources.
 add_executable(openbl_bridge_tests EXCLUDE_FROM_ALL main.cpp test_script.cpp test_mdl.cpp test_game_filesystem.cpp test_script_walk_progress.cpp test_scripted.cpp test_camera_track.cpp test_image_encode.cpp test_fps_overlay.cpp test_astc_cache.cpp)
-target_sources(openbl_bridge_tests PRIVATE test_mobile_world.cpp test_touch_art.cpp)
-target_link_libraries(openbl_bridge_tests PRIVATE openbl::script openbl::anim openbl::core openbl::game doctest::doctest openbl_options openbl_glm)
+target_sources(openbl_bridge_tests PRIVATE test_mobile_world.cpp test_touch_art.cpp test_bsp.cpp)
+target_link_libraries(openbl_bridge_tests PRIVATE openbl::script openbl::anim openbl::core openbl::game doctest::doctest openbl_options openbl_glm ZLIB::ZLIB)
 target_include_directories(openbl_bridge_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include ${PROJECT_SOURCE_DIR}/src/rhi/include)
 target_compile_definitions(openbl_bridge_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
 
