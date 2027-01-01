@@ -20,7 +20,7 @@ struct Option {
     int slot = -1; // Original hotkey index, never the index on a filtered page.
     bool current = false, bindable = true, active = false;
     int rank = 0; // Displayed dots; instant disciplines use level 0 for binding.
-    std::string art, selected_art, orb;
+    std::string art{}, selected_art{}, orb{};
     float art_width = 100, art_height = 64;
 
     bool belongs_to(Icon picker) const {
@@ -68,6 +68,10 @@ struct Wheel {
         const float angle = (count == 2 ? 0.f : -1.57079633f) + 6.2831853f * static_cast<float>(index) / static_cast<float>(count);
         return {width * .5f + std::min(.46f, width * .32f) * std::cos(angle), .465f + .273f * std::sin(angle)};
     }
+    render::UiRect item_rect(float width, int index) const {
+        const auto [x, y] = point(width, index);
+        return {x - .145f, y - .092f, .29f, .21f};
+    }
     int hit(float width, float x, float y) const {
         const float dx = x - width * .5f;
         if (std::abs(dx) > .65f || (y < .115f && dx > .34f)) return close;
@@ -78,8 +82,8 @@ struct Wheel {
             return none;
         }
         for (int i = 0; i < visible(); ++i) {
-            const auto [cx, cy] = point(width, i);
-            if (std::abs(x - cx) <= .145f && y >= cy - .092f && y <= cy + .118f) return page * per_page + i;
+            const auto r = item_rect(width, i);
+            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return page * per_page + i;
         }
         return none;
     }
@@ -136,12 +140,14 @@ void draw_wheel(Canvas& ui, const Wheel& wheel, float width, Stamp stamp, Label 
         const float d = i % 4 == 0 ? .007f : .0035f;
         ui.fill(box(cx + rx * std::cos(a), .465f + .273f * std::sin(a), d, d), {.65f, .43f, .26f, .64f});
     }
-    for (float side : {-1.f, 1.f}) {
-        ui.fill(box(cx + side * .22f, .055f, .13f, .0035f), {.57f, .09f, .13f, 1});
+    if (h >= 260.f) {
+        for (float side : {-1.f, 1.f}) {
+            ui.fill(box(cx + side * .22f, .055f, .13f, .0035f), {.57f, .09f, .13f, 1});
+        }
     }
     const std::string title = wheel.screen == P::Assign ? "Bind key " + Wheel::key_label(wheel.slot)
                               : wheel.screen == P::Slots ? "Shortcuts" : weapons ? "Weapons" : "Disciplines";
-    label(cx, .055f, title, .30f, ivory, true);
+    label(cx, .055f, title, h < 260.f ? .46f : .30f, ivory, true);
     label(cx - .47f, .055f, std::to_string(wheel.page + 1) + " / " + std::to_string(wheel.pages()), .20f, muted);
     control(cx + .48f, .055f, .24f, "Close", Wheel::close);
 
@@ -188,8 +194,8 @@ void draw_wheel(Canvas& ui, const Wheel& wheel, float width, Stamp stamp, Label 
         if (o.slot >= 0 || o.count > 0 || o.rank > 0) {
             const std::string number = o.slot >= 0 ? Wheel::key_label(o.slot)
                                        : o.count > 0 ? "x" + std::to_string(o.count) : std::to_string(o.rank);
-            ui.fill(box(x + .085f, y - .052f, .068f, .039f), {.23f,.005f,.019f,.98f});
-            label(x + .085f, y - .052f, number, .067f, ivory);
+            ui.fill(box(x + .085f, y - .052f, .088f, .044f), {.23f,.005f,.019f,.98f});
+            label(x + .085f, y - .052f, number, .083f, ivory);
         }
         label(x, y + .095f, o.label, .277f, lit || o.active ? gold : ivory);
     }
@@ -197,10 +203,10 @@ void draw_wheel(Canvas& ui, const Wheel& wheel, float width, Stamp stamp, Label 
         picture(*preview, cx, .428f, true, true);
         label(cx, .551f, preview->label, .46f, gold);
         const char* action = wheel.screen == P::Slots ? "Change shortcut" : wheel.screen == P::Assign ? "Set shortcut" :
-                             preview->kind == K::Pills ? "Inspect in inventory" : preview->kind == K::BloodPack ? "Cast to drink" :
+                             preview->kind == K::Pills ? "Tap to inspect" : preview->kind == K::BloodPack ? "Cast to drink" :
                              weapons ? (preview->current ? "Equipped" : "Tap to equip") :
-                             preview->active ? "Active: Cast to end" : "Select, then Cast";
-        label(cx, .59f, action, .38f, muted);
+                             preview->active ? "Cast to end" : "Select, then Cast";
+        label(cx, h < 260.f ? .603f : .59f, action, .405f, muted);
     } else {
         stamp(weapons ? Arsenal : Blood, cx, .428f, .069f);
         label(cx, .527f, wheel.visible() == 0 ? "Nothing available" : wheel.screen == P::Slots ? "Choose a key" :

@@ -51,6 +51,20 @@ static void check_wheel_layout() {
             int found = 0;
             for (int p = 0; p < wheel.pages(); ++p) {
                 assert(wheel.page == p);
+                Controls pad;
+                pad.layout(Controls::Play, width, 0);
+                pad.wheel = wheel;
+                for (float h : {180.f, 270.f, 360.f, 540.f, 1080.f}) {
+                    const auto obstacles = pad.fps_exclusions(h);
+                    const float cell = std::max(2.f, std::round(h / 270.f));
+                    const auto fps = fps_overlay_bounds(width * h, h, cell, 10, obstacles);
+                    if (h >= 270.f) assert(fps.w > 0);
+                    if (fps.w <= 0) continue;
+                    for (auto r : obstacles) {
+                        assert(fps.x >= r.x + r.w || fps.x + fps.w <= r.x ||
+                               fps.y >= r.y + r.h || fps.y + fps.h <= r.y);
+                    }
+                }
                 for (int i = 0; i < wheel.visible(); ++i) {
                     const auto [x,y] = wheel.point(width, i);
                     assert(x >= .145f && x + .145f <= width && y >= .1f && y + .118f < .865f);
@@ -187,6 +201,17 @@ int main() {
     pick(1.743f,.682f);
     pick(.1f,.4f);
     assert(pad.wheel.icon == Count && picked_from == Arsenal);
+    pick(1.743f,.682f);
+    event(35, SDL_EVENT_FINGER_DOWN, 1.76f, .854f);
+    input.press(platform::Key::Escape);
+    pad.update(input, 2.3, [](Icon) { return WheelMenu{}; }, [](Icon, const Option&) { assert(false); });
+    assert(pad.wheel.icon == Count && pad.events.empty() && !pad.wheel_finger);
+    assert(!input.pressed(platform::Key::Escape) && !input.down("console:+attack"));
+    pick(1.890f,.692f);
+    event(36, SDL_EVENT_FINGER_DOWN, wx, wy);
+    event(36, SDL_EVENT_WINDOW_FOCUS_LOST, 0, 0);
+    step(2.4);
+    assert(pad.wheel.icon == Count && !pad.wheel_finger && !input.pressed("console:+attack"));
     pad.layout(Controls::Dialogue, 2, 3);
     event(5, SDL_EVENT_FINGER_DOWN, 1, .16);
     step(3);

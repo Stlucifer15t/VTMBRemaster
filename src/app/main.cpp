@@ -17661,7 +17661,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 pad.keyboard_visible = window.screen_keyboard_shown();
                 if (mode == app::touch::Controls::Dialogue && dialogue_box)
                     pad.reply_rows = dialogue_box->reply_rows(*session->dialogue());
-                pad.layout(mode, static_cast<float>(pw) / std::max(1, ph),
+                pad.layout(mode, static_cast<float>(pw) / static_cast<float>(std::max(1, ph)),
                            mode == app::touch::Controls::Dialogue ? static_cast<int>(session->dialogue()->replies().size()) : 0);
                 auto character = [&]() -> sim::Character* {
                     auto* player = session ? session->world().player() : nullptr;
@@ -20165,7 +20165,7 @@ int run(const Options& given, Display& kept, Run& state) {
                 if (!show_fps) return;
 #ifdef __ANDROID__
                 using Pad = app::touch::Controls;
-                if (!menu_open && pad.wheel.icon == app::touch::Count && (pad.mode == Pad::Play || pad.mode == Pad::Computer)) {
+                if (!menu_open && (pad.mode == Pad::Play || pad.mode == Pad::Computer)) {
                     const auto controls = pad.fps_exclusions(ui_renderer->height());
                     draw_fps_overlay(*ui_renderer, fps_rate, controls);
                     return;

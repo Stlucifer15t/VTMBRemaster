@@ -71,6 +71,20 @@ struct Controls {
     // saved layouts. The fixed Edit button has a slightly larger touch area.
     auto fps_exclusions(float h) const {
         std::array<render::UiRect, game::kTouchButtons.size() + 1> rects{};
+        if (wheel.icon != Count) {
+            // Reserve the header, the central preview, the navigation row
+            // and each visible item's hit area in place of the hidden pad.
+            static_assert(game::kTouchButtons.size() + 1 >= Wheel::per_page + 3);
+            const float cx = width * .5f;
+            rects[0] = {(cx - .62f) * h, 0, 1.24f * h, .115f * h};
+            rects[1] = {(cx - .24f) * h, .31f * h, .48f * h, .31f * h};
+            rects[2] = {(cx - .55f) * h, .865f * h, 1.1f * h, .135f * h};
+            for (int i = 0; i < wheel.visible(); ++i) {
+                const auto r = wheel.item_rect(width, i);
+                rects[3 + static_cast<std::size_t>(i)] = {r.x * h, r.y * h, r.w * h, r.h * h};
+            }
+            return rects;
+        }
         for (std::size_t i = 0; i < buttons.size() && i < game::kTouchButtons.size(); ++i) {
             const auto& b = buttons[i];
             const auto r = mode == Computer ? terminal_button_rect(b)
@@ -343,7 +357,7 @@ struct Controls {
             fingers.clear();
         }
         if (wheel.icon != Count) return;
-        unsigned active = 0;
+        unsigned held_directions = 0;
         for (auto& [id, f] : fingers) {
             auto icon = f.button.icon;
             if (icon == Stick) {
@@ -356,7 +370,7 @@ struct Controls {
                 float weights[] = {-dy, dy, -dx, dx};
                 for (unsigned k = 0; k < 4; ++k)
                     if (weights[k] > .38f * dist) {
-                        active |= 1u << k;
+                        held_directions |= 1u << k;
                         send(input, keys[k], !(directions & (1u << k)));
                     }
             } else if (mode == Play &&
@@ -364,7 +378,7 @@ struct Controls {
                 send(input, action(icon), false);
             }
         }
-        directions = active;
+        directions = held_directions;
         if (crouch && mode == Play)
             send(input, "+duck", false);
     }
@@ -383,6 +397,10 @@ struct Controls {
         auto label = [&](float x, float y, std::string text, float max_width = .7f,
                          render::UiColor color = render::UiColor{.87f, .85f, .82f, 1}, bool heading = false) {
             auto font = heading ? ui.face("Vamp_Small", std::max(12, static_cast<int>(h * .034f))) : nullptr;
+            // Dlg_Base's smallest scheme bucket is 15 px even at quarter
+            // resolution. Pick the nearest installed size for these overlays.
+            if (!font && (wheel.icon != Count || mode == Hint || mode == Cinema))
+                font = ui.face("Vamp_Dialog_Base", std::max(9, static_cast<int>(std::lround(h * .0275f))), 900);
             if (!font) font = ui.face("Tahoma", std::max(10, static_cast<int>(h * .025f)));
             if (!font) font = ui.font("Dlg_Base");
             if (font) {
@@ -433,15 +451,18 @@ struct Controls {
             return;
         }
         if (mode == Hint && hint_ready) {
-            plate({width * .5f - .215f, .891f, .43f, .078f});
-            label(width * .5f, .93f, "Double-tap to skip", .40f);
+            plate({width * .5f - .25f, .891f, .5f, .078f});
+            label(width * .5f, .93f, "Double-tap to skip", .46f);
         } else if (mode == Cinema) {
             const float left = (width - .51f) * h;
             plate({left/h, .035f, .475f, .12f});
             const float progress = fingers.empty() ? 0 : static_cast<float>(std::clamp(now - fingers.begin()->second.began, 0., 1.));
             ui.fill({left, .145f * h, .475f * h, .01f * h}, {.18f, .16f, .17f, 1});
             ui.fill({left, .145f * h, .475f * h * progress, .01f * h}, {.60f, .13f, .18f, 1});
-            label(width - .2725f, .09f, "Double-tap or hold to skip", .45f);
+            if (h < 260.f) {
+                label(width - .2725f, .065f, "Double-tap or hold", .45f);
+                label(width - .2725f, .115f, "to skip", .45f);
+            } else label(width - .2725f, .09f, "Double-tap or hold to skip", .45f);
         }
         bool moving = false;
         for (auto& [id, f] : fingers)
