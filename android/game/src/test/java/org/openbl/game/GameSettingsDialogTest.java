@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
@@ -105,6 +106,15 @@ public class GameSettingsDialogTest {
         dialog.dismiss();
     }
 
+    // A dialog measured on the host can have no attached window origin. Use the
+    // actual child positions relative to the decor drawn into the test bitmap.
+    private Rect boundsInDecor(View decor, View child) {
+        Rect rect = new Rect(0, 0, child.getWidth(), child.getHeight());
+        assertFalse("Unmeasured control", rect.isEmpty());
+        ((ViewGroup)decor).offsetDescendantRectToMyCoords(child, rect);
+        return rect;
+    }
+
     @Test @Config(sdk = {34, 35}, qualifiers = "w800dp-h360dp-land-xxhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void cutoutInsetsMoveControlsWithoutShrinkingThePlate() throws Exception {
@@ -126,17 +136,14 @@ public class GameSettingsDialogTest {
             decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
             decor.layout(0, 0, width, height);
-            assertEquals(width, panel.getWidth());
-            assertEquals(height, panel.getHeight());
+            assertEquals(new Rect(0, 0, width, height), boundsInDecor(decor, panel));
             assertEquals(padding + left, panel.getPaddingLeft());
             assertEquals(padding + right, panel.getPaddingRight());
-            int[] location = new int[2];
-            get(dialog, "Video").getLocationInWindow(location);
-            assertTrue(location[0] >= left);
-            View apply = get(dialog, "Apply");
-            apply.getLocationInWindow(location);
-            assertTrue(location[0] + apply.getWidth() <= width - right);
-            assertTrue(location[1] + apply.getHeight() <= height - 12);
+            Rect video = boundsInDecor(decor, get(dialog, "Video"));
+            Rect apply = boundsInDecor(decor, get(dialog, "Apply"));
+            assertTrue("Video inside left cutout: " + video, video.left >= left + padding);
+            assertTrue("Apply inside right cutout: " + apply, apply.right <= width - right - padding);
+            assertTrue("Apply inside gesture area: " + apply, apply.bottom <= height - 12);
             if (left == cut) {
                 Bitmap image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 decor.draw(new Canvas(image));

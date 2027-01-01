@@ -252,6 +252,8 @@ jobs:
         run: |
           apk=android/game/build/outputs/apk/release/game-release.apk
           bt="$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$bt/zipalign" -c -P 16 4 "$apk" 2>&1 | tee -a ci.log
+          python3 android/check-elf-alignment.py "$apk" 2>&1 | tee -a ci.log
           "$bt/apksigner" verify --print-certs "$apk" | head -8 | tee -a ci.log
           badging="$("$bt/aapt2" dump badging "$apk")"
           printf '%s\n' "$badging" | grep -E "^package:" | tee -a ci.log

@@ -3,6 +3,9 @@ if(ANDROID)
     # On Android SDL's Java side loads the program as a shared library
     # (android/game's activity: org.libsdl.app.SDLActivity.getLibraries()).
     add_library(openbl_vtmb SHARED main.cpp camera.cpp drive.cpp render_thread.cpp)
+    # The Android game packages this single native library. Keep its load
+    # segments compatible with 4 KB and 16 KB devices even with NDK r27.
+    target_link_options(openbl_vtmb PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
     set(OPENBL_GAME_TARGET openbl_vtmb)
 else()
     add_executable(VTMBRemastered main.cpp camera.cpp drive.cpp render_thread.cpp)
