@@ -12,7 +12,7 @@ def versionCount = providers.exec {
     workingDir rootDir
     ignoreExitValue true
 }.standardOutput.asText.get().trim()
-def openblVersionCode = versionCount.isInteger() ? versionCount.toInteger() : 1
+def openblVersionCode = versionCount.isInteger() ? versionCount.toInteger() + 2000 : 2001
 def openblVersionName = "0.1.${openblVersionCode}"
 ext.openblVersionCode = openblVersionCode
 ext.openblVersionName = openblVersionName

@@ -349,6 +349,7 @@ jobs:
         run: python3 android/report-failure.py ci.log
 
   publish-game:
+    if: github.ref == 'refs/heads/main'
     needs: [desktop, probe-apk, game-apk]
     runs-on: ubuntu-24.04
     steps:
