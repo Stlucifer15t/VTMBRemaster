@@ -8,6 +8,7 @@
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
@@ -96,6 +97,48 @@ TEST_CASE("Mobile world: special surfaces keep the original pipeline") {
         CHECK_FALSE(render::static_world_material(material));
         material.*flag = false;
     }
+}
+
+TEST_CASE("Mobile world: stealth light keeps faint contributions, styles and brush occlusion") {
+    auto bsp = pool(0);
+    bsp.leafs.front().cluster = 0;
+    formats::BspWorldLight surface;
+    surface.cluster = 0;
+    surface.type = formats::BspLightType::Surface;
+    surface.origin = {0, 0, 10};
+    surface.normal = {0, 0, -1};
+    surface.intensity = {64, 64, 64};
+    bsp.world_lights.push_back(surface);
+    surface.normal = {0, 0, 1}; // Faces away.
+    bsp.world_lights.push_back(surface);
+    surface.origin[2] = -6; // Faces the player, through the solid floor.
+    bsp.world_lights.push_back(surface);
+
+    formats::BspWorldLight spot;
+    spot.cluster = 0;
+    spot.style = 1;
+    spot.type = formats::BspLightType::Spot;
+    spot.origin = {0, 0, 10};
+    spot.intensity = {0.001f, 0.001f, 0.001f};
+    spot.constant_attn = 1;
+    spot.normal = {0.8f, 0, -0.6f}; // Halfway along the cone ramp.
+    spot.stopdot = 0.8f;
+    spot.stopdot2 = 0.4f;
+    spot.exponent = 2;
+    bsp.world_lights.push_back(spot);
+    spot.stopdot2 = 0.6f; // Exactly on the dark edge.
+    bsp.world_lights.push_back(spot);
+
+    const sim::World world(bsp);
+    std::array<float, 2> styles{1, 0};
+    const auto reading = [&] { return sim::light_at(world, {0, 0, 2}, styles); };
+    CHECK(reading() == doctest::Approx(1.0f));
+    styles = {0, 1};
+    CHECK(reading() == doctest::Approx(0.00025f).epsilon(1e-8));
+    styles = {0, 0};
+    CHECK(reading() == 0.0f);
+    styles = {0.5f, 1};
+    CHECK(reading() == doctest::Approx(0.50025f).epsilon(1e-6));
 }
 
 TEST_CASE("Mobile world: pedestrians commit to a clear side and pass without overlapping") {

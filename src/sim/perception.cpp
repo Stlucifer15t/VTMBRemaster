@@ -367,10 +367,6 @@ float light_at(const World& world, const formats::Vec3& point, std::span<const f
         if (!(scale > 0) || dist <= 0) {
             continue;
         }
-        // All the way to the light.
-        if (world.collision().trace(0, point, light.origin, {}, {}, kMask).fraction < 1) {
-            continue;
-        }
         // Its cone (0x200a57e0): a spot's ramp, an emissive surface's facing.
         const formats::Vec3 dir{delta[0] / dist, delta[1] / dist, delta[2] / dist};
         const float facing = -dot(light.normal, dir);
@@ -386,6 +382,16 @@ float light_at(const World& world, const formats::Vec3& point, std::span<const f
                     cone = std::pow(cone, light.exponent);
                 }
             }
+        }
+        // A wall cannot change a zero contribution. Keep every faint light
+        // and the original accumulation order: this value drives stealth.
+        // Non-finite products still follow the original occlusion test.
+        if (cone == 0.0f && std::isfinite(light.intensity[0] * scale) && std::isfinite(light.intensity[1] * scale) &&
+            std::isfinite(light.intensity[2] * scale)) {
+            continue;
+        }
+        if (world.collision().trace(0, point, light.origin, {}, {}, kMask).fraction < 1) {
+            continue;
         }
         for (std::size_t ch = 0; ch < 3; ++ch) {
             sum[ch] += light.intensity[ch] * scale * cone;
