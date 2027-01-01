@@ -245,6 +245,9 @@ float3 lamp_blocked(uint i, float3 world, float3 n, float3 light) {
 // terms), left with at least a tenth of it (the light it gathers from
 // everywhere else).
 float3 lamp_shadowed(float3 world, float3 n, float3 light) {
+#ifdef OPENBL_STATIC_WORLD
+    return light;
+#else
     if (SD_F4(style_values, kLampShadows + 5).w <= 0.0 && SD_F4(style_values, kLampShadows + 14).w <= 0.0 &&
         SD_F4(style_values, kLampShadows + 23).w <= 0.0 && SD_F4(style_values, kLampShadows + 32).w <= 0.0) {
         return light;
@@ -261,6 +264,7 @@ float3 lamp_shadowed(float3 world, float3 n, float3 light) {
     const float3 kLum = float3(0.3, 0.59, 0.11);
     const float share = min(dot(blocked, kLum) / max(dot(light, kLum), 1e-5), 0.9);
     return lerp(light * (1.0 - share), max(light - blocked, light * 0.1), 0.5);
+#endif
 }
 
 // Where to read the lightmap for a pixel at `lm` (texels, a luxel's centre
@@ -422,7 +426,11 @@ float4 ps_colour(VSOutput input, uint flags) {
         const LightmapReads reads = lightmap_reads(lm, cubic);
         const uint read_count = cubic ? 4 : 1;
         const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
+#ifdef OPENBL_STATIC_WORLD
+        const bool dynamic_lights = false;
+#else
         const bool dynamic_lights = SD_F4(style_values, kDynamicLights).w > 0.0;
+#endif
         if ((flags & kBump) && input.bump_step > 0.0) {
             // The flat lightmap and each direction's, combined over the
             // styles. The original's lightmap textures hold the directions

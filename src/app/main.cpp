@@ -363,7 +363,7 @@ constexpr const char* kUsage =
     "usage: VTMBRemastered [--game DIR] [--mod NAME]... [--mod-set NAME] [--no-mods] [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N] [--cubemaps N] [--bloom on|off] [--ao on|off] [--shafts on|off] [--enhanced-water on|off] [--enhanced-rain on|off] [--tone-mapping on|off] [--wet-reflections on|off] [--puddles on|off] [--lamp-shadows on|off] [--skin on|off] [--wet-characters on|off] [--floor-reflections on|off] [--lasting-blood on|off] [--dust on|off] [--smooth-lighting on|off] [--soft-particles on|off] [--wind on|off] [--wet-footsteps on|off] [--realistic-glass on|off]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--loading-screenshot out.png[,PROGRESS]] [--screenshot out.png [--frames N | --capture-at SECONDS | --drive FILE] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--record-audio out.f32] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--vulkan-driver PATH] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]\n"
-    "                     [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
+    "                     [--full-world-shader] [-console | -toconsole | -dev] [--console-line LINE]... [--console-entry TEXT]";
 
 // A rough profile of the frame: the time each named part of it took,
 // summed over the run and printed with a capture ("frames: ..."), for
@@ -491,6 +491,7 @@ struct Options {
     bool fog = true; // --no-fog: ignore the map's distance fog.
     bool water = true; // --no-water: no reflection and refraction passes (water shows its fog colour).
     bool envmaps = true; // --no-envmap: no environment-map reflections.
+    bool full_world_shader = false; // Compare the original GLES shader without persisting a setting.
     bool bumpmaps = true; // --no-bump: normal maps ignored (world: flat lightmap; models: vertex lighting).
     bool sprites = true; // --no-sprites: no env_sprite glows and cones.
     bool ropes = true;   // --no-ropes: no keyframe_rope / move_rope cables.
@@ -572,6 +573,10 @@ Options parse_args(const std::vector<std::string>& argv) {
             }
             return argv[++i];
         };
+        if (a == "--full-world-shader") {
+            o.full_world_shader = true;
+            continue;
+        }
         if (a == "--game") {
             o.game_dir = next();
         } else if (a == "--remember-game") {
@@ -4741,6 +4746,7 @@ public:
         lap("draw: water");
         cmd.gpu_checkpoint("water targets complete");
         View main{r.projection, r.projection, r.view, r.viewpoint};
+        main.primary = true;
         main.holy_light = r.holy_light ? &*r.holy_light : nullptr;
         main.occlusion = r.occlusion;
         main.shafts = r.shafts && !main.holy_light && world_ && update_shafts(r.projection * r.view, r.viewpoint, r.time);
@@ -4916,6 +4922,7 @@ private:
         glm::mat4 view;
         glm::vec3 eye;
         bool monitors = true;
+        bool primary = false; // Only the player's view, including the post-processed scene.
         bool water = true;
         bool sky = true;
         std::optional<render::Fog> fog; // Instead of the world's.
@@ -5368,7 +5375,7 @@ private:
         // this order. The shadows go on the world and the static props, under characters.
         record_parallel(cmd, {[&](rhi::CommandList& c) {
                                   const Profile::Scope profile("view CPU: world opaque");
-                                  world_->draw_opaque(c, m, settings_);
+                                  world_->draw_opaque(c, m, settings_, v.primary);
                               },
                               [&](rhi::CommandList& c) {
                                   const Profile::Scope profile("view CPU: props opaque");
@@ -15098,7 +15105,7 @@ private:
 std::vector<std::string> lasting_arguments(const std::vector<std::string>& given) {
     static const std::set<std::string_view> kAlone = {"--validation", "--no-vsync", "-console", "--console", "-toconsole", "-dev",
                                                       "-condebug",
-                                                      "--no-hud", "--dialogue-npc-lines"};
+                                                      "--no-hud", "--dialogue-npc-lines", "--full-world-shader"};
     static const std::set<std::string_view> kWithValue = {"--game", "--user-dir", "--save-dir", "--size", "--msaa", "--fov",
                                                        "--take-changes", "--vulkan-driver", "--backend"};
     std::vector<std::string> out;
@@ -15209,7 +15216,7 @@ int run(const Options& given, Display& kept, Run& state) {
     window.set_text_input(false);
     if (!kept.device && use_gles) {
 #if defined(OPENBL_HAVE_GLES_BACKEND)
-        kept.device = rhi::create_gles_device(window, {options.vsync});
+        kept.device = rhi::create_gles_device(window, {options.vsync, !options.full_world_shader});
 #endif
     }
 #if defined(OPENBL_HAVE_VULKAN_BACKEND)

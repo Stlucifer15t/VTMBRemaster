@@ -106,7 +106,21 @@ struct WorldDrawSettings {
     // OpenBL's realistic glass (docs/RENDERING.md#realistic-glass); null:
     // the original's.
     const GlassView* glass = nullptr;
+
+    // Checked for every view: a torch, muzzle flash or newly visible lamp
+    // needs the full shader on the very first frame, indoors or outdoors.
+    bool can_use_static_world(bool primary, std::uint32_t samples) const {
+        return primary && samples == 1 && !skybox && fog.feeding == Fog::Feeding::None && !glass &&
+               !lamp_shadows && (!dynamic_lights || dynamic_lights->empty());
+    }
 };
+
+// Only replace the ordinary opaque, back-culled pipeline. Cut-outs keep
+// the same alpha test; two-sided foliage keeps its own pipeline.
+inline bool static_world_material(const RenderMaterial& m) {
+    return !m.no_cull && !m.translucent && !m.additive && !m.decal && !m.glass && !m.glass_only &&
+           !m.water && !m.painted_water && !m.camera_feed && !m.text_console;
+}
 
 // A horizontal water surface: the water faces at one height. As in the
 // original, all water samples one reflection and one refraction target per
@@ -182,7 +196,7 @@ public:
     // `view_projection` is a column-major 4x4 matrix. Callers mixing in other
     // geometry draw all opaque passes before the translucent pass.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                     const WorldDrawSettings& settings);
+                     const WorldDrawSettings& settings, bool primary = false);
 
     // OpenBL's floor reflections (docs/RENDERING.md#floor-reflections):
     // outside any pass, once the view is drawn into a target with sampled
@@ -343,12 +357,13 @@ private:
     std::optional<std::pair<formats::Vec3, formats::Vec3>> moved_box(const Batch& batch) const;
     // `data`: shader_data_ as build_shader_data made it (`rows`), placed already.
     void draw_batches(rhi::CommandList& cmd, const std::vector<Batch>& batches, const std::array<float, 16>& vp,
-                      const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data);
+                      const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data,
+                      const rhi::Pipeline* static_pipeline = nullptr);
     // Fills shader_data_ for `settings`; returns the material params rows it holds.
     std::size_t build_shader_data(const WorldDrawSettings& settings);
     void draw_batch(rhi::CommandList& cmd, const Batch& batch, const std::array<float, 16>& vp,
                     const WorldDrawSettings& settings, std::size_t rows, const rhi::Pipeline*& bound,
-                    const rhi::ShaderDataRef* data);
+                    const rhi::ShaderDataRef* data, const rhi::Pipeline* static_pipeline = nullptr);
     const rhi::Pipeline& pipeline_for(const RenderMaterial& m) const;
 
     rhi::Device& device_;
@@ -359,6 +374,8 @@ private:
     std::unique_ptr<rhi::Buffer> indices_;
     // [blend: opaque, alpha, additive][cull: back, none]
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_;
+    std::unique_ptr<rhi::Pipeline> static_opaque_;
+    std::uint64_t primary_views_ = 0, static_views_ = 0, static_batches_ = 0;
     void draw_water(rhi::CommandList& cmd, const std::array<float, 16>& vp, const WorldDrawSettings& settings);
 
     std::vector<Batch> opaque_;

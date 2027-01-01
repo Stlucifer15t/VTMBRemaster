@@ -16,6 +16,7 @@ namespace openbl::rhi {
 
 struct GlesOptions {
     bool vsync = true;
+    bool allow_static_world = true;
 };
 
 // Makes a context on `window` (whose WindowDesc must ask for

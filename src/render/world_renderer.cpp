@@ -13,6 +13,9 @@
 #include "openbl_water_vs.h"
 #include "openbl_world_ps.h"
 #include "openbl_world_vs.h"
+#if defined(OPENBL_HAVE_GLES_BACKEND)
+#include "openbl_world_static_ps.h"
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -21,6 +24,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -1045,6 +1049,13 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             pd.depth_write = b == 0;
             pd.cull = c == 0 ? rhi::CullMode::Back : rhi::CullMode::None;
             pipelines_[b][c] = device.create_pipeline(pd);
+#if defined(OPENBL_HAVE_GLES_BACKEND)
+            if (b == 0 && c == 0) {
+                auto variant = pd;
+                variant.pixel = openbl_world_static_ps_code;
+                static_opaque_ = device.create_static_world_pipeline(variant);
+            }
+#endif
         }
     }
 
@@ -2105,7 +2116,7 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
 
 void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const std::array<float, 16>& vp,
                                const WorldDrawSettings& settings, std::size_t rows, const rhi::Pipeline*& bound,
-                               const rhi::ShaderDataRef* data) {
+                               const rhi::ShaderDataRef* data, const rhi::Pipeline* static_pipeline) {
     if ((batch.monitor >= 0 && !settings.draw_monitors) || batch.skybox != settings.skybox || hidden(batch)) {
         return;
     }
@@ -2164,9 +2175,13 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         }
     }
     const GlassView* view = settings.glass && settings.glass->scene && pane(batch) ? settings.glass : nullptr;
-    const rhi::Pipeline& pipeline = view                         ? *pane_pipelines_[m.no_cull ? 1 : 0]
-                                    : batch.decal                ? *decal_pipelines_[m.modulate ? 1 : 0]
+    const bool use_static = static_pipeline && batch.monitor < 0 && !batch.portal_fade && !batch.decal &&
+                            static_world_material(m);
+    if (use_static) ++static_batches_;
+    const rhi::Pipeline& pipeline = view                                 ? *pane_pipelines_[m.no_cull ? 1 : 0]
+                                    : batch.decal                        ? *decal_pipelines_[m.modulate ? 1 : 0]
                                     : batch.portal_fade && !m.translucent ? *pipelines_[1][m.no_cull ? 1 : 0]
+                                    : use_static                         ? *static_pipeline
                                                                          : pipeline_for(m);
     if (&pipeline != bound) {
         cmd.set_pipeline(pipeline);
@@ -2272,11 +2287,11 @@ std::optional<std::pair<formats::Vec3, formats::Vec3>> WorldRenderer::moved_box(
 
 void WorldRenderer::draw_batches(rhi::CommandList& cmd, const std::vector<Batch>& batches,
                                  const std::array<float, 16>& vp, const WorldDrawSettings& settings, std::size_t rows,
-                                 rhi::ShaderDataRef data) {
+                                 rhi::ShaderDataRef data, const rhi::Pipeline* static_pipeline) {
     // Bound again at each pipeline change.
     const rhi::Pipeline* bound = nullptr;
     for (const Batch& batch : batches) {
-        draw_batch(cmd, batch, vp, settings, rows, bound, &data);
+        draw_batch(cmd, batch, vp, settings, rows, bound, &data, static_pipeline);
     }
 }
 
@@ -2295,11 +2310,13 @@ bool WorldRenderer::monitor_visible(std::size_t index, const formats::ViewVisibi
 }
 
 void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                                const WorldDrawSettings& settings) {
+                                const WorldDrawSettings& settings, bool primary) {
     if (!vertices_) {
         return;
     }
-    cmd.set_pipeline(*pipelines_[0][0]);
+    const auto* variant = static_opaque_ && settings.can_use_static_world(primary, device_.msaa())
+                              ? static_opaque_.get() : nullptr;
+    cmd.set_pipeline(variant ? *variant : *pipelines_[0][0]);
     cmd.set_vertex_buffer(*vertices_);
     cmd.set_index_buffer(*indices_);
     // The view's shader data placed once for the faces, the decals and those
@@ -2307,7 +2324,18 @@ void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 1
     // seen ran out of shader data).
     const std::size_t rows = build_shader_data(settings);
     const rhi::ShaderDataRef data = cmd.set_shader_data(shader_data_.data(), shader_data_.size() * sizeof(float));
-    draw_batches(cmd, opaque_, view_projection, settings, rows, data);
+    const auto before = static_batches_;
+    draw_batches(cmd, opaque_, view_projection, settings, rows, data, variant);
+    if (primary && static_opaque_) {
+        ++primary_views_;
+        if (before != static_batches_) ++static_views_;
+        if (primary_views_ == 1 || primary_views_ % 120 == 0) {
+            std::cout << "world: static shader views=" << static_views_ << '/' << primary_views_
+                      << " batches=" << static_batches_ << " dynamic_lights="
+                      << (settings.dynamic_lights ? settings.dynamic_lights->size() : 0)
+                      << " lamp_shadows=" << (settings.lamp_shadows != nullptr) << " samples=" << device_.msaa() << '\n';
+        }
+    }
     draw_batches(cmd, decals_, view_projection, settings, rows, data);
     draw_dynamic_decals(cmd, view_projection, settings, rows, data);
 }

@@ -334,6 +334,9 @@ public:
         return create_render_target(side, side, 1, true);
     }
     virtual std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) = 0;
+    // Optional single-sample world variant, prepared at map load. A null
+    // result keeps the regular pipeline for all lighting conditions.
+    virtual std::unique_ptr<Pipeline> create_static_world_pipeline(const PipelineDesc&) { return {}; }
     // `textures.size()` must equal the pipeline's texture_count.
     virtual std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,
                                                          std::span<const Texture* const> textures) = 0;

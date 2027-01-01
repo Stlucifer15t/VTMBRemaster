@@ -703,6 +703,7 @@ public:
                                                        std::uint32_t samples = 1, bool sampled_depth = false,
                                                        Format format = Format::Undefined) override;
     std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) override;
+    std::unique_ptr<Pipeline> create_static_world_pipeline(const PipelineDesc& desc) override;
     std::unique_ptr<RenderTarget> create_lamp_shadow_target(std::uint32_t side) override {
         auto map = std::make_unique<GlesRenderTarget>(*this, 1, 1, 1, true, Format::Undefined);
         map->defer_lamp_storage(side);
@@ -806,6 +807,7 @@ private:
     std::uint32_t wanted_samples_ = 1;
     std::uint32_t window_samples_ = 1;
     bool float_targets_ = false;
+    bool allow_static_world_ = false;
     float output_gamma_ = 1.0f;
     bool gamma_frame_ = false;
     bool capture_requested_ = false;
@@ -1244,6 +1246,9 @@ GlesDevice::GlesDevice(platform::Window& window, const GlesOptions& options) : c
     log_string("GL_RENDERER", GL_RENDERER);
     log_string("GL_SHADING_LANGUAGE_VERSION", GL_SHADING_LANGUAGE_VERSION);
     query_capabilities();
+    // Limit the extra program to the measured driver family and data path.
+    allow_static_world_ = options.allow_static_world && storage_align_ && info_.adapter.starts_with("Mali-G52");
+    std::cout << "gles: static world shader allowed=" << allow_static_world_ << '\n';
     check_gl("after the context");
     context_.set_swap_interval(options.vsync ? 1 : 0);
     glEnable(GL_DEPTH_TEST);
@@ -1567,6 +1572,33 @@ std::unique_ptr<Pipeline> GlesDevice::create_pipeline(const PipelineDesc& desc) 
     if (float_targets_) {
         pipeline->program(false, true);
     }
+    return pipeline;
+}
+
+std::unique_ptr<Pipeline> GlesDevice::create_static_world_pipeline(const PipelineDesc& desc) {
+    if (!allow_static_world_ || wanted_samples_ != 1 || desc.pixel.glsl_es_storage.empty() ||
+        !desc.pixel.glsl_es_storage.front()) {
+        return {};
+    }
+    if (!check_gl("before static world pipeline")) fail("GL error before static world pipeline");
+    const auto start = std::chrono::steady_clock::now();
+    auto pipeline = std::make_unique<GlesPipeline>(*this, desc);
+    try {
+        // The full program is already built. Warm both formats here so a
+        // change of lighting or tone mapping cannot link this shader mid-draw.
+        pipeline->program(false, false);
+        if (has_color_buffer_float_) pipeline->program(false, true);
+    } catch (const std::runtime_error& e) {
+        // An optional shader rejected by the compiler can be left out. A
+        // GL error (especially OOM) still fails the load with diagnostics.
+        if (!check_gl("static world shader compilation")) throw;
+        std::cout << "gles: using full world shader: " << e.what() << '\n';
+        return {};
+    }
+    if (!check_gl("static world pipeline")) fail("GL error building static world pipeline");
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    std::cout << "gles: static world shader ready in " << std::chrono::duration<double, std::milli>(elapsed).count()
+              << " ms\n";
     return pipeline;
 }
 

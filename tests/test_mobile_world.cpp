@@ -5,6 +5,7 @@
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 #include "openbl/game/player_body.hpp"
+#include "openbl/render/world_renderer.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/player.hpp"
@@ -47,6 +48,55 @@ formats::BspFile pool(float depth, bool ledge = false) {
     return bsp;
 }
 } // namespace
+
+TEST_CASE("Mobile world: world lighting is selected anew for each draw view") {
+    render::WorldDrawSettings view;
+    CHECK(view.can_use_static_world(true, 1));
+    CHECK_FALSE(view.can_use_static_world(false, 1)); // Reflection, refraction, monitor or cubemap.
+    for (unsigned samples : {2u, 4u, 8u}) {
+        CHECK_FALSE(view.can_use_static_world(true, samples));
+    }
+    view.skybox = true;
+    CHECK_FALSE(view.can_use_static_world(true, 1));
+    view.skybox = false;
+    view.fog.feeding = render::Fog::Feeding::Grey;
+    CHECK_FALSE(view.can_use_static_world(true, 1));
+    view.fog = {};
+    render::GlassView glass;
+    view.glass = &glass;
+    CHECK_FALSE(view.can_use_static_world(true, 1));
+    view.glass = nullptr;
+
+    render::DynamicLights effects;
+    std::vector<render::DynamicLight> lights;
+    view.dynamic_lights = &lights;
+    CHECK(view.can_use_static_world(true, 1));
+    effects.add({10, 20, 30}, 255, 192, 64, 1, 100, 0.05f, 0, 2, render::kMuzzleFlashLightKey);
+    lights = effects.at(2, {}, render::DynamicLights::Lit::World);
+    REQUIRE(lights.size() == 1);
+    CHECK_FALSE(view.can_use_static_world(true, 1));
+    std::array<float, 4 * 9 * 4> lamps{};
+    view.lamp_shadows = &lamps;
+    CHECK_FALSE(view.can_use_static_world(true, 1));
+    lights = effects.at(2.1f, {}, render::DynamicLights::Lit::World);
+    REQUIRE(lights.empty());
+    CHECK_FALSE(view.can_use_static_world(true, 1)); // A supplied lamp table always takes precedence.
+    view.lamp_shadows = nullptr;
+    CHECK(view.can_use_static_world(true, 1));
+}
+
+TEST_CASE("Mobile world: special surfaces keep the original pipeline") {
+    render::RenderMaterial material;
+    material.alpha_test = true; // A single-sided cut-out still tests its alpha.
+    CHECK(render::static_world_material(material));
+    using M = render::RenderMaterial;
+    for (auto flag : {&M::no_cull, &M::translucent, &M::additive, &M::decal, &M::glass, &M::glass_only,
+                      &M::water, &M::painted_water, &M::camera_feed, &M::text_console}) {
+        material.*flag = true;
+        CHECK_FALSE(render::static_world_material(material));
+        material.*flag = false;
+    }
+}
 
 TEST_CASE("Mobile world: pedestrians commit to a clear side and pass without overlapping") {
     test::TempDir tmp;
