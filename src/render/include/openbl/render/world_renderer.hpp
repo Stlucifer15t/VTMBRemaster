@@ -15,6 +15,7 @@
 #include "openbl/render/light_styles.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/translucent.hpp"
+#include "openbl/render/world_light_bounds.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
@@ -50,6 +51,8 @@ struct WaterLamp {
     std::array<float, 3> color{}; // Hue times strength times how far it has faded in.
     float reach = 1500.0f;        // Water this far from it shows none.
 };
+
+enum class WorldView { Other, Main, Water };
 
 struct WorldDrawSettings {
     // Lightmap scale in linear space. The original pixel shaders compute
@@ -107,11 +110,13 @@ struct WorldDrawSettings {
     // the original's.
     const GlassView* glass = nullptr;
 
-    // Checked for every view: a torch, muzzle flash or newly visible lamp
-    // needs the full shader on the very first frame, indoors or outdoors.
-    bool can_use_static_world(bool primary, std::uint32_t samples) const {
-        return primary && samples == 1 && !skybox && fog.feeding == Fog::Feeding::None && !glass &&
-               !lamp_shadows && (!dynamic_lights || dynamic_lights->empty());
+    bool has_dynamic_lights() const { return dynamic_lights && !dynamic_lights->empty(); }
+
+    // A candidate only: on a lit main view the visible ranges must also
+    // clear every light on this frame. Water views require no lights at all.
+    bool allows_static_batches(WorldView view, std::uint32_t samples) const {
+        return (view == WorldView::Main || (view == WorldView::Water && !has_dynamic_lights())) && samples == 1 &&
+               !skybox && fog.feeding == Fog::Feeding::None && !glass && !lamp_shadows;
     }
 };
 
@@ -196,7 +201,7 @@ public:
     // `view_projection` is a column-major 4x4 matrix. Callers mixing in other
     // geometry draw all opaque passes before the translucent pass.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                     const WorldDrawSettings& settings, bool primary = false);
+                     const WorldDrawSettings& settings, WorldView view = WorldView::Other);
 
     // OpenBL's floor reflections (docs/RENDERING.md#floor-reflections):
     // outside any pass, once the view is drawn into a target with sampled
@@ -346,6 +351,7 @@ private:
             std::uint32_t index_count = 0;
             std::vector<std::int32_t> clusters;
             formats::Vec3 mins{}, maxs{};
+            WorldLightBounds light_bounds;
         };
         std::vector<Run> runs;
 
@@ -376,6 +382,7 @@ private:
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_;
     std::unique_ptr<rhi::Pipeline> static_opaque_;
     std::uint64_t primary_views_ = 0, static_views_ = 0, static_batches_ = 0;
+    std::uint64_t water_views_ = 0, static_water_views_ = 0;
     void draw_water(rhi::CommandList& cmd, const std::array<float, 16>& vp, const WorldDrawSettings& settings);
 
     std::vector<Batch> opaque_;

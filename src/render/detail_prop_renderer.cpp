@@ -271,9 +271,11 @@ void DetailPropRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>
                 continue;
             }
             float d2 = 0.0f;
-            for (std::size_t k = 0; k < 3; ++k) {
-                const float c = (run.mins[k] + run.maxs[k]) * 0.5f - eye[k];
-                d2 += c * c;
+            if (m.translucent) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const float c = (run.mins[k] + run.maxs[k]) * 0.5f - eye[k];
+                    d2 += c * c;
+                }
             }
             sorted_.push_back({d2, &run});
         }
@@ -297,9 +299,18 @@ void DetailPropRenderer::draw(rhi::CommandList& cmd, const std::array<float, 16>
         std::copy(wind.begin(), wind.end(), pc.wind);
         cmd.set_bind_group(*batch.bind_group);
         cmd.push_constants(&pc, sizeof(pc));
+        // Grass and pebbles can occupy hundreds of adjacent clusters. Join
+        // only index ranges already consecutive in the final drawing order.
+        std::uint32_t first = 0, count = 0;
         for (const auto& [d2, run] : sorted_) {
-            cmd.draw_indexed(run->index_count, run->first_index);
+            if (first + count != run->first_index) {
+                if (count) cmd.draw_indexed(count, first);
+                first = run->first_index;
+                count = 0;
+            }
+            count += run->index_count;
         }
+        if (count) cmd.draw_indexed(count, first);
     }
 }
 

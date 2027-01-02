@@ -7,17 +7,23 @@
 The signed `game-release.apk` (`org.openbl.game`) targets 64-bit ARM Android 8.0 and
 newer. Supply your own PC game files. The default renderer uses OpenGL ES 3.1 shaders;
 the prop shader also requires `GL_OES_sample_variables`. Driver support varies. The
-optional shader for single-sample views without dynamic lighting is limited to
-Mali-G52 devices with buffer textures. Other GPUs use the regular world shader.
+optional single-sample shader is limited to Mali-G52 devices with buffer textures.
+It handles eligible opaque surfaces outside dynamic lights' reach and water views
+with no dynamic lights. Lamp shadows, nearby lights and uncertain bounds keep the full path.
+`--full-world-shader` disables this optimization for comparisons.
 
 For a device comparison, use the same save, camera direction, renderer, resolution
 and graphics settings. Record at least 30 seconds inside and 30 seconds on a busy
 street. Check the transition in both directions and report the first and repeat load
 times separately. Check Settings in both landscape orientations and verify Pause is
-unobstructed with Show FPS enabled, including with a custom button layout.
+unobstructed with Show FPS enabled, including with a custom button layout. For
+Ocean House, report the grounds by the trailer, lobby and basement separately.
+Check that the lights still fall on the trailer and that you can crawl through
+the broken basement wall after a thrown prop hits you. For Santa Monica, test
+the sewers separately from the streets and check the reflections while turning.
 
 For feedback include the APK version, phone model, Android version, `renderer:`,
-`options: video`, `performance:` and `frame pacing:` lines from the latest run in
+`options: video`, `performance:`, `frame pacing:` and `player sample:` lines from the latest run in
 `Download/VTMBRemastered/log.txt`. Remove personal paths before sharing. Keep
 dialogue and gameplay results separate.
 

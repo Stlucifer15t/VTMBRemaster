@@ -10,28 +10,6 @@
 
 namespace openbl::app::touch {
 
-using HotkeyType = sim::Character::HotkeyType;
-
-inline bool pill_bottle(std::string_view name) {
-    // The game's prescription item has the first spelling in its class name.
-    return formats::iequals(name, "item_g_drugs_pill_bottle") || formats::iequals(name, "item_g_drugs_perscription_bottle") ||
-           formats::iequals(name, "item_g_drugs_prescription_bottle");
-}
-
-inline HotkeyType pack_hotkey(std::string_view key) {
-    if (formats::iequals(key, "item_g_bloodpack")) return HotkeyType::Bloodpack;
-    if (formats::iequals(key, "item_g_bluebloodpack")) return HotkeyType::BlueBloodpack;
-    if (formats::iequals(key, "item_g_eldervitaepack")) return HotkeyType::ElderVitae;
-    return HotkeyType::None;
-}
-
-inline bool slot_allowed(Icon picker, HotkeyType type) {
-    using T = HotkeyType;
-    if (picker == Arsenal) return type == T::None || type == T::Melee || type == T::Ranged;
-    return picker == Blood && (type == T::None || type == T::Discipline || type == T::Bloodpack ||
-                               type == T::BlueBloodpack || type == T::ElderVitae);
-}
-
 inline std::string item_label(const std::string& key, const formats::ItemDef& d) {
     if (!d.print_name.empty() && d.print_name.front() != '#') return d.print_name;
     auto s = key.starts_with("item_w_") || key.starts_with("item_g_") ? key.substr(7) : key;
@@ -63,12 +41,11 @@ inline bool available(const sim::Character& c, Icon picker, const Option& o) {
     const auto& d = def->second;
     const auto it = c.items.find(o.key);
     const bool held = it != c.items.end() && it->second > 0;
-    if (o.kind == Option::Kind::Weapon) {
-        const bool fists = formats::iequals(o.key, "item_w_fists");
-        return (fists || (held && d.visible_in_hud)) && c.can_wield(o.key) && (sim::melee_item(d) || sim::ranged_item(d));
-    }
-    if (!held) return false;
-    return o.kind == Option::Kind::Pills && pill_bottle(o.key) && d.type.starts_with("generic");
+    const bool fists = formats::iequals(o.key, "item_w_fists");
+    // Some NPC powers and generic items have a Close_Combat activation too.
+    const bool melee = (fists || d.type.starts_with("weapon_melee")) && sim::melee_item(d);
+    return o.kind == Option::Kind::Weapon && (fists || (held && d.visible_in_hud)) && c.can_wield(o.key) &&
+           (melee || sim::ranged_item(d));
 }
 
 inline WheelMenu wheel_menu(const sim::Character& c, Icon picker, const std::vector<std::string>& weapons,
@@ -87,8 +64,17 @@ inline WheelMenu wheel_menu(const sim::Character& c, Icon picker, const std::vec
         o.selected_art = ui::Inventory::sprite(c, d, true);
         o.art_width = d.sprite_width;
         o.art_height = d.sprite_height;
-        o.bindable = kind == K::Weapon || (kind == K::BloodPack && pack_hotkey(key) != HotkeyType::None);
-        menu.items.push_back(std::move(o));
+        if (kind == K::Weapon && sim::ranged_item(d)) {
+            o.ranged = true;
+            // A gun has a full magazine until its first draw, as in the HUD.
+            // Reading the selector never initializes a magazine or spends ammo.
+            if (d.magazine > 0) {
+                const auto magazine = c.magazines.find(key), spare = c.ammo.find(key);
+                o.loaded = magazine == c.magazines.end() ? d.magazine : magazine->second;
+                o.reserve = spare == c.ammo.end() ? 0 : spare->second;
+            }
+        }
+        menu.push_back(std::move(o));
     };
     if (picker == Arsenal) {
         for (const auto& key : weapons) item(key, K::Weapon, 0);
@@ -106,56 +92,14 @@ inline WheelMenu wheel_menu(const sim::Character& c, Icon picker, const std::vec
                 o.art = ui::Hud::discipline_tile(key, false);
                 o.selected_art = ui::Hud::discipline_tile(key, true);
                 o.orb = ui::Hud::discipline_orb(rules, key);
-                menu.items.push_back(std::move(o));
+                menu.push_back(std::move(o));
             }
         }
         for (const auto& [key, count] : c.items) {
-            const auto it = rules.item_defs.find(key);
-            if (count <= 0 || it == rules.item_defs.end()) continue;
-            if (it->second.type.starts_with("bloodpack")) item(key, K::BloodPack, count);
-            else if (pill_bottle(key)) item(key, K::Pills, count);
+            if (count > 0) item(key, K::BloodPack, count);
         }
-    }
-    // The ten physical shortcuts remain shared with the keyboard editor.
-    // Show only this category's bindings and vacant slots, with real numbers.
-    for (std::size_t i = 0; i < c.hotkeys.size(); ++i) {
-        const auto& key = c.hotkeys[i];
-        if (!slot_allowed(picker, key.type)) continue;
-        Option slot{{}, key.type == HotkeyType::None ? "Empty" : "Unavailable", K::Empty};
-        if (key.type != HotkeyType::None) {
-            const auto found = std::find_if(menu.items.begin(), menu.items.end(), [&](const Option& o) {
-                if (o.kind == K::BloodPack) return pack_hotkey(o.key) == key.type;
-                if (!formats::iequals(o.key, key.name)) return false;
-                if (o.kind == K::Weapon) return key.type == HotkeyType::Melee || key.type == HotkeyType::Ranged;
-                return o.kind == K::Discipline && key.type == HotkeyType::Discipline && (!o.level || o.level == key.level);
-            });
-            if (found != menu.items.end()) slot = *found;
-            else slot.kind = picker == Arsenal ? K::Weapon : K::Discipline;
-        }
-        slot.slot = static_cast<int>(i);
-        menu.slots.push_back(std::move(slot));
     }
     return menu;
-}
-
-inline bool bind_shortcut(sim::Character& c, Icon picker, const Option& pick) {
-    using K = Option::Kind;
-    if (pick.slot < 0 || static_cast<std::size_t>(pick.slot) >= c.hotkeys.size()) return false;
-    auto& slot = c.hotkeys[static_cast<std::size_t>(pick.slot)];
-    if (!slot_allowed(picker, slot.type)) return false;
-    if (pick.kind == K::Clear) {
-        slot = {};
-        return true;
-    }
-    if (!pick.bindable || !available(c, picker, pick)) return false;
-    HotkeyType type = HotkeyType::None;
-    if (pick.kind == K::Discipline) type = HotkeyType::Discipline;
-    else if (pick.kind == K::BloodPack) type = pack_hotkey(pick.key);
-    else if (pick.kind == K::Weapon)
-        type = sim::ranged_item(c.rules().item_defs.at(pick.key)) ? HotkeyType::Ranged : HotkeyType::Melee;
-    if (type == HotkeyType::None) return false;
-    slot = {type, pick.key, pick.level};
-    return true;
 }
 
 } // namespace openbl::app::touch

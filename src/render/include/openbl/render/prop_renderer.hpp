@@ -320,6 +320,7 @@ private:
         const rhi::Pipeline* pipeline = nullptr;
         const Model* model = nullptr;
     };
+    static bool visible(const Instance& inst, const PropDrawSettings& settings, bool translucent);
     // Draws one instance's opaque or translucent part (a fading instance's
     // translucent part is all of it); `data`: shader data to bind, or null to place shader_data_.
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& view_projection, const PropDrawSettings& settings,

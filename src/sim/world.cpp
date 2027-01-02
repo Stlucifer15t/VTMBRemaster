@@ -3061,7 +3061,7 @@ const std::vector<std::uint32_t>* World::solids_near(const formats::Vec3& start,
 }
 
 Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
-                   const formats::Vec3& maxs, std::int32_t mask, EntityId ignore, EntityId ignore2) const {
+                   const formats::Vec3& maxs, std::int32_t mask, EntityId ignore, EntityId ignore2, Overlap overlap) const {
     Trace best = collision_->trace(0, start, end, mins, maxs, mask);
     const EntityId ignored_family = ignore2 != kNoEntity ? family(ignore2) : kNoEntity;
     const bool debris = physics_.any_debris() && !(mask & contents::Debris);
@@ -3150,6 +3150,11 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         const PhysicsProps::Body* b = physics_.body(id);
         return b && !b->frozen && b->mass < PhysicsProps::kShoveMass;
     };
+    // A thrown prop can settle partly inside the player's box (the toolbox
+    // in the Ocean House basement). No single step then clears the overlap.
+    // Exclude only that contact, before combining hits: the floor, walls
+    // and every prop approached from outside must still stop this sweep.
+    const bool leaving = overlap == Overlap::LeaveLooseProps && player_ && ignore == player_->id();
     if ((mask & contents::Solid) && !(mask & contents::SkipProps) && focus_.active) {
         // Focused (a body's corners): the props near, posed already.
         const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
@@ -3167,6 +3172,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 continue;
             }
             Trace t = collision_->trace_group(p.group, p.pose, start, end, mins, maxs, mask);
+            if (leaving && t.start_solid && p.light) continue;
             meets(t, p.id);
         }
     } else if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
@@ -3199,6 +3205,7 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 pose = moved->after(pose);
             }
             Trace t = collision_->trace_group(group, pose, start, end, mins, maxs, mask);
+            if (leaving && t.start_solid && shoved(id)) return;
             meets(t, id);
         };
         if (near) {

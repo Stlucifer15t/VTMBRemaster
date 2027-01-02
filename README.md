@@ -37,7 +37,7 @@ What works today:
 
 Choose `game-release.apk` for a 64-bit ARM phone running Android 8 or newer. Supply the game data from your own PC copy. GitHub Actions builds and signs the APK. New commits advance the game version, so builds from the same signing key can update in place. The [rolling build](https://github.com/Stlucifer15t/VTMBRemaster/releases/tag/android-game) follows successful builds on `main`.
 
-**Quick tips:** Set your crosshair in **Options → Gameplay**. Tap **Weapons** to equip a weapon. Choose a skill or blood pack under **Disciplines**, then tap **Cast**. Double-tap to skip a hint when prompted. In supported theatre scenes, double-tap or hold the top-right skip control.
+**Quick tips:** Set your crosshair in **Options → Gameplay**. Tap the pistol to see your weapons and ammunition, then tap a row to equip it. Tap the red ankh to choose a discipline or blood pack, then tap the bat (**Cast**) to use it. Tap **Crouch** once to sneak and again to stand. Double-tap to skip a hint when prompted. In supported theatre scenes, double-tap or hold the top-right skip control.
 
 | Milestone | State |
 |---|---|

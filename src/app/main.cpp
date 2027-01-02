@@ -5376,7 +5376,10 @@ private:
         // this order. The shadows go on the world and the static props, under characters.
         record_parallel(cmd, {[&](rhi::CommandList& c) {
                                   const Profile::Scope profile("view CPU: world opaque");
-                                  world_->draw_opaque(c, m, settings_, v.primary);
+                                  const auto pass = v.primary ? render::WorldView::Main
+                                                    : v.keep  ? render::WorldView::Water
+                                                              : render::WorldView::Other;
+                                  world_->draw_opaque(c, m, settings_, pass);
                               },
                               [&](rhi::CommandList& c) {
                                   const Profile::Scope profile("view CPU: props opaque");
@@ -17592,6 +17595,20 @@ int run(const Options& given, Display& kept, Run& state) {
                         std::cout << "frame pacing: p50_ms=" << percentile(50) << " p95_ms=" << percentile(95)
                                   << " p99_ms=" << percentile(99) << " over_50ms=" << over_50ms << "/"
                                   << performance_frames << "\n";
+#ifdef __ANDROID__
+                        // One sample at the end of the window. Distinguish streets from
+                        // sewers on the same map, and a collision from an idle player.
+                        const auto& world = session->world();
+                        if (const auto* p = world.player(); p && !performance_dialogue) {
+                            const auto at = p->feet();
+                            const auto hit = world.trace(at, at, p->mins(), p->maxs(), sim::contents::PlayerSolid, p->id());
+                            const auto* prop = hit.entity >= 0 ? world.entity(static_cast<sim::EntityId>(hit.entity)) : nullptr;
+                            std::cout << "player sample: feet=" << at[0] << ',' << at[1] << ',' << at[2]
+                                      << " yaw=" << p->facing() << " crouch=" << p->crouched() << " ground=" << p->on_ground()
+                                      << " water=" << p->water_level() << " wish_speed=" << p->wish_speed()
+                                      << " overlap=" << (prop ? prop->classname() : hit.start_solid ? "world" : "none") << '\n';
+                        }
+#endif
                         frame_ms.fill(0);
                         over_50ms = 0;
                         performance_totals = totals;
@@ -17677,17 +17694,10 @@ int run(const Options& given, Display& kept, Run& state) {
                     using K = app::touch::Option::Kind;
                     auto* c = character();
                     if (!c || !scene || session->world().frenzy().frenzying()) return;
-                    if (pick.slot >= 0) {
-                        if (app::touch::bind_shortcut(*c, icon, pick)) session->world().touch();
-                        return;
-                    }
                     if (!app::touch::available(*c, icon, pick)) return;
                     if (pick.kind == K::Weapon) {
                         if (!formats::iequals(session->world().player()->active_weapon(), pick.key))
                             scene->inventory_action(ui::Inventory::Request::Equip, pick.key);
-                    } else if (pick.kind == K::Pills) {
-                        // The shipped pill bottles are inventory items, with no blood or healing effect.
-                        if (inventory && inventory->inspect_owned(*c, pick.key)) inventory_open = true;
                     } else if (pick.kind == K::BloodPack) {
                         pad.equipped_pack = pick.key;
                     } else if (pick.kind == K::Discipline) {
@@ -20436,6 +20446,7 @@ int run(const Options& given, Display& kept, Run& state) {
 #ifdef __ANDROID__
                 const auto* aimed = target != sim::kNoEntity ? world.entity(target) : nullptr;
                 pad.hack = aimed && (aimed->classname() == "prop_hacking" || aimed->classname() == "prop_keypad");
+                pad.crouch = world.player() && world.player()->crouched();
 #endif
                 // The cinematic bars (docs/scripting/camera_tracks.md#the-cinematic-bars):
                 // black above and below, cutting the picture to 16:9 at most,

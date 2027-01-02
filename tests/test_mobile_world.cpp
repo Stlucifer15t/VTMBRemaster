@@ -1,10 +1,12 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
 #include "openbl/formats/vpk.hpp"
 #include "openbl/game/npc_walk.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 #include "openbl/game/player_body.hpp"
+#include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -14,6 +16,8 @@
 #include "openbl/sim/world.hpp"
 
 #include <doctest/doctest.h>
+
+#include <cstring>
 
 using namespace openbl;
 
@@ -51,39 +55,94 @@ formats::BspFile pool(float depth, bool ledge = false) {
 } // namespace
 
 TEST_CASE("Mobile world: world lighting is selected anew for each draw view") {
+    using V = render::WorldView;
     render::WorldDrawSettings view;
-    CHECK(view.can_use_static_world(true, 1));
-    CHECK_FALSE(view.can_use_static_world(false, 1)); // Reflection, refraction, monitor or cubemap.
+    CHECK(view.allows_static_batches(V::Main, 1));
+    CHECK(view.allows_static_batches(V::Water, 1));
+    CHECK_FALSE(view.allows_static_batches(V::Other, 1)); // Monitor, editor or cubemap.
     for (unsigned samples : {2u, 4u, 8u}) {
-        CHECK_FALSE(view.can_use_static_world(true, samples));
+        CHECK_FALSE(view.allows_static_batches(V::Main, samples));
+        CHECK_FALSE(view.allows_static_batches(V::Water, samples));
     }
     view.skybox = true;
-    CHECK_FALSE(view.can_use_static_world(true, 1));
+    CHECK_FALSE(view.allows_static_batches(V::Main, 1));
+    CHECK_FALSE(view.allows_static_batches(V::Water, 1));
     view.skybox = false;
     view.fog.feeding = render::Fog::Feeding::Grey;
-    CHECK_FALSE(view.can_use_static_world(true, 1));
+    CHECK_FALSE(view.allows_static_batches(V::Main, 1));
     view.fog = {};
     render::GlassView glass;
     view.glass = &glass;
-    CHECK_FALSE(view.can_use_static_world(true, 1));
+    CHECK_FALSE(view.allows_static_batches(V::Main, 1));
     view.glass = nullptr;
 
     render::DynamicLights effects;
     std::vector<render::DynamicLight> lights;
     view.dynamic_lights = &lights;
-    CHECK(view.can_use_static_world(true, 1));
+    CHECK(view.allows_static_batches(V::Main, 1));
     effects.add({10, 20, 30}, 255, 192, 64, 1, 100, 0.05f, 0, 2, render::kMuzzleFlashLightKey);
     lights = effects.at(2, {}, render::DynamicLights::Lit::World);
     REQUIRE(lights.size() == 1);
-    CHECK_FALSE(view.can_use_static_world(true, 1));
+    CHECK(view.has_dynamic_lights());
+    CHECK_FALSE(view.allows_static_batches(V::Water, 1));
     std::array<float, 4 * 9 * 4> lamps{};
     view.lamp_shadows = &lamps;
-    CHECK_FALSE(view.can_use_static_world(true, 1));
+    CHECK_FALSE(view.allows_static_batches(V::Main, 1));
     lights = effects.at(2.1f, {}, render::DynamicLights::Lit::World);
     REQUIRE(lights.empty());
-    CHECK_FALSE(view.can_use_static_world(true, 1)); // A supplied lamp table always takes precedence.
+    CHECK_FALSE(view.has_dynamic_lights());
+    CHECK_FALSE(view.allows_static_batches(V::Main, 1)); // A supplied lamp table always takes precedence.
+    CHECK_FALSE(view.allows_static_batches(V::Water, 1));
     view.lamp_shadows = nullptr;
-    CHECK(view.can_use_static_world(true, 1));
+    CHECK(view.allows_static_batches(V::Main, 1));
+    CHECK(view.allows_static_batches(V::Water, 1));
+}
+
+TEST_CASE("Mobile world: flat lighting bounds include neighbouring luxels and fail closed for uncertain surfaces") {
+    struct Vertex {
+        float position[3], lightmap_uv[2], bump_step = 0;
+    };
+    const Vertex a{{0, 0, 0}, {.25f, .25f}}, b{{32, 16, 0}, {.375f, .25f}}, c{{-16, 16, 32}, {.25f, .50f}};
+    const formats::Vec3 lo{-16, 0, 0}, hi{32, 16, 32};
+    std::array<render::DynamicLight, 3> lights{};
+    for (auto& light : lights) {
+        light.radius = 80;
+        light.origin = {800, 800, 100};
+    }
+    render::WorldLightBounds bounds;
+    CHECK_FALSE(bounds.outside_lights(lo, hi, lights));
+    bounds.include(a, b, c, 16, 8); // Both edges are two luxels long.
+    CHECK(bounds.outside_lights(lo, hi, lights));
+    for (auto& light : lights) {
+        light.origin = {0, 0, 0};
+        CHECK_FALSE(bounds.outside_lights(lo, hi, lights));
+        // In reach of a corner of the filtering footprint, outside the
+        // triangle's ordinary box plus the radius.
+        light.origin = {hi[0] + light.radius + 22, 16, 0};
+        CHECK_FALSE(bounds.outside_lights(lo, hi, lights));
+        light.origin = {-800, 0, 0};
+        CHECK(bounds.outside_lights(lo, hi, lights));
+    }
+    auto different = c;
+    different.bump_step = .125f;
+    auto mixed = bounds;
+    mixed.include(a, b, different, 16, 8);
+    CHECK_FALSE(mixed.outside_lights(lo, hi, lights));
+    bounds.include(a, b, b, 16, 8); // A collapsed UV never proves a light absent.
+    CHECK_FALSE(bounds.outside_lights(lo, hi, lights));
+}
+
+TEST_CASE("Mobile world: a sprite's frustum bounds include rotated corners and off-centre pivots") {
+    CHECK(render::sprite_reach(6, 8, 1, {.5f, .5f}) >= 5);
+    CHECK(render::sprite_reach(6, 8, -2, {1, 0}) >= 20);
+    CHECK(render::sprite_reach(6, 8, 1, {-1, 1}) >= std::hypot(12.f, 8.f));
+    formats::BspFile bsp;
+    formats::ViewVisibility visibility(bsp);
+    const std::array<float, 4> reflected{0, 0, 1, -10};
+    visibility.update({}, {}, &reflected);
+    const float r = render::sprite_reach(6, 8, 1, {0, 0});
+    CHECK(visibility.object({}, {-r, -r, -r}, {r, r, r}));
+    CHECK_FALSE(visibility.object({}, {-r, -r, -r - 1}, {r, r, r - 1}));
 }
 
 TEST_CASE("Mobile world: special surfaces keep the original pipeline") {
@@ -181,6 +240,71 @@ TEST_CASE("Mobile world: pedestrians commit to a clear side and pass without ove
         CHECK(avoided);
         CHECK(arrived);
         CHECK(returned);
+    }
+}
+
+TEST_CASE("Mobile world: a loose prop overlapping a crouched player cannot trap them or mask the floor") {
+    // A small box at ankle height, like the thrown toolbox in the Ocean
+    // House music room. Use only a synthetic model header for its box.
+    test::TempDir tmp;
+    const auto game = tmp.path() / "Vampire";
+    std::filesystem::create_directories(game);
+    formats::write_vpk(game / "pack000.vpk", {});
+    std::vector<std::byte> mdl(0x1a8);
+    const auto size = static_cast<std::uint32_t>(mdl.size());
+    const float bounds[]{-8, -8, 0, 8, 8, 9};
+    std::memcpy(mdl.data(), "IDST", 4);
+    std::memcpy(mdl.data() + 4, &formats::kMdlVersion, 4);
+    std::memcpy(mdl.data() + 0x8c, &size, 4);
+    std::memcpy(mdl.data() + 0xb4, bounds, sizeof(bounds));
+    test::write_raw(game / "models/loose.mdl", mdl);
+    const vfs::GameFileSystem fs(tmp.path());
+    for (const float dt : {1.f / 60, 1.f / 30, .1f}) {
+        CAPTURE(dt);
+        auto bsp = pool(0);
+        bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"(
+            { "classname" "worldspawn" }
+            { "classname" "prop_physics" "origin" "-14 0 1" "model" "models/loose.mdl" "solid" "2" "spawnflags" "1" }
+        )");
+        sim::World world(bsp);
+        world.start();
+        auto& p = world.spawn_player();
+        REQUIRE(p.teleport(world, {0, 0, 1}));
+        sim::UserCommand cmd;
+        cmd.crouch = true;
+        for (float t = 0; t < .65f; t += dt) p.move(world, cmd, dt);
+        REQUIRE(p.crouched());
+        const auto start = p.feet();
+        REQUIRE(world.load_prop_collision(fs) == 1);
+        sim::PhysicsShape shape;
+        shape.mass = 20;
+        shape.extent = {16, 16, 9};
+        shape.points = {{-8, -8, 0}, {8, 8, 9}};
+        world.physics().add(world, 1, shape);
+        const auto blocked = [&](auto from, auto to, sim::World::Overlap mode) {
+            return world.trace(from, to, p.mins(), p.maxs(), sim::contents::PlayerSolid, p.id(), sim::kNoEntity, mode);
+        };
+        using Mode = sim::World::Overlap;
+        REQUIRE(blocked(start, start, Mode::Block).all_solid);
+        world.physics().set_frozen(1, true);
+        CHECK(blocked(start, start, Mode::LeaveLooseProps).all_solid);
+        world.physics().set_frozen(1, false);
+        CHECK(blocked(start, start, Mode::Block).all_solid); // Placement still sees it.
+        cmd.crouch = false;
+        cmd.forward = 1;
+        for (float t = 0; t < .7f; t += dt) {
+            p.move(world, cmd, dt);
+            CHECK(p.on_ground());
+            CHECK(p.feet()[2] == doctest::Approx(start[2]));
+        }
+        CHECK(p.feet()[0] > 30);
+        const auto back = blocked(p.feet(), start, Mode::LeaveLooseProps);
+        CHECK_FALSE(back.start_solid);
+        CHECK(back.entity == 1); // Solid again as soon as the hull is clear.
+        CHECK(back.fraction < 1);
+        shape.mass = sim::PhysicsProps::kShoveMass;
+        world.physics().add(world, 1, shape);
+        CHECK(blocked(start, start, Mode::LeaveLooseProps).all_solid);
     }
 }
 

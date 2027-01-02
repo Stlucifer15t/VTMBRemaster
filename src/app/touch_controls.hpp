@@ -74,10 +74,12 @@ struct Controls {
         if (wheel.icon != Count) {
             // Reserve the header, the central preview, the navigation row
             // and each visible item's hit area in place of the hidden pad.
-            static_assert(game::kTouchButtons.size() + 1 >= Wheel::per_page + 3);
+            static_assert(game::kTouchButtons.size() + 1 >= Wheel::max_items + 3);
             const float cx = width * .5f;
-            rects[0] = {(cx - .62f) * h, 0, 1.24f * h, .115f * h};
-            rects[1] = {(cx - .24f) * h, .31f * h, .48f * h, .31f * h};
+            const float title = h < 260 ? .24f : .16f;
+            rects[0] = {(cx - title) * h, 0, (.62f + title) * h, .115f * h};
+            if (wheel.icon == Blood) rects[1] = {(cx - .24f) * h, .31f * h, .48f * h, .31f * h};
+            if (wheel.items.empty()) rects[1] = {(cx - .4f) * h, .35f * h, .8f * h, .25f * h};
             rects[2] = {(cx - .55f) * h, .865f * h, 1.1f * h, .135f * h};
             for (int i = 0; i < wheel.visible(); ++i) {
                 const auto r = wheel.item_rect(width, i);
@@ -150,6 +152,10 @@ struct Controls {
             return "+use";
         case Leap:
             return "+jump";
+        case Sneak:
+            // The simulation toggles stance on the rising edge. A second
+            // touch-side toggle would swallow every other tap.
+            return "+duck";
         case Reload:
             return "+reload";
         case Pack:
@@ -324,8 +330,6 @@ struct Controls {
                     change_view = true;
                 else if (b.icon == Pause || b.icon == Back)
                     input.press(Key::Escape);
-                else if (b.icon == Sneak)
-                    crouch = !crouch;
                 else if (auto cmd = action(b.icon))
                     send(input, cmd, true);
                 continue;
@@ -379,8 +383,6 @@ struct Controls {
             }
         }
         directions = held_directions;
-        if (crouch && mode == Play)
-            send(input, "+duck", false);
     }
     void draw(render::UiRenderer& ui, double now) {
         if (!atlas || mode == Hidden)

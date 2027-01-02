@@ -1080,22 +1080,21 @@ void PropRenderer::blocks_changed() {
     }
 }
 
+bool PropRenderer::visible(const Instance& inst, const PropDrawSettings& settings, bool translucent) {
+    if (inst.hidden || inst.skybox != settings.skybox || inst.alpha <= 0.0f || (!translucent && inst.alpha < 1.0f) ||
+        (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
+        return false;
+    }
+    // The static props are the world's: they stay in the feeding view.
+    return settings.fog.feeding == Fog::Feeding::None || inst.entity < 0 ||
+           inst.maxs[2] <= settings.fog.feeding_feet + Fog::kFeedingHeight + Fog::kFeedingRise;
+}
+
 void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp,
                                  const PropDrawSettings& settings, std::size_t rows, std::size_t index,
                                  bool translucent, Bound& bound, const rhi::ShaderDataRef* data) {
     const Instance& inst = instances_[index];
-    if (inst.hidden || inst.skybox != settings.skybox || inst.alpha <= 0.0f ||
-        (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
-        return;
-    }
-    if (settings.fog.feeding != Fog::Feeding::None && inst.entity >= 0 &&
-        inst.maxs[2] > settings.fog.feeding_feet + Fog::kFeedingHeight + Fog::kFeedingRise) {
-        return; // (The static props are the world's: they stay.)
-    }
     const bool fading = inst.alpha < 1.0f;
-    if (fading && !translucent) {
-        return; // Drawn whole with the translucent things.
-    }
     const std::uint32_t block = instance_blocks_[index];
     if (!inst.palette.empty() && block == UINT32_MAX) {
         return; // Its bones did not fit (build_shader_data).
@@ -1732,18 +1731,23 @@ void PropRenderer::update_lighting(const std::array<float, LightStyles::kCount>&
 
 void PropRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                const PropDrawSettings& settings) {
-    const std::size_t rows = build_shader_data(settings);
     ++draws_;
     while (!retired_decals_.empty() && draws_ - retired_decals_.front().second > 64) {
         retired_decals_.pop_front();
     }
-    // Placed once and bound again at each pipeline change: a copy per change
-    // ran out of the frame's shader data in busy views (ch_temple_1).
-    cmd.set_pipeline(*pipelines_[0][0]);
-    const rhi::ShaderDataRef data = cmd.set_shader_data(shader_data_.data(), shader_data_.size() * sizeof(float));
+    // Defer the table until an instance actually reaches this view. For
+    // example, the Santa Monica sewer's underwater view can clip every prop.
+    std::size_t rows = 0;
+    rhi::ShaderDataRef data;
     Bound bound;
-    bound.pipeline = pipelines_[0][0].get();
     for (std::size_t i = 0; i < instances_.size(); ++i) {
+        if (!visible(instances_[i], settings, false)) continue;
+        if (!bound.pipeline) {
+            rows = build_shader_data(settings);
+            bound.pipeline = pipelines_[0][0].get();
+            cmd.set_pipeline(*bound.pipeline);
+            data = cmd.set_shader_data(shader_data_.data(), shader_data_.size() * sizeof(float));
+        }
         draw_instance(cmd, view_projection, settings, rows, i, false, bound, &data);
     }
 }
@@ -1786,6 +1790,7 @@ void PropRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t in
     if (rebind) {
         pass_.bound = {};
     }
+    if (!visible(instances_[index], pass_.settings, true)) return;
     draw_instance(cmd, pass_.view_projection, pass_.settings, pass_.rows, index, true, pass_.bound, &pass_.data);
 }
 

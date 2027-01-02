@@ -30,6 +30,11 @@ EntityId carried(const World& world) {
     return c ? c->body : kNoEntity;
 }
 
+Trace move_trace(const World& world, const Player& p, const formats::Vec3& end) {
+    return world.trace(p.feet(), end, p.mins(), p.maxs(), contents::PlayerSolid, p.id(), carried(world),
+                       World::Overlap::LeaveLooseProps);
+}
+
 } // namespace
 
 namespace {
@@ -234,7 +239,7 @@ void Player::categorize_moving(World& world) {
     const Vec3 below{feet_[0], feet_[1], feet_[2] + down};
     Trace t = world.trace({feet_[0], feet_[1], feet_[2] + up}, below, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     if (t.start_solid) {
-        t = world.trace(feet_, below, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
+        t = move_trace(world, *this, below);
     }
     on_ground_ = t.fraction < 1 && t.normal[2] >= kFloorNormal;
     ground_texinfo_ = on_ground_ ? t.texinfo : -1;
@@ -307,7 +312,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         return false;
     }
     const Vec3 end{feet_[0] + wish[0] * kReach, feet_[1] + wish[1] * kReach, feet_[2] + wish[2] * kReach};
-    const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
+    const Trace t = move_trace(world, *this, end);
     if (t.fraction >= 1.0f || !(t.contents & contents::Ladder)) {
         on_ladder_ = false;
         ladder_key_ = 0;
@@ -1562,7 +1567,7 @@ void Player::slide(World& world, float dt) {
     float time = dt;
     for (int bump = 0; bump < 4 && time > 0; ++bump) {
         const Vec3 end{feet_[0] + velocity_[0] * time, feet_[1] + velocity_[1] * time, feet_[2] + velocity_[2] * time};
-        const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
+        const Trace t = move_trace(world, *this, end);
         if (t.all_solid) {
             velocity_ = {};
             return;
@@ -1640,12 +1645,10 @@ void Player::walk(World& world, float dt) {
     // A step up, across, and back down.
     feet_ = start;
     velocity_ = start_velocity;
-    const Trace up = world.trace(feet_, {feet_[0], feet_[1], feet_[2] + settings.step_size}, mins(), maxs(),
-                                 contents::PlayerSolid, id(), carried(world));
+    const Trace up = move_trace(world, *this, {feet_[0], feet_[1], feet_[2] + settings.step_size});
     feet_ = up.end;
     slide(world, dt);
-    const Trace land = world.trace(feet_, {feet_[0], feet_[1], feet_[2] - settings.step_size - 1.0f}, mins(), maxs(),
-                                   contents::PlayerSolid, id(), carried(world));
+    const Trace land = move_trace(world, *this, {feet_[0], feet_[1], feet_[2] - settings.step_size - 1.0f});
     feet_ = land.end;
     const bool stepped = land.fraction < 1 && land.normal[2] >= kFloorNormal && !land.all_solid;
     const float down_dist = (down[0] - start[0]) * (down[0] - start[0]) + (down[1] - start[1]) * (down[1] - start[1]);

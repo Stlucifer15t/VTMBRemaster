@@ -147,7 +147,7 @@ TEST_CASE("Mobile UI: custom aim marks are centered and legible with no sprite a
     }
 }
 
-TEST_CASE("Mobile UI: separate weapon and discipline wheels enforce ownership and preserve keyboard slots") {
+TEST_CASE("Mobile UI: the weapon list and discipline wheel exclude medicine and preserve keyboard slots") {
     using namespace app::touch;
     using K = Option::Kind;
     using T = sim::Character::HotkeyType;
@@ -155,68 +155,98 @@ TEST_CASE("Mobile UI: separate weapon and discipline wheels enforce ownership an
     rules.item_defs["item_w_fists"].activations.push_back({{"Dmg", "2 Bashing Close_Combat"}});
     auto& gun = rules.item_defs["item_w_test"];
     gun.type = "weapon_firearm";
+    gun.magazine = 6;
     gun.sprite = "hud/Weapon_Selected";
     gun.sprite_unselected = "hud/Weapon";
     rules.item_defs["item_g_wallet"].type = "generic";
+    rules.item_defs["item_g_wallet"].activations.push_back({{"Dmg", "2 Bashing Close_Combat"}});
     rules.item_defs["item_g_bloodpack"].type = "bloodpack";
     rules.item_defs["item_g_drugs_pill_bottle"].type = "generic";
+    rules.item_defs["item_g_drugs_perscription_bottle"].type = "generic";
+    rules.item_defs["item_g_drugs_prescription_bottle"].type = "generic";
     rules.item_defs["item_g_werewolf_bloodpack"].type = "powerup";
     rules.stats.back().stats.front().fields.emplace_back("Gfx_Orb", "hud/custom_orb");
     sim::Character c(rules);
     c.set("Auspex",1);
     c.items = {{"item_w_test",1},{"item_g_bloodpack",2},{"item_g_drugs_pill_bottle",3},
-               {"item_g_wallet",1},{"item_g_werewolf_bloodpack",1}};
+               {"item_g_wallet",1},{"item_g_werewolf_bloodpack",1}, {"item_g_drugs_perscription_bottle",1},
+               {"item_g_drugs_prescription_bottle",1}};
     c.hotkeys[1] = {T::Ranged,"item_w_test",0};
     c.hotkeys[7] = {T::Discipline,"Auspex",0};
     c.hotkeys[9] = {T::Bloodpack,{},0};
-    const std::vector<std::string> candidates{"item_w_fists","item_w_test","item_g_bloodpack","item_g_wallet"};
+    const std::vector<std::string> candidates{"item_w_fists","item_w_test","item_g_bloodpack","item_g_wallet",
+                                               "item_g_drugs_pill_bottle", "item_g_drugs_perscription_bottle"};
+    c.ammo["item_w_test"] = 12;
+    const auto first = wheel_menu(c, Arsenal, candidates, {}, {});
+    REQUIRE(first.size() == 2);
+    CHECK(first[1].loaded == 6);
+    CHECK(c.magazines.empty());
+    c.magazines["item_w_test"] = 0;
     const auto weapons = wheel_menu(c, Arsenal, candidates, "item_w_test", {});
     const auto skills = wheel_menu(c, Blood, candidates, {}, {});
-    REQUIRE(weapons.items.size() == 2);
-    for (const auto& o : weapons.items) CHECK(o.kind == K::Weapon);
-    CHECK(weapons.items[1].art == "hud/weapon");
-    CHECK(weapons.items[1].current);
-    REQUIRE(skills.items.size() == 3);
-    CHECK(skills.items[0].kind == K::Discipline);
-    CHECK(skills.items[0].orb == "hud/custom_orb");
-    CHECK(skills.items[0].rank == 1);
-    CHECK(skills.items[1].kind == K::BloodPack);
-    CHECK(skills.items[1].count == 2);
-    CHECK(skills.items[2].kind == K::Pills);
-    CHECK_FALSE(skills.items[2].bindable);
-    for (const auto& slot : weapons.slots) CHECK((slot.slot != 7 && slot.slot != 9));
-    for (const auto& slot : skills.slots) CHECK(slot.slot != 1);
-    auto pick = skills.items[1];
-    pick.slot = 1;
-    CHECK_FALSE(bind_shortcut(c,Blood,pick));
-    CHECK_FALSE(bind_shortcut(c,Arsenal,pick));
+    REQUIRE(weapons.size() == 2);
+    for (const auto& o : weapons) CHECK(o.kind == K::Weapon);
+    CHECK(weapons[1].art == "hud/weapon");
+    CHECK(weapons[1].current);
+    CHECK(weapons[1].loaded == 0);
+    CHECK(weapons[1].reserve == 12);
+    REQUIRE(skills.size() == 2);
+    CHECK(skills[0].kind == K::Discipline);
+    CHECK(skills[0].orb == "hud/custom_orb");
+    CHECK(skills[0].rank == 1);
+    CHECK(skills[1].kind == K::BloodPack);
+    CHECK(skills[1].count == 2);
     CHECK(c.hotkeys[1].name == "item_w_test");
-    pick.slot = 8;
-    CHECK(bind_shortcut(c,Blood,pick));
-    CHECK(c.hotkeys[8].type == T::Bloodpack);
+    CHECK(c.hotkeys[7].name == "Auspex");
+    CHECK(c.hotkeys[9].type == T::Bloodpack);
+    CHECK(c.items.at("item_g_drugs_pill_bottle") == 3);
     CHECK(c.items.at("item_g_bloodpack") == 2);
     CHECK(owned_pack(c, "item_g_bloodpack"));
     CHECK_FALSE(owned_pack(c, "item_g_werewolf_bloodpack"));
     CHECK_FALSE(owned_pack(c, "item_g_drugs_pill_bottle"));
     c.items.erase("item_g_bloodpack");
-    CHECK_FALSE(available(c, Blood, pick));
-    CHECK_FALSE(bind_shortcut(c, Blood, pick));
-    CHECK(pack_hotkey("item_g_drugs_perscription_bottle") == T::None);
-    CHECK(pack_hotkey("item_g_eldervitaepack") == T::ElderVitae);
-    CHECK(pack_hotkey("item_g_bluebloodpack") == T::BlueBloodpack);
-    CHECK(pill_bottle("item_g_drugs_perscription_bottle"));
-    CHECK_FALSE(pill_bottle("item_g_wallet"));
-    auto pills = skills.items[2];
-    pills.slot = 8;
-    CHECK_FALSE(bind_shortcut(c, Blood, pills));
-    CHECK(c.hotkeys[8].type == T::Bloodpack);
-    CHECK(c.items.at(pills.key) == 3);
+    CHECK_FALSE(available(c, Blood, skills[1]));
+    for (const auto key : {"item_g_bluebloodpack", "item_g_eldervitaepack"}) {
+        rules.item_defs[key].type = "bloodpack";
+        c.items[key] = 1;
+        CHECK(owned_pack(c, key));
+    }
+    const auto bags = wheel_menu(c, Blood, {}, {}, "item_g_bluebloodpack");
+    REQUIRE(bags.size() == 3);
+    CHECK_FALSE(bags[0].current);
+    CHECK(bags[1].current);
+    CHECK_FALSE(bags[2].current);
     c.items.erase("item_w_test");
-    CHECK_FALSE(available(c,Arsenal,weapons.items[1]));
-    CHECK_FALSE(available(c,Arsenal,skills.items[0]));
-    CHECK_FALSE(available(c,Blood,weapons.items[0]));
+    CHECK_FALSE(available(c,Arsenal,weapons[1]));
+    CHECK_FALSE(available(c,Arsenal,skills[0]));
+    CHECK_FALSE(available(c,Blood,weapons[0]));
     c.set("Auspex",0);
-    CHECK_FALSE(available(c,Blood,skills.items[0]));
+    CHECK_FALSE(available(c,Blood,skills[0]));
+}
+
+TEST_CASE("Mobile UI: three weapons have illustrated rows with names, ammunition and an equipped marker") {
+    using namespace app::touch;
+    Wheel wheel;
+    using K = Option::Kind;
+    Option fists{"fists", "Fists", K::Weapon}, knife{"knife", "Knife", K::Weapon}, gun{"gun", "Colt", K::Weapon};
+    fists.art = "hands";
+    knife.selected_art = "blade"; // Only one sprite state available.
+    gun.ranged = gun.current = true;
+    gun.selected_art = "pistol";
+    gun.loaded = 4;
+    gun.reserve = 23;
+    wheel.open(Arsenal, {fists, knife, gun});
+    HudCanvas canvas;
+    canvas.loaded = {"hands", "blade", "pistol"};
+    std::set<std::string> labels;
+    draw_wheel(canvas, wheel, canvas.width() / canvas.height(),
+               [](Icon, float, float, float) { FAIL("A weapon row must not be a generic action button"); },
+               [&](float, float, std::string_view name, float, render::UiColor, bool = false) { labels.emplace(name); },
+               [](render::UiRect, ButtonState) {});
+    for (auto name : {"Fists", "Knife", "Colt", "Equipped   4 / 23"}) CHECK(labels.contains(name));
+    for (auto name : {"hands", "blade", "pistol", "hud/itemframe_active"}) CHECK(canvas.images.contains(name));
+    CHECK_FALSE(labels.contains("Shortcuts"));
+    CHECK_FALSE(labels.contains("Edit"));
 }
 
 TEST_CASE("Mobile UI: a targeted power can only be picked at a learned level") {
@@ -235,8 +265,8 @@ TEST_CASE("Mobile UI: a targeted power can only be picked at a learned level") {
     sim::Character c(rules);
     c.set(stat.internal_name, 2);
     const auto menu = wheel_menu(c, Blood, {}, {}, {});
-    REQUIRE(menu.items.size() == 2);
-    auto pick = menu.items.back();
+    REQUIRE(menu.size() == 2);
+    auto pick = menu.back();
     CHECK(pick.level == 2);
     CHECK(pick.label == "Power 2");
     CHECK(available(c, Blood, pick));
@@ -245,8 +275,8 @@ TEST_CASE("Mobile UI: a targeted power can only be picked at a learned level") {
     pick.level = 3;
     CHECK_FALSE(available(c, Blood, pick));
     c.set(stat.internal_name, 1);
-    CHECK_FALSE(available(c, Blood, menu.items.back()));
-    CHECK(available(c, Blood, menu.items.front()));
+    CHECK_FALSE(available(c, Blood, menu.back()));
+    CHECK(available(c, Blood, menu.front()));
 }
 
 TEST_CASE("Mobile UI: the wheel uses the game's orb, then the available tile, then the action icon") {
@@ -257,7 +287,7 @@ TEST_CASE("Mobile UI: the wheel uses the game's orb, then the available tile, th
     power.art = "tile";
     power.selected_art = "tile_sel";
     power.current = true;
-    wheel.open(Blood, {{power}, {}});
+    wheel.open(Blood, {power});
     for (const std::string art : {"custom", "tile", "tile_sel", ""}) {
         HudCanvas canvas;
         if (!art.empty()) canvas.loaded.insert(art);

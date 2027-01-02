@@ -926,6 +926,10 @@ public:
     // render_transform.
     std::optional<Transform> drawn_transform(EntityId id) const;
 
+    // Only actual movement from the player's current hull may leave a light
+    // physics prop that has come to rest inside it. Placement, headroom,
+    // aiming and ordinary collision tests must still see that prop.
+    enum class Overlap { Block, LeaveLooseProps };
     // Sweeps a box through the world and the solid brush entities in their
     // current pose (doors, walls, breakables); hidden and removed ones let it
     // through. With contents::Monster in the mask, also the hulls of NPCs
@@ -935,7 +939,7 @@ public:
     // and its blades). contents::SkipProps in the mask leaves the props out.
     Trace trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                 const formats::Vec3& maxs, std::int32_t mask = contents::PlayerSolid,
-                EntityId ignore = kNoEntity, EntityId ignore2 = kNoEntity) const;
+                EntityId ignore = kNoEntity, EntityId ignore2 = kNoEntity, Overlap overlap = Overlap::Block) const;
     // The topmost parent of an entity (itself if it has none).
     EntityId family(EntityId id) const;
     // Until unfocus_traces, trace looks only at the brush entities, props

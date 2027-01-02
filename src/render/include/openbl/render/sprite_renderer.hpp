@@ -13,7 +13,9 @@
 #include "openbl/render/translucent.hpp"
 #include "openbl/rhi/rhi.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -26,6 +28,14 @@ struct SpriteStats {
     std::size_t off = 0;               // Switched off until a script turns them on.
     std::size_t missing_materials = 0;
 };
+
+// Farthest corner of sprite.hlsl's quad, including a material's off-centre
+// pivot. Its right/up axes can rotate with the view or the sprite's angles.
+inline float sprite_reach(float width, float height, float scale, const std::array<float, 2>& pivot) {
+    const float x = width * std::max(std::abs(pivot[0]), std::abs(1.f - pivot[0]));
+    const float y = height * std::max(std::abs(pivot[1]), std::abs(1.f - pivot[1]));
+    return std::hypot(x, y) * std::abs(scale) + .25f;
+}
 
 class SpriteRenderer {
 public:
@@ -40,7 +50,8 @@ public:
     // are not drawn. `skybox`: only sprites in the 3D skybox's area, or only
     // the rest; `world_scale`: world units per unit of distance (the skybox's
     // scale), for distance-driven material proxies.
-    // `visibility`: skips sprites outside this view's PVS (null: none).
+    // `visibility`: skips sprites outside this view's PVS, frustum or
+    // water clip plane (null: none).
     // What the simulation says of each map entity (render/entity_state.hpp;
     // hidden, skin), indexed like BspFile::entities. Until this is
     // called, sprites are off without "Start on" or with StartHidden unless named in `shown`.
@@ -72,6 +83,7 @@ private:
         float phase = 0.0f;              // Pulse offset (entity index x 363, as in Source).
         bool skybox = false;             // In the 3D skybox's area.
         std::vector<std::uint32_t> leaves; // World leaves within its size of its origin.
+        formats::Vec3 mins{}, maxs{};     // Conservative for every animation frame and orientation.
         std::int32_t entity = -1;        // Its map entity.
         bool hidden = false;             // Off ("Start on" unset, StartHidden, HideSprite...).
     };

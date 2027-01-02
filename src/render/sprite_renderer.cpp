@@ -118,6 +118,18 @@ SpriteRenderer::SpriteRenderer(rhi::Device& device, MaterialSystem& materials, c
         const float r = 0.5f * static_cast<float>(std::max(m.base->desc().width, m.base->desc().height)) * s.scale;
         s.leaves = formats::leaves_in_box(bsp, {s.origin[0] - r, s.origin[1] - r, s.origin[2] - r},
                                           {s.origin[0] + r, s.origin[1] + r, s.origin[2] + r});
+        // Preserve the original leaves and sort slots. Cull the whole quad
+        // before sorting, material proxies and the glow's line-of-sight trace.
+        const auto reach = [&](const rhi::Texture* frame) {
+            return sprite_reach(static_cast<float>(frame->desc().width), static_cast<float>(frame->desc().height),
+                                s.scale, m.sprite_origin);
+        };
+        float pad = reach(m.base);
+        for (const auto* frame : m.base_frames) pad = std::max(pad, reach(frame));
+        for (std::size_t k = 0; k < 3; ++k) {
+            s.mins[k] = s.origin[k] - pad;
+            s.maxs[k] = s.origin[k] + pad;
+        }
         s.phase = static_cast<float>(&e - bsp.entities.data()) * 363.0f; // Pulses desynchronised per entity.
         s.entity = static_cast<std::int32_t>(&e - bsp.entities.data());
         s.hidden = off;
@@ -179,7 +191,7 @@ void SpriteRenderer::collect_translucent(const formats::BspDrawOrder& order, con
                                          const formats::ViewVisibility* visibility) const {
     for (std::size_t i = 0; i < sprites_.size(); ++i) {
         const Sprite& s = sprites_[i];
-        if (s.hidden || s.skybox != skybox || (visibility && !visibility->any_leaf(s.leaves))) {
+        if (s.hidden || s.skybox != skybox || (visibility && !visibility->object(s.leaves, s.mins, s.maxs))) {
             continue;
         }
         TranslucentItem item;
